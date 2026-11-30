@@ -194,7 +194,10 @@ async function handleTtsRequest(req: express.Request, res: express.Response) {
       process.env.GOOGLE_API_KEY;
 
     const allowGemini = Boolean(apiKey) && String(src.useGemini ?? "1") !== "0";
-    const cacheKey = `${allowGemini ? "g38" : "gt"}:${voice}:${presetId}:${lang}:${text}`;
+    const isExtraSlowEnglish = lang === "en" && (String(src.slow || "") === "2" || (src.rate !== undefined && Number(src.rate) <= 0.68));
+    const isSlowEnglish = isExtraSlowEnglish || (lang === "en" && (String(src.slow || "") === "1" || (src.rate !== undefined && Number(src.rate) <= 0.92)));
+    const speedTier = isExtraSlowEnglish ? "vslow" : isSlowEnglish ? "slow" : "norm";
+    const cacheKey = `${allowGemini ? "g38" : "gt"}:${voice}:${presetId}:${lang}:${speedTier}:${text}`;
 
     if (ttsAudioCache.has(cacheKey)) {
       const cached = ttsAudioCache.get(cacheKey)!;
@@ -219,7 +222,11 @@ async function handleTtsRequest(req: express.Request, res: express.Response) {
         const voiceSpec = VOICE_STYLE_HINTS[voice] || VOICE_STYLE_HINTS.Kore;
         const langStylePrefix =
           lang === "en"
-            ? "Natural English pronunciation. "
+            ? isExtraSlowEnglish
+              ? "Speak VERY SLOWLY, word by word, with clear brief pauses between every word and gentle, super-clear articulation for beginner English learners. "
+              : isSlowEnglish
+              ? "Speak slowly, clearly, warmly, and expressively like a caring bilingual teacher speaking to high school students learning STEM in English. Enunciate every word distinctly with gentle, natural pauses between words and phrases. "
+              : "Warm, expressive, clear standard English classroom teacher voice. "
             : "Natural standard Vietnamese pronunciation (miền Bắc/chuẩn SGK). ";
         const speechStyle = `${langStylePrefix}${voiceSpec.style}`;
 
@@ -4064,6 +4071,666 @@ QUY TẮC KỸ THUẬT BẮT BUỘC:
     });
   }
 });
+
+// AI Generate Complete Bilingual / English-Medium Teaching Package (Kế hoạch bài dạy + Slide PP + Infographic + Phiếu học tập song ngữ + Bài tập tương tác)
+app.post("/api/ai/generate-english-teaching", async (req, res) => {
+  const {
+    prompt: rawPrompt = "",
+    subject = "Toán học",
+    grade = "Lớp 12",
+    englishRatio = "Mức 2: Câu Tiếng Anh ngắn gọn, dễ hiểu (đọc AI chậm & rõ)",
+    teachingLevel: rawTeachingLevel = "level_2",
+    suggestedTerms = [],
+    className = "12A1",
+    studentCount = 45,
+    englishCoTeacher = "",
+    scheduleTiming = "1 bài/học kỳ 1, tuần 17, tiết 51",
+    textbookLesson = "",
+    mode = "full",
+    fastMode = false,
+    existingPackage = null,
+    exerciseCount = 4,
+    apiKey: bodyApiKey = "",
+  } = req.body || {};
+  const teachingLevel: "level_1" | "level_2" | "level_3" =
+    rawTeachingLevel === "level_1" || rawTeachingLevel === "level_3" ? rawTeachingLevel : "level_2";
+  const cleanSuggestedTerms: string[] = Array.isArray(suggestedTerms)
+    ? suggestedTerms.map((t: any) => String(t || "").trim()).filter(Boolean).slice(0, 12)
+    : [];
+
+  const cleanLesson = String(textbookLesson || "").trim();
+  const trimmedPrompt = String(rawPrompt || "").trim() || cleanLesson;
+  if (!trimmedPrompt && mode !== "more_exercises") {
+    return res.status(400).json({
+      success: false,
+      error: "Vui lòng chọn bài học SGK hoặc nhập chủ đề giảng dạy bằng Tiếng Anh.",
+    });
+  }
+
+  const customApiKey =
+    (req.headers["x-gemini-api-key"] as string) ||
+    (typeof bodyApiKey === "string" ? bodyApiKey : "");
+
+  const parseJsonObjectRobust = (rawText: string): any => {
+    if (!rawText) return null;
+    const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    const candidates: string[] = [cleaned];
+    const startObj = cleaned.indexOf("{");
+    const endObj = cleaned.lastIndexOf("}");
+    if (startObj !== -1 && endObj > startObj) {
+      candidates.push(cleaned.slice(startObj, endObj + 1));
+    }
+    for (const candidate of candidates) {
+      const escaped = escapeUnescapedLatexInJsonServer(candidate);
+      for (const variant of [escaped, candidate]) {
+        try {
+          const parsed = JSON.parse(variant);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  };
+
+  const parseJsonArrayRobust = (rawText: string): any[] => {
+    const parsed = safeParseJsonWithLatex(rawText);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === "object" && Array.isArray((parsed as any).exercises)) {
+      return (parsed as any).exercises;
+    }
+    return [];
+  };
+
+  const normMath = (val: any): string => (val === null || val === undefined ? "" : normalizeMathInText(String(val)));
+  const subjectEnMap: Record<string, string> = {
+    "Toán học": "Mathematics",
+    "Vật lý": "Physics",
+    "Hóa học": "Chemistry",
+    "Sinh học": "Biology",
+    "Khoa học tự nhiên": "Natural Science",
+    "Tin học": "Computer Science",
+    "Lịch sử & Địa lý": "History & Geography",
+    "Giáo dục kinh tế & pháp luật": "Economics & Law",
+  };
+  const subjectEn = subjectEnMap[subject] || subject;
+
+  try {
+    const ai = getGeminiClient(customApiKey);
+
+    if (mode === "more_exercises" && existingPackage) {
+      const count = Math.min(Math.max(Number(exerciseCount) || 4, 2), 6);
+      const existingQs = Array.isArray(existingPackage.interactiveExercises)
+        ? existingPackage.interactiveExercises.map((e: any) => e.questionEn).slice(0, 8)
+        : [];
+      const morePrompt = `You are a CLIL (Content and Language Integrated Learning) specialist teaching ${subjectEn} (${grade}, Vietnamese MOET 2018 Curriculum) in English with Vietnamese support.
+Topic: "${existingPackage.titleEn}" (${existingPackage.titleVi}).
+Avoid duplicating these questions: ${JSON.stringify(existingQs)}.
+
+Create ${count} NEW interactive English exercises (mix of MCQ with 4 options A, B, C, D and 1 short_answer) matching this topic.
+RULES:
+1. Solve each math/science problem carefully first so "correctAnswer" is 100% accurate.
+2. Put math/science formulas in $...$ (escape backslashes as \\\\ in JSON).
+3. For MCQ: "correctAnswer" must be "A", "B", "C", or "D". "optionsEn" must have 4 distinct options without "A. " prefix inside text.
+4. Provide BOTH "explanationEn" and clear supportive "explanationVi" (giải thích Tiếng Việt chi tiết để học sinh hiểu ngay khi cần thiết).
+Return ONLY a valid JSON array of ${count} objects:
+[
+  {
+    "type": "mcq",
+    "difficulty": "Foundation | Core | Extension",
+    "questionEn": "English question text...",
+    "optionsEn": [
+      { "key": "A", "text": "..." },
+      { "key": "B", "text": "..." },
+      { "key": "C", "text": "..." },
+      { "key": "D", "text": "..." }
+    ],
+    "correctAnswer": "A",
+    "explanationEn": "Step-by-step English explanation...",
+    "explanationVi": "Giải thích chi tiết bằng Tiếng Việt..."
+  }
+]`;
+      const resp = await generateWithGemini(ai, {
+        contents: morePrompt,
+        preferLiteModel: Boolean(fastMode),
+        timeoutMs: 28000,
+        maxAttempts: 1,
+        config: {
+          responseMimeType: "application/json",
+          systemInstruction: "You are a bilingual STEM CLIL teacher. Return valid JSON only with 100% mathematically verified answers.",
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const arr = parseJsonArrayRobust((resp.text || "").trim());
+      if (arr.length === 0) {
+        return res.status(502).json({ success: false, error: "AI chưa trả về thêm được bài tập Tiếng Anh." });
+      }
+      const baseIdx = Array.isArray(existingPackage.interactiveExercises) ? existingPackage.interactiveExercises.length : 0;
+      const exercises = arr.map((ex: any, i: number) => ({
+        id: `eng_ex_${Date.now()}_${i + 1}`,
+        index: baseIdx + i + 1,
+        type: ex.type === "short_answer" ? "short_answer" : "mcq",
+        difficulty: String(ex.difficulty || (i === 0 ? "Foundation" : "Core")),
+        questionEn: normMath(ex.questionEn || ""),
+        optionsEn: Array.isArray(ex.optionsEn)
+          ? ex.optionsEn.map((o: any, oi: number) => ({
+              key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+              text: normMath(o?.text || ""),
+            }))
+          : undefined,
+        correctAnswer: String(ex.correctAnswer || "A").trim(),
+        explanationEn: normMath(ex.explanationEn || ""),
+        explanationVi: normMath(ex.explanationVi || ""),
+      }));
+      return res.json({ success: true, exercises });
+    }
+
+    const suggestedTermsNote =
+      cleanSuggestedTerms.length > 0
+        ? `\nSUGGESTED SUBJECT ENGLISH TERMS TO WEAVE IN NATURALLY:\n${cleanSuggestedTerms.map((t) => `- ${t}`).join("\n")}\n`
+        : "";
+
+    const levelInstructionBlock =
+      teachingLevel === "level_1"
+        ? `CRITICAL PEDAGOGICAL LEVEL — MỨC 1: SONG NGỮ HỖ TRỢ / MỨC CƠ BẢN (20%–30% TIẾNG ANH · GIAI ĐOẠN KHỞI ĐỘNG):
+- CORE CLASSROOM RULE: Teacher explains core knowledge, logical reasoning, and manages the class mainly in Vietnamese; seamlessly integrate academic English terminology (bilingual Glossary per topic), practice reading formulas/symbols aloud in English, and use basic classroom management English commands.
+- STRICT FORMAT PROHIBITION (PRESERVE CLEAN DISPLAY): NEVER write half-Vietnamese, half-English mixed sentences (DO NOT mix English words inside Vietnamese sentences such as "Equation của Plane...", "Một Plane có vô số Normal Vector...", or "[[EN:...]]" tags inside Vietnamese text).
+- Write "titleVi", "objectivesVi", "slides[].slideTitleVi", "slides[].bulletPointsVi", "slides[].vietnameseNotes", "slides[].visualSpec.captionVi", "lessonPlanStages[].vietnameseNote", "worksheetTasks[].promptVi", and "interactiveExercises[].explanationVi" in 100% PURE, NATURAL, COMPLETE VIETNAMESE strictly following SGK Kết nối tri thức (GDPT 2018).
+- Write "titleEn", "objectivesEn", "slides[].slideTitleEn", "slides[].bulletPointsEn", "slides[].teacherScriptEn", "slides[].visualSpec.captionEn", "lessonPlanStages[].teacherActivityEn", "lessonPlanStages[].studentActivityEn", "worksheetTasks[].promptEn", and "interactiveExercises[].questionEn" in 100% CLEAN, SIMPLE ENGLISH (short A2-B1 sentences, 1-to-1 parallel meaning to each Vietnamese item, NEVER containing Vietnamese words!) so they render cleanly as italic English subtitles underneath the Vietnamese main text.
+- In "vocabulary" (Key Academic Vocabulary / Topic Glossary): include 8-10 essential specialized English terms AND how to read key formulas/symbols aloud in English (with exact IPA, partOfSpeech, Vietnamese translation, optional mathNotation $...$, short beginner exampleSentence, and exampleSentenceVi).
+- In "classroomPhrases" & "lessonPlanStages": include practical basic classroom management commands in simple English (greeting, opening book, reading symbols/formulas aloud, checking understanding, transition) paired with Vietnamese meanings.`
+        : teachingLevel === "level_2"
+        ? `CRITICAL PEDAGOGICAL LEVEL — MỨC 2: SONG NGỮ KẾT HỢP / MỨC TRUNG BÌNH - CHUYỂN TIẾP (50%–70% TIẾNG ANH · GIAI ĐOẠN PHÁT TRIỂN):
+- CORE CLASSROOM RULE: Use clear, student-friendly English for familiar lesson sections — lesson introduction, stating definitions, theorems/laws, problem statements, and standard step-by-step worked example solutions. Switch to Vietnamese ("vietnameseNotes", "lessonPlanStages[].vietnameseNote", "explanationVi") specifically to clarify abstract concepts, complex logical proofs/derivations, and deep student questions.
+- Write "objectivesEn", "slides[].slideTitleEn", "slides[].bulletPointsEn", "slides[].teacherScriptEn", "lessonPlanStages[].teacherActivityEn", "lessonPlanStages[].studentActivityEn", "worksheetTasks[].promptEn", and "interactiveExercises[].questionEn" using VERY SHORT, SIMPLE, STUDENT-FRIENDLY ENGLISH SENTENCES (8-14 words per sentence, simple Subject-Verb-Object structure, CEFR A2-B1 level, ideal for slow & clear AI speech).
+- WORKSHEET & ROADMAP REQUIREMENT (GIAI ĐOẠN PHÁT TRIỂN): Design "worksheetTasks" as bilingual worksheets requiring students to write short solutions or summarize proof/reasoning steps using standard English sentence frames (provide helpful sentence starters in "guidedHintVi" and model standard English framing in "sampleAnswerEn").`
+        : `CRITICAL PEDAGOGICAL LEVEL — MỨC 3: TOÀN PHẦN BẰNG TIẾNG ANH - EMI / CLIL (90%–100% TIẾNG ANH · GIAI ĐOẠN HOÀN THIỆN):
+- CORE CLASSROOM RULE (CLIL - Content and Language Integrated Learning): Conduct the ENTIRE teaching & learning flow — lecturing, probing/guiding open-ended questions, group discussion tasks, exercises, and formative assessment — in natural, fluent academic English so students think directly in English without intermediate Vietnamese translation.
+- Write all slides, teacher scripts, classroom commands, lesson plan stages, worksheet prompts, infographic content, and interactive exercises in rich, authentic 100% ACADEMIC ENGLISH appropriate for international STEM classrooms.
+- VIETNAMESE USAGE LIMIT: Restrict "vietnameseNotes" and "explanationVi" strictly to ultra-concise terminology cross-references only where genuinely needed in special cases (keeping English immersion dominant across 90%–100% of the package).`;
+
+    const fullPrompt = `You are a Master CLIL Educator in Vietnam designing a comprehensive, curriculum-accurate lesson package for teaching ${subject} (${subjectEn}) in English strictly following Vietnam's GDPT 2018 textbook series "Kết nối tri thức với cuộc sống" (Connecting Knowledge with Life).
+Topic / Textbook Lesson: "${cleanLesson || trimmedPrompt}" (${grade})
+Additional Teacher Request: "${trimmedPrompt}"
+English Usage Mode: ${englishRatio}
+${suggestedTermsNote}
+${levelInstructionBlock}
+
+STRICT QUALITY & CURRICULUM DEPTH REQUIREMENTS (DO NOT BE BRIEF OR SUPERFICIAL):
+- VERBATIM TEXTBOOK FIDELITY (BẮT BUỘC TUÂN THỦ TUYỆT ĐỐI SGK KẾT NỐI TRI THỨC 2018): Every definition ("Định nghĩa / Khái niệm"), theorem/law ("Định lý / Định luật"), property ("Tính chất"), notation/symbol ("Ký hiệu"), unit ("Đơn vị"), and formula ("Công thức") MUST match WORD-FOR-WORD / EXACTLY the official Vietnamese textbook series "Kết nối tri thức với cuộc sống" (${subject} ${grade}, GDPT 2018). NEVER invent non-standard formulas or mix notation conventions from other textbook series!
+- Follow the EXACT structure and knowledge progression of SGK Kết nối tri thức (${subject} ${grade} - GDPT 2018): Khởi động thực tiễn -> Hình thành kiến thức (Định nghĩa, Ký hiệu, Định lý/Tính chất, Công thức tổng quát) -> Ví dụ minh họa cụ thể có số liệu và lời giải từng bước -> Luyện tập/Chú ý sai lầm thường gặp -> Tổng kết.
+- PROGRESSIVE-DISCLOSURE SLIDE BULLET FORMAT: EVERY bullet item in BOTH "bulletPointsVi" AND "bulletPointsEn" MUST begin with a short, crisp Topic Heading followed by a colon ":" (e.g., "Định nghĩa từ trường: Từ trường là trường lực gây ra bởi dòng điện hoặc nam châm..." and "Magnetic Field Definition: A magnetic field is a force field generated by electric currents or magnets..."). This enables slides to display only topic headings first and reveal full textbook content on click.
+- EVERY slide MUST provide BOTH English lines AND 1-to-1 Vietnamese subtitles ("slideTitleVi" + "bulletPointsVi" array matching "bulletPointsEn" index-by-index!) so students with limited English always have clear Vietnamese subtitles underneath every line!
+
+REQUIREMENTS:
+1. "vocabulary": 8-10 essential academic English terms & symbols (prioritizing the suggested topic terms & notations, ONE term per item—do NOT lump multiple unrelated terms with '/') with IPA pronunciation, partOfSpeech, vietnamese translation, natural classroom exampleSentence, exact Vietnamese translation of the example sentence in "exampleSentenceVi", and optional mathNotation ($...$).
+2. "classroomPhrases": 5 practical English teacher scripts across Warm-up, Presentation, Checking Understanding, Practice, Wrap-up, with Vietnamese meanings.
+3. "lessonPlanStages": 4 detailed classroom stages (Warm-up, Knowledge Discovery, Guided Practice, Application & Wrap-up) summing ~45 mins, aligned with SGK Kết nối tri thức activities, with teacherActivityEn, studentActivityEn, vietnameseNote, and boardOrSlideContent.
+4. "slides": EXACTLY 6 rich, substantial PowerPoint slides (NEVER fewer than 5 slides!) following this progression:
+   - Slide 1: Real-world Hook & Lesson Problem (Khởi động từ tình huống SGK Kết nối tri thức)
+   - Slide 2: Core Definitions & Symbols (Định nghĩa, khái niệm & ký hiệu chuẩn SGK Kết nối tri thức)
+   - Slide 3: Key Theorems, Properties & Formulas (Tính chất, định lý & công thức chuẩn SGK Kết nối tri thức)
+   - Slide 4: Worked Example 1 — Step-by-Step Solution (Ví dụ 1 có số liệu cụ thể và từng bước giải rõ ràng)
+   - Slide 5: Worked Example 2 / Real-Life Application & Common Pitfalls (Ví dụ vận dụng & lưu ý tránh sai lầm)
+   - Slide 6: Summary & Quick Memory Map (Hệ thống hóa kiến thức & công thức cần nhớ)
+   Each slide MUST have 3-4 clear bullet points in "bulletPointsEn" AND an equal-length array "bulletPointsVi" (1-to-1 matching!), each formatted as "Topic Heading: Content", plus "slideTitleVi", "keyFormulaLatex", "teacherScriptEn", "vietnameseNotes", and "visualSpec".
+5. "worksheetTasks": 3 detailed student worksheet tasks (Part A Vocabulary Warm-up, Part B Guided Formula & Concept from SGK Kết nối tri thức, Part C Applied Problem Solving) with promptEn, promptVi, guidedHintVi, and sampleAnswerEn.
+6. "infographic": Visual summary poster data with headlineEn/Vi, bigIdeaEn/Vi, 3-4 compact blocks (each with keyFormulaLatex + 2-3 EN/VI bullet pairs), and "visualChartTitleEn" + 4-6 numeric "visualChartData" points.
+7. "interactiveExercises": 4 interactive exercises (3 "mcq" + 1 "short_answer") aligned with SGK Kết nối tri thức, with verified correctAnswer, explanationEn, and explanationVi.
+
+LATEX & JSON RULES:
+- Wrap all math/science formulas in $...$ and escape backslashes as \\\\ inside JSON strings.
+- Return ONLY 1 valid JSON object following this exact structure:
+{
+  "titleEn": "English Lesson Title",
+  "titleVi": "Tên bài học Tiếng Việt chuẩn SGK Kết nối tri thức",
+  "objectivesEn": ["Students will be able to ..."],
+  "objectivesVi": ["Học sinh hiểu và vận dụng được ..."],
+  "vocabulary": [
+    { "term": "...", "ipa": "/.../", "partOfSpeech": "noun", "vietnamese": "...", "exampleSentence": "...", "exampleSentenceVi": "Dịch nghĩa Tiếng Việt của câu ví dụ", "mathNotation": "$...$" }
+  ],
+  "classroomPhrases": [
+    { "stage": "Warm-up", "englishPhrase": "...", "vietnameseMeaning": "...", "pronunciationTip": "..." }
+  ],
+  "lessonPlanStages": [
+    { "stageName": "1. Warm-up & Hook", "durationMinutes": 5, "teacherActivityEn": "...", "studentActivityEn": "...", "vietnameseNote": "...", "boardOrSlideContent": "..." }
+  ],
+  "slides": [
+    {
+      "slideNumber": 1,
+      "slideTitleEn": "...",
+      "slideTitleVi": "Tiêu đề Tiếng Việt của Slide 1",
+      "slideSubtitleEn": "...",
+      "bulletPointsEn": ["Line 1...", "Line 2...", "Line 3..."],
+      "bulletPointsVi": ["Phụ đề Tiếng Việt dòng 1...", "Phụ đề Tiếng Việt dòng 2...", "Phụ đề Tiếng Việt dòng 3..."],
+      "keyFormulaLatex": "$...$",
+      "teacherScriptEn": "...",
+      "vietnameseNotes": "...",
+      "visualSpec": {
+        "visualType": "distribution_chart | bar_comparison | concept_diagram | formula_spotlight | process_flow",
+        "captionEn": "...",
+        "captionVi": "...",
+        "items": [{ "label": "...", "value": 12, "note": "..." }],
+        "highlightFormula": "$...$"
+      }
+    }
+  ],
+  "worksheetTasks": [
+    { "partLabel": "Part A: Key Terminology", "promptEn": "...", "promptVi": "...", "guidedHintVi": "...", "sampleAnswerEn": "..." }
+  ],
+  "infographic": {
+    "headlineEn": "...",
+    "headlineVi": "...",
+    "bigIdeaEn": "...",
+    "bigIdeaVi": "...",
+    "visualChartTitleEn": "...",
+    "visualChartData": [{ "label": "...", "value": 10, "note": "..." }],
+    "blocks": [
+      {
+        "headingEn": "...",
+        "headingVi": "...",
+        "keyFormulaLatex": "$...$",
+        "accentTone": "emerald | indigo | amber | sky",
+        "points": [{ "en": "...", "vi": "..." }]
+      }
+    ]
+  },
+  "interactiveExercises": [
+    {
+      "type": "mcq",
+      "difficulty": "Foundation",
+      "questionEn": "...",
+      "optionsEn": [
+        { "key": "A", "text": "..." },
+        { "key": "B", "text": "..." },
+        { "key": "C", "text": "..." },
+        { "key": "D", "text": "..." }
+      ],
+      "correctAnswer": "A",
+      "explanationEn": "...",
+      "explanationVi": "..."
+    }
+  ]
+}`;
+
+    const resp = await generateWithGemini(ai, {
+      contents: fullPrompt,
+      preferLiteModel: Boolean(fastMode),
+      timeoutMs: 45000,
+      maxAttempts: 1,
+      config: {
+        responseMimeType: "application/json",
+        systemInstruction: "You are a Senior Bilingual STEM Curriculum Specialist for Vietnamese high schools following SGK Kết nối tri thức (GDPT 2018). Produce thorough, classroom-ready bilingual JSON content with 6 detailed slides, 1-to-1 Vietnamese subtitles (bulletPointsVi), and valid KaTeX formulas.",
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const parsed = parseJsonObjectRobust((resp.text || "").trim());
+    if (!parsed) {
+      return res.status(502).json({
+        success: false,
+        error: "AI chưa trả về đúng định dạng bài giảng Tiếng Anh. Vui lòng thử tạo lại.",
+      });
+    }
+
+    const now = new Date().toISOString();
+    const pkg = {
+      id: `eng_pkg_${Date.now()}`,
+      titleEn: normMath(parsed.titleEn || cleanLesson || trimmedPrompt),
+      titleVi: normMath(parsed.titleVi || cleanLesson || trimmedPrompt),
+      subject,
+      subjectEn,
+      grade,
+      topicPrompt: trimmedPrompt,
+      englishRatio,
+      teachingLevel,
+      suggestedEnglishTerms: cleanSuggestedTerms,
+      className: String(className || "12A1"),
+      studentCount: Number(studentCount) || 45,
+      englishCoTeacher: String(englishCoTeacher || ""),
+      scheduleTiming: String(scheduleTiming || "1 bài/học kỳ 1, tuần 17, tiết 51"),
+      organizationMode:
+        "Soạn giảng bằng tiếng Anh có ghi chú Tiếng Việt, phiếu học tập song ngữ, có hình ảnh minh họa, có bài tập tương tác bằng tiếng Anh (có giải thích tiếng Việt khi cần thiết)",
+      objectivesEn: Array.isArray(parsed.objectivesEn) ? parsed.objectivesEn.map((x: any) => normMath(x)).filter(Boolean) : [],
+      objectivesVi: Array.isArray(parsed.objectivesVi) ? parsed.objectivesVi.map((x: any) => normMath(x)).filter(Boolean) : [],
+      vocabulary: Array.isArray(parsed.vocabulary)
+        ? parsed.vocabulary.map((v: any) => ({
+            term: String(v?.term || ""),
+            ipa: String(v?.ipa || ""),
+            partOfSpeech: String(v?.partOfSpeech || "noun"),
+            vietnamese: String(v?.vietnamese || ""),
+            exampleSentence: normMath(v?.exampleSentence || ""),
+            exampleSentenceVi: v?.exampleSentenceVi ? normMath(v.exampleSentenceVi) : "",
+            mathNotation: v?.mathNotation ? normMath(v.mathNotation) : undefined,
+          }))
+        : [],
+      classroomPhrases: Array.isArray(parsed.classroomPhrases)
+        ? parsed.classroomPhrases.map((p: any) => ({
+            stage: String(p?.stage || "Classroom"),
+            englishPhrase: normMath(p?.englishPhrase || ""),
+            vietnameseMeaning: String(p?.vietnameseMeaning || ""),
+            pronunciationTip: p?.pronunciationTip ? String(p.pronunciationTip) : undefined,
+          }))
+        : [],
+      lessonPlanStages: Array.isArray(parsed.lessonPlanStages)
+        ? parsed.lessonPlanStages.map((st: any, idx: number) => ({
+            stageName: String(st?.stageName || `Stage ${idx + 1}`),
+            durationMinutes: Number(st?.durationMinutes) || 10,
+            teacherActivityEn: normMath(st?.teacherActivityEn || ""),
+            studentActivityEn: normMath(st?.studentActivityEn || ""),
+            vietnameseNote: normMath(st?.vietnameseNote || ""),
+            boardOrSlideContent: st?.boardOrSlideContent ? normMath(st.boardOrSlideContent) : undefined,
+          }))
+        : [],
+      slides: Array.isArray(parsed.slides)
+        ? parsed.slides.map((s: any, idx: number) => ({
+            slideNumber: Number(s?.slideNumber) || idx + 1,
+            slideTitleEn: normMath(s?.slideTitleEn || `Slide ${idx + 1}`),
+            slideTitleVi: s?.slideTitleVi ? normMath(s.slideTitleVi) : undefined,
+            slideSubtitleEn: s?.slideSubtitleEn ? normMath(s.slideSubtitleEn) : undefined,
+            bulletPointsEn: Array.isArray(s?.bulletPointsEn) ? s.bulletPointsEn.map((b: any) => normMath(b)).filter(Boolean) : [],
+            bulletPointsVi: Array.isArray(s?.bulletPointsVi) ? s.bulletPointsVi.map((b: any) => normMath(b)).filter(Boolean) : [],
+            keyFormulaLatex: s?.keyFormulaLatex ? normMath(s.keyFormulaLatex) : undefined,
+            teacherScriptEn: normMath(s?.teacherScriptEn || ""),
+            vietnameseNotes: normMath(s?.vietnameseNotes || ""),
+            visualSpec: s?.visualSpec
+              ? {
+                  visualType: s.visualSpec.visualType || "concept_diagram",
+                  captionEn: normMath(s.visualSpec.captionEn || ""),
+                  captionVi: normMath(s.visualSpec.captionVi || ""),
+                  highlightFormula: s.visualSpec.highlightFormula ? normMath(s.visualSpec.highlightFormula) : undefined,
+                  items: Array.isArray(s.visualSpec.items)
+                    ? s.visualSpec.items.map((it: any) => ({
+                        label: normMath(it?.label || ""),
+                        value: typeof it?.value === "number" ? it.value : Number(it?.value) || undefined,
+                        note: it?.note ? normMath(it.note) : undefined,
+                      }))
+                    : [],
+                }
+              : undefined,
+          }))
+        : [],
+      worksheetTasks: Array.isArray(parsed.worksheetTasks)
+        ? parsed.worksheetTasks.map((w: any, idx: number) => ({
+            id: `ws_${Date.now()}_${idx + 1}`,
+            partLabel: String(w?.partLabel || `Part ${String.fromCharCode(65 + idx)}`),
+            promptEn: normMath(w?.promptEn || ""),
+            promptVi: normMath(w?.promptVi || ""),
+            guidedHintVi: w?.guidedHintVi ? normMath(w.guidedHintVi) : undefined,
+            sampleAnswerEn: normMath(w?.sampleAnswerEn || ""),
+          }))
+        : [],
+      infographic: {
+        headlineEn: normMath(parsed.infographic?.headlineEn || parsed.titleEn || cleanLesson || trimmedPrompt),
+        headlineVi: normMath(parsed.infographic?.headlineVi || parsed.titleVi || cleanLesson || trimmedPrompt),
+        bigIdeaEn: normMath(parsed.infographic?.bigIdeaEn || ""),
+        bigIdeaVi: normMath(parsed.infographic?.bigIdeaVi || ""),
+        visualChartTitleEn: normMath(parsed.infographic?.visualChartTitleEn || "Visual Key Summary"),
+        visualChartData: Array.isArray(parsed.infographic?.visualChartData)
+          ? parsed.infographic.visualChartData.map((d: any) => ({
+              label: String(d?.label || ""),
+              value: Number(d?.value) || 0,
+              note: d?.note ? String(d.note) : undefined,
+            }))
+          : [],
+        blocks: Array.isArray(parsed.infographic?.blocks)
+          ? parsed.infographic.blocks.map((b: any, bIdx: number) => ({
+              headingEn: normMath(b?.headingEn || `Key Block ${bIdx + 1}`),
+              headingVi: normMath(b?.headingVi || ""),
+              keyFormulaLatex: b?.keyFormulaLatex ? normMath(b.keyFormulaLatex) : undefined,
+              accentTone: (["emerald", "indigo", "amber", "sky"].includes(b?.accentTone)
+                ? b.accentTone
+                : (["emerald", "indigo", "amber", "sky"][bIdx % 4])) as any,
+              points: Array.isArray(b?.points)
+                ? b.points.map((pt: any) => ({
+                    en: normMath(pt?.en || ""),
+                    vi: normMath(pt?.vi || ""),
+                  }))
+                : [],
+            }))
+          : [],
+      },
+      interactiveExercises: Array.isArray(parsed.interactiveExercises)
+        ? parsed.interactiveExercises.map((ex: any, idx: number) => ({
+            id: `eng_ex_${Date.now()}_${idx + 1}`,
+            index: idx + 1,
+            type: ex?.type === "short_answer" ? "short_answer" : "mcq",
+            difficulty: String(ex?.difficulty || (idx === 0 ? "Foundation" : idx === 3 ? "Extension" : "Core")),
+            questionEn: normMath(ex?.questionEn || ""),
+            optionsEn: Array.isArray(ex?.optionsEn)
+              ? ex.optionsEn.map((o: any, oi: number) => ({
+                  key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                  text: normMath(o?.text || ""),
+                }))
+              : undefined,
+            correctAnswer: String(ex?.correctAnswer || "A").trim(),
+            explanationEn: normMath(ex?.explanationEn || ""),
+            explanationVi: normMath(ex?.explanationVi || ""),
+          }))
+        : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    return res.json({ success: true, package: pkg });
+  } catch (err: any) {
+    const msg = err?.message || String(err);
+    if (msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED") || msg.includes("API key should be set")) {
+      return res.status(403).json({
+        success: false,
+        error: "Chưa cấu hình hoặc sai Gemini API Key.",
+      });
+    }
+    return res.status(502).json({
+      success: false,
+      error: `Không thể tạo bộ bài giảng Tiếng Anh lúc này (${msg.slice(0, 120)}).`,
+    });
+  }
+});
+
+app.post("/api/english-teaching/normalize-subtitles", async (req, res) => {
+  const { pkg, apiKey: bodyApiKey = "" } = req.body || {};
+  if (!pkg || typeof pkg !== "object") {
+    return res.status(400).json({ success: false, error: "Thiếu dữ liệu bài giảng." });
+  }
+
+  const customApiKey =
+    (req.headers["x-gemini-api-key"] as string) ||
+    (typeof bodyApiKey === "string" ? bodyApiKey : "");
+
+  const parseJsonObjectRobust = (rawText: string): any => {
+    if (!rawText) return null;
+    const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    const candidates: string[] = [cleaned];
+    const startObj = cleaned.indexOf("{");
+    const endObj = cleaned.lastIndexOf("}");
+    if (startObj !== -1 && endObj > startObj) {
+      candidates.push(cleaned.slice(startObj, endObj + 1));
+    }
+    for (const candidate of candidates) {
+      const escaped = escapeUnescapedLatexInJsonServer(candidate);
+      for (const variant of [escaped, candidate]) {
+        try {
+          const parsed = JSON.parse(variant);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  };
+
+  const normMath = (val: any): string => (val === null || val === undefined ? "" : normalizeMathInText(String(val)));
+  const VI_DIACRITICS_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/;
+  const needsEnTranslation = (enVal: string, viVal: string): boolean => {
+    const cleanEn = String(enVal || "").trim();
+    const cleanVi = String(viVal || "").trim();
+    if (pkg.teachingLevel !== "level_1") return false;
+    if (!cleanEn) return Boolean(cleanVi);
+    if (VI_DIACRITICS_RE.test(cleanEn)) return true;
+    if (cleanVi && cleanEn.toLowerCase() === cleanVi.toLowerCase() && VI_DIACRITICS_RE.test(cleanVi)) return true;
+    return false;
+  };
+
+  try {
+    const enItems: Array<{ key: string; vi: string; hintEn?: string }> = [];
+    if (needsEnTranslation(pkg.titleEn || "", pkg.titleVi || "")) {
+      enItems.push({ key: "titleEn", vi: pkg.titleVi || pkg.titleEn || "", hintEn: pkg.titleEn || "" });
+    }
+    const objViList: string[] = Array.isArray(pkg.objectivesVi) ? pkg.objectivesVi : [];
+    const objEnList: string[] = Array.isArray(pkg.objectivesEn) ? pkg.objectivesEn : [];
+    const objCount = Math.max(objViList.length, objEnList.length);
+    for (let i = 0; i < objCount; i++) {
+      if (needsEnTranslation(objEnList[i] || "", objViList[i] || "")) {
+        enItems.push({
+          key: `obj_${i}`,
+          vi: objViList[i] || objEnList[i] || "",
+          hintEn: objEnList[i] || "",
+        });
+      }
+    }
+
+    const slides: any[] = Array.isArray(pkg.slides) ? pkg.slides : [];
+    slides.forEach((s: any, sIdx: number) => {
+      if (needsEnTranslation(s?.slideTitleEn || "", s?.slideTitleVi || "")) {
+        enItems.push({
+          key: `s_${sIdx}_title`,
+          vi: s?.slideTitleVi || s?.slideTitleEn || "",
+          hintEn: s?.slideTitleEn || "",
+        });
+      }
+      const bVi: string[] = Array.isArray(s?.bulletPointsVi) ? s.bulletPointsVi : [];
+      const bEn: string[] = Array.isArray(s?.bulletPointsEn) ? s.bulletPointsEn : [];
+      const bCount = Math.max(bVi.length, bEn.length);
+      for (let bi = 0; bi < bCount; bi++) {
+        if (needsEnTranslation(bEn[bi] || "", bVi[bi] || "")) {
+          enItems.push({
+            key: `s_${sIdx}_b_${bi}`,
+            vi: bVi[bi] || bEn[bi] || "",
+            hintEn: bEn[bi] || "",
+          });
+        }
+      }
+      if (s?.visualSpec && needsEnTranslation(s.visualSpec.captionEn || "", s.visualSpec.captionVi || "")) {
+        enItems.push({
+          key: `s_${sIdx}_cap`,
+          vi: s.visualSpec.captionVi || s.visualSpec.captionEn || "",
+          hintEn: s.visualSpec.captionEn || "",
+        });
+      }
+    });
+
+    const vocabList: any[] = Array.isArray(pkg.vocabulary) ? pkg.vocabulary : [];
+    const vocabExampleItems: Array<{ key: string; term: string; en: string }> = [];
+    vocabList.forEach((v: any, vIdx: number) => {
+      if (v?.exampleSentence && !String(v?.exampleSentenceVi || "").trim()) {
+        vocabExampleItems.push({
+          key: `v_${vIdx}`,
+          term: String(v?.term || ""),
+          en: String(v.exampleSentence),
+        });
+      }
+    });
+
+    if (enItems.length === 0 && vocabExampleItems.length === 0) {
+      return res.json({ success: true, package: pkg });
+    }
+
+    const ai = getGeminiClient(customApiKey);
+    const keyTermsHint = vocabList.map((v: any) => v?.term).filter(Boolean).slice(0, 12);
+    const normalizePrompt = `Translate these STEM lesson lines accurately for Vietnamese high school students (${pkg.subject || "Toán học"}, ${pkg.grade || "Lớp 12"}).
+Key English terms to use naturally when appropriate: ${JSON.stringify(keyTermsHint)}.
+
+RULES:
+1. For every item in "toEnglish": translate "vi" (or mixed "hintEn") into 100% CLEAN, SIMPLE ENGLISH (CEFR A2-B1, ZERO Vietnamese words or diacritics, NO [[EN:...]] tags). Preserve every $...$ math formula intact!
+2. For every item in "toVietnamese": translate the English sentence "en" into natural Vietnamese, preserving every $...$ math formula intact!
+
+Input:
+${JSON.stringify({ toEnglish: enItems, toVietnamese: vocabExampleItems })}
+
+Return ONLY 1 valid JSON object:
+{
+  "enMap": { "key": "100% clean English..." },
+  "viMap": { "key": "Nghĩa Tiếng Việt tự nhiên..." }
+}`;
+
+    const resp = await generateWithGemini(ai, {
+      contents: normalizePrompt,
+      preferLiteModel: true,
+      timeoutMs: 45000,
+      maxAttempts: 1,
+      config: {
+        responseMimeType: "application/json",
+        systemInstruction: "Return valid JSON only with enMap and viMap. Output 100% clean English in enMap (zero Vietnamese characters) and natural Vietnamese in viMap.",
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const parsed = parseJsonObjectRobust((resp.text || "").trim());
+    if (!parsed) {
+      return res.status(502).json({ success: false, error: "Không chuẩn hóa được phụ đề." });
+    }
+
+    const enMap: Record<string, string> = (parsed.enMap && typeof parsed.enMap === "object") ? parsed.enMap : {};
+    const viMap: Record<string, string> = (parsed.viMap && typeof parsed.viMap === "object") ? parsed.viMap : {};
+
+    const nextObjectivesEn = [...objEnList];
+    for (let i = 0; i < objCount; i++) {
+      const tr = enMap[`obj_${i}`];
+      if (tr && !VI_DIACRITICS_RE.test(tr)) {
+        nextObjectivesEn[i] = normMath(tr);
+      }
+    }
+
+    const updatedPkg = {
+      ...pkg,
+      titleEn: enMap.titleEn && !VI_DIACRITICS_RE.test(enMap.titleEn) ? normMath(enMap.titleEn) : pkg.titleEn,
+      objectivesEn: nextObjectivesEn,
+      vocabulary: vocabList.map((v: any, idx: number) => {
+        const viTr = viMap[`v_${idx}`];
+        return {
+          ...v,
+          exampleSentenceVi: viTr ? normMath(viTr) : v.exampleSentenceVi || "",
+        };
+      }),
+      slides: slides.map((sl: any, sIdx: number) => {
+        const bVi: string[] = Array.isArray(sl?.bulletPointsVi) ? sl.bulletPointsVi : [];
+        const bEn: string[] = Array.isArray(sl?.bulletPointsEn) ? [...sl.bulletPointsEn] : [];
+        const bCount = Math.max(bVi.length, bEn.length);
+        for (let bi = 0; bi < bCount; bi++) {
+          const bTr = enMap[`s_${sIdx}_b_${bi}`];
+          if (bTr && !VI_DIACRITICS_RE.test(bTr)) {
+            bEn[bi] = normMath(bTr);
+          }
+        }
+        const titleTr = enMap[`s_${sIdx}_title`];
+        const capTr = enMap[`s_${sIdx}_cap`];
+        return {
+          ...sl,
+          slideTitleEn: titleTr && !VI_DIACRITICS_RE.test(titleTr) ? normMath(titleTr) : sl.slideTitleEn,
+          bulletPointsEn: bEn,
+          visualSpec: sl.visualSpec
+            ? {
+                ...sl.visualSpec,
+                captionEn: capTr && !VI_DIACRITICS_RE.test(capTr) ? normMath(capTr) : sl.visualSpec.captionEn,
+              }
+            : undefined,
+        };
+      }),
+      updatedAt: new Date().toISOString(),
+    };
+
+    return res.json({ success: true, package: updatedPkg });
+  } catch (err: any) {
+    return res.status(502).json({
+      success: false,
+      error: err?.message || "Không chuẩn hóa được phụ đề lúc này.",
+    });
+  }
+});
+
 
 // AI Independent Reflection & Critique: Re-solves every question from scratch to catch wrong answers, missing options, or ambiguous wording
 app.post("/api/ai/critique-quiz", async (req, res) => {

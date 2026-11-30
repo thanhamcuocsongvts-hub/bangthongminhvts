@@ -5,7 +5,7 @@ import {
   FolderOpen, ShieldCheck, KeyRound, RefreshCw, LogOut, 
   LogIn, Dices, Type, ChevronDown, Smartphone, Menu, X,
   GraduationCap, Sparkles, Zap, Sprout, Gamepad2, Presentation,
-  Calculator, Layers, Compass
+  Calculator, Layers, Compass, Languages
 } from 'lucide-react';
 import { TextScale, TeacherProfile } from '../types';
 import { useDeviceDetection } from '../hooks/useDeviceDetection';
@@ -17,6 +17,7 @@ export type ActiveTab =
   | 'reader'
   | 'quiz'
   | 'methods'
+  | 'english_teaching'
   | 'games'
   | 'embed';
 
@@ -45,6 +46,7 @@ interface HeaderBarProps {
   isCasioActive?: boolean;
   casioDisplayMode?: 'standalone' | 'with_blackboard';
   onOpenStepByStepSimulation?: () => void;
+  onOpenGlossaryBank?: () => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -72,6 +74,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   isCasioActive = false,
   casioDisplayMode = 'standalone',
   onOpenStepByStepSimulation,
+  onOpenGlossaryBank,
 }) => {
   const { isMobile } = useDeviceDetection();
   const [showTeacherMenu, setShowTeacherMenu] = useState<boolean>(false);
@@ -112,6 +115,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     { id: 'reader', label: 'Tài Liệu', shortLabel: 'Tài Liệu', icon: <BookOpen className="w-4 h-4 text-sky-400" />, desc: 'Đọc tài liệu gốc & trích xuất kiến thức AI' },
     { id: 'quiz', label: 'Tạo Đề', shortLabel: 'Tạo Đề', icon: <CheckSquare className="w-4 h-4 text-emerald-400" />, desc: 'Tạo đề AI, giao đề online, trình chiếu & phòng thi trực tiếp' },
     { id: 'methods', label: 'Phương Pháp', shortLabel: 'Phương Pháp', icon: <Compass className="w-4 h-4 text-teal-400" />, desc: 'Tạo trình tự các bước giải, công thức, ví dụ minh họa & bài tập tương tự' },
+    { id: 'english_teaching', label: 'Dạy Học Tiếng Anh', shortLabel: 'Dạy Tiếng Anh', icon: <Languages className="w-4 h-4 text-cyan-400" />, desc: 'Soạn giảng, Slide PP, Infographic, Phiếu song ngữ, Bài tập & Biểu đăng ký' },
     { id: 'games', label: 'Trò Chơi', shortLabel: 'Trò Chơi', icon: <Gamepad2 className="w-4 h-4 text-rose-400" />, desc: 'Game tương tác học tập, ôn luyện kiến thức' },
     { id: 'embed', label: 'Nhúng Web', shortLabel: 'Nhúng Web', icon: <Globe className="w-4 h-4 text-purple-400" />, desc: 'Video bài giảng YouTube & mô phỏng thí nghiệm' },
   ];
@@ -311,6 +315,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                                tab.id === 'reader' ? 'Đọc & trích xuất' :
                                tab.id === 'quiz' ? 'AI & ma trận' :
                                tab.id === 'methods' ? 'Các bước & ví dụ' :
+                               tab.id === 'english_teaching' ? 'Giáo án & Slide EN' :
                                tab.id === 'games' ? 'Ôn tập vui nhộn' : 'GeoGebra & PhET'}
                             </div>
                           </div>
@@ -335,6 +340,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     >
                       <Calculator className="w-4 h-4 text-sky-400 shrink-0" />
                       <span className="truncate">Máy tính 580</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setShowMobileDrawer(false);
+                        onOpenGlossaryBank?.();
+                      }}
+                      className="min-h-[48px] p-2.5 rounded-xl bg-indigo-950/70 border border-indigo-500/40 text-indigo-200 text-xs font-bold flex items-center gap-2 cursor-pointer active:scale-97"
+                    >
+                      <BookOpen className="w-4 h-4 text-indigo-400 shrink-0" />
+                      <span className="truncate">Ngân hàng từ</span>
                     </button>
 
                     <button
@@ -755,7 +771,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       </div>
 
       {/* 2. CENTER: DÀN TRỰC TIẾP TRÊN 1 HÀNG DUY NHẤT (flex-nowrap, justify-center, BỎ HOÀN TOÀN THANH TRƯỢT NGANG) */}
-      <nav className="flex items-center flex-nowrap justify-center gap-1 xl:gap-1.5 bg-slate-800/80 p-1 rounded-2xl border border-slate-700/60 min-w-0">
+      <nav className="flex items-center flex-nowrap justify-center gap-0.5 xl:gap-1 bg-slate-800/80 p-1 rounded-2xl border border-slate-700/60 min-w-0">
         {/* Các mục chính trên 1 hàng */}
         {tabs.filter((t) => t.id !== 'embed').map((tab) => {
           const isActive = activeTab === tab.id;
@@ -765,7 +781,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               key={tab.id}
               id={`tab-btn-${tab.id}`}
               onClick={() => onTabChange(tab.id)}
-              className={`px-2 xl:px-2.5 py-1 rounded-xl text-xs flex items-center gap-1.5 transition-all shrink-0 cursor-pointer ${
+              title={tab.desc}
+              className={`px-1.5 2xl:px-2.5 py-1 rounded-xl text-[11px] 2xl:text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
                 isWhiteboard
                   ? isActive
                     ? 'bg-emerald-600 text-white font-black shadow-md border-2 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)] ring-1 ring-emerald-400/60 scale-[1.02]'
@@ -819,7 +836,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           title="Mở máy tính khoa học Casio fx-580VN X (Hỗ trợ Độc lập hoặc Chèn song song cùng Bảng Xanh, Tài Liệu, Tạo Đề, Trò Chơi)"
         >
           <Calculator className={`w-3.5 h-3.5 ${isCasioActive ? 'text-white' : 'text-sky-400'}`} />
-          <span className="text-[11px] font-black tracking-tight">Máy tính 580 VN X</span>
+          <span className="text-[11px] font-black tracking-tight">
+            Casio 580<span className="hidden 2xl:inline"> VN X</span>
+          </span>
           {isCasioActive && casioDisplayMode === 'with_blackboard' && (
             <span className="px-1.5 py-0.2 rounded-md bg-white/20 text-[9px] font-black">
               Song song
@@ -827,14 +846,28 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           )}
         </button>
 
+        {/* Nút Ngân Hàng Từ Vựng Chuyên Ngành Tiếng Anh */}
+        <button
+          onClick={onOpenGlossaryBank}
+          className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-900 to-slate-900 hover:from-indigo-800 hover:to-slate-800 border border-indigo-400/50 text-indigo-200 text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95"
+          title="Mở Ngân hàng thuật ngữ Tiếng Anh chuyên ngành của tất cả các môn học"
+        >
+          <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="text-[11px] font-black tracking-tight whitespace-nowrap">
+            Ngân Hàng Từ
+          </span>
+        </button>
+
         {/* Nút Dựng hình từng bước & Thí nghiệm ảo KHTN */}
         <button
           onClick={onOpenStepByStepSimulation}
-          className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 border border-purple-500/50 text-purple-200 text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95"
+          className="px-2 py-1 rounded-xl bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 border border-purple-500/50 text-purple-200 text-xs font-bold flex items-center gap-1 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95"
           title="Dựng hình từng bước cho bài toán thực tế & Thí nghiệm ảo (Vật lý, Hóa học, Sinh học)"
         >
           <Layers className="w-3.5 h-3.5 text-purple-400" />
-          <span className="text-[11px] font-black tracking-tight">Dựng Hình & TN Ảo</span>
+          <span className="text-[11px] font-black tracking-tight">
+            Dựng Hình<span className="hidden 2xl:inline"> & TN Ảo</span>
+          </span>
         </button>
 
         {/* Nút Xuất bài giảng icon tròn tối giản w-8 h-8 */}

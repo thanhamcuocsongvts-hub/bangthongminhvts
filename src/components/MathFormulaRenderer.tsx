@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import katex from 'katex';
 import {
+  formatLatexEquivalenceLineBreaks,
   normalizeAccentsAndUnicodeScripts,
   normalizeAllMathInText,
   sanitizeMathExpression,
@@ -14,6 +15,7 @@ interface MathFormulaRendererProps {
   text?: string;
   className?: string;
   isBlock?: boolean;
+  breakOnEquivalence?: boolean;
 }
 
 // Convert simple science / chemistry notations like H2O, CO2, C6H12O6, Fe2+, SO4^2-, -> into clean LaTeX
@@ -51,25 +53,29 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
   text,
   className = '',
   isBlock = false,
+  breakOnEquivalence = false,
 }) => {
-  const renderedHtml = useMemo(() => {
+  const { renderedHtml, useBlockWrapper } = useMemo(() => {
     const rawInput = content ?? text ?? '';
-    if (!rawInput) return '';
+    if (!rawInput) return { renderedHtml: '', useBlockWrapper: false };
 
     const inputStr = String(rawInput);
-    if (!inputStr.trim()) return '';
+    if (!inputStr.trim()) return { renderedHtml: '', useBlockWrapper: false };
 
     const normalized = normalizeAllMathInText(inputStr).trim();
     const segments = splitMathDelimiters(normalized);
     const hasMathDelimiters = segments.some((s) => s.type === 'math' || s.type === 'display');
+    const isSingleMathOnly =
+      segments.length === 1 && (segments[0].type === 'math' || segments[0].type === 'display');
 
     if (hasMathDelimiters) {
-      return segments
+      const html = segments
         .map((seg) => {
           if (seg.type === 'display') {
             const cleanMath = sanitizeMathExpression(seg.inner);
+            const formattedMath = formatLatexEquivalenceLineBreaks(cleanMath, 16);
             try {
-              return katex.renderToString(cleanMath, {
+              return katex.renderToString(formattedMath, {
                 displayMode: true,
                 throwOnError: false,
                 strict: false,
@@ -81,9 +87,16 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
           }
           if (seg.type === 'math') {
             const cleanMath = sanitizeMathExpression(seg.inner);
+            const formattedMath = formatLatexEquivalenceLineBreaks(
+              cleanMath,
+              breakOnEquivalence ? 16 : 36
+            );
+            const didBreakMultiline = formattedMath !== cleanMath;
+            const shouldDisplayMode =
+              isBlock || didBreakMultiline || (breakOnEquivalence && isSingleMathOnly);
             try {
-              return katex.renderToString(cleanMath, {
-                displayMode: isBlock,
+              return katex.renderToString(formattedMath, {
+                displayMode: shouldDisplayMode,
                 throwOnError: false,
                 strict: false,
                 trust: true,
@@ -95,30 +108,39 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
           return escapeHtml(seg.value);
         })
         .join('');
+
+      return {
+        renderedHtml: html,
+        useBlockWrapper: Boolean(isBlock || (breakOnEquivalence && isSingleMathOnly)),
+      };
     }
 
     // If designated block formula (e.g. from slide formula or quiz formula card)
-    if (isBlock) {
+    if (isBlock || breakOnEquivalence) {
       const latex = formatScienceFormulaToLatex(normalized);
       const cleanMath = sanitizeMathExpression(latex);
+      const formattedMath = formatLatexEquivalenceLineBreaks(cleanMath, 16);
       try {
-        return katex.renderToString(cleanMath, {
-          displayMode: true,
-          throwOnError: false,
-          strict: false,
-          trust: true,
-        });
+        return {
+          renderedHtml: katex.renderToString(formattedMath, {
+            displayMode: true,
+            throwOnError: false,
+            strict: false,
+            trust: true,
+          }),
+          useBlockWrapper: true,
+        };
       } catch {
-        return escapeHtml(normalized);
+        return { renderedHtml: escapeHtml(normalized), useBlockWrapper: false };
       }
     }
 
-    return escapeHtml(normalized);
-  }, [content, text, isBlock]);
+    return { renderedHtml: escapeHtml(normalized), useBlockWrapper: false };
+  }, [content, text, isBlock, breakOnEquivalence]);
 
   return (
     <span
-      className={`inline-block ${className}`}
+      className={`${useBlockWrapper ? 'block w-full' : 'inline-block'} max-w-full ${className}`}
       dangerouslySetInnerHTML={{ __html: renderedHtml }}
     />
   );

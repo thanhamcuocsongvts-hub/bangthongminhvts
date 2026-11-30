@@ -467,7 +467,7 @@ export async function playAudioBuffer(
     try {
       const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
-      const effectiveRate = playbackRate ? Math.max(0.78, Math.min(1.35, playbackRate)) : 1.0;
+      const effectiveRate = playbackRate ? Math.max(0.52, Math.min(1.4, playbackRate)) : 1.0;
       if (effectiveRate !== 1.0 && source.playbackRate) {
         try {
           source.playbackRate.value = effectiveRate;
@@ -1276,7 +1276,50 @@ export function expandStemFormulasAndTerms(text: string): string {
 export function cleanMathForVietnameseTTS(text: string, isEnglishSubject: boolean = false): string {
   if (!text) return '';
   if (isEnglishSubject) {
-    return text.replace(/\$/g, ' ').replace(/\\/g, ' ').replace(/\s+/g, ' ').trim();
+    let en = String(text);
+    for (let iter = 0; iter < 4; iter++) {
+      if (!en.includes('frac')) break;
+      en = en.replace(/\\(?:d|t|c)?frac\{([^{}]*|\{[^{}]*\})\}\{([^{}]*|\{[^{}]*\})\}/g, ' $1 over $2 ');
+    }
+    for (let iter = 0; iter < 3; iter++) {
+      if (!en.includes('sqrt')) break;
+      en = en.replace(/\\sqrt\[(\d+)\]\{([^}]+)\}/g, ' root $1 of $2 ');
+      en = en.replace(/\\sqrt\{([^}]+)\}/g, ' square root of $1 ');
+    }
+    en = en
+      .replace(/\\text\{([^}]*)\}/g, ' $1 ')
+      .replace(/\\mathrm\{([^}]*)\}/g, ' $1 ')
+      .replace(/\\mathbb\{([A-Z])\}/g, ' $1 ')
+      .replace(/\\(?:vec|overrightarrow)\{([^}]+)\}/g, ' vector $1 ')
+      .replace(/\\perp/g, ' is perpendicular to ')
+      .replace(/\\parallel/g, ' is parallel to ')
+      .replace(/\\Leftrightarrow/g, ' if and only if ')
+      .replace(/\\Rightarrow|\\rightarrow|\\longrightarrow/g, ' implies ')
+      .replace(/\\approx/g, ' is approximately equal to ')
+      .replace(/\\ne\b|\\neq\b/g, ' is not equal to ')
+      .replace(/\\ge\b|\\geq\b/g, ' is greater than or equal to ')
+      .replace(/\\le\b|\\leq\b/g, ' is less than or equal to ')
+      .replace(/\^\s*\{?\\circ\}?/g, ' degrees ')
+      .replace(/\^2\b|\^\{2\}/g, ' squared ')
+      .replace(/\^3\b|\^\{3\}/g, ' cubed ')
+      .replace(/\^\{([^}]+)\}/g, ' to the power of $1 ')
+      .replace(/\\times/g, ' times ')
+      .replace(/\\div/g, ' divided by ')
+      .replace(/\\pm/g, ' plus or minus ')
+      .replace(/\\pi/g, ' pi ')
+      .replace(/\\alpha/g, ' alpha ')
+      .replace(/\\beta/g, ' beta ')
+      .replace(/\\omega/g, ' omega ')
+      .replace(/\\lambda/g, ' lambda ')
+      .replace(/\\Delta/g, ' delta ')
+      .replace(/\\Sigma|\\sum/g, ' sum ')
+      .replace(/\\int/g, ' integral ')
+      .replace(/\\lim/g, ' limit ')
+      .replace(/\\infty/g, ' infinity ')
+      .replace(/[\$\{\}\\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return en;
   }
 
   // Tiền xử lý ký hiệu STEM chuyên sâu (Toán, Lý, Hóa, Sinh, Tin học)
@@ -1861,6 +1904,8 @@ export interface SpeakOptions {
   isEnglish?: boolean;
   preferGemini?: boolean;
   preferWebSpeech?: boolean;
+  speechRate?: number;
+  suggestedEnglishTerms?: string[];
   onStart?: () => void;
   onEnd?: () => void;
   onError?: (err: any) => void;
@@ -1932,13 +1977,17 @@ export async function speakWithGoogleTranslateStream(
   onStart?: () => void,
   onEnd?: () => void,
   onError?: (err: any) => void,
-  preset?: VoiceTonePreset
+  preset?: VoiceTonePreset,
+  skipStopAndUnlock: boolean = false,
+  rateOverride?: number
 ): Promise<boolean> {
   if (!processedText || !processedText.trim()) return false;
 
-  stopAllSpeech();
-  isSpeechCancelled = false;
-  unlockWebAudio();
+  if (!skipStopAndUnlock) {
+    stopAllSpeech();
+    isSpeechCancelled = false;
+    unlockWebAudio();
+  }
 
   const effectivePreset = preset || VOICE_TONE_PRESETS[0];
   const voiceName = effectivePreset.geminiVoice || (effectivePreset.gender === 'male' ? 'Charon' : 'Kore');
@@ -1958,8 +2007,9 @@ export async function speakWithGoogleTranslateStream(
 
     const chunk = chunks[i];
     const encoded = encodeURIComponent(chunk);
+    const isSlowFlag = (rateOverride || playbackRate) <= 0.9 ? '1' : '0';
     const candidateUrls = [
-      `/api/tts?lang=${lang}&voice=${voiceName}&preset=${effectivePreset.id}&rate=${playbackRate}&text=${encoded}`,
+      `/api/tts?lang=${lang}&voice=${voiceName}&preset=${effectivePreset.id}&rate=${playbackRate}&slow=${isSlowFlag}&text=${encoded}`,
       `https://translate.googleapis.com/translate_tts?client=gtx&ie=UTF-8&tl=${lang}&dt=t&q=${encoded}`,
       `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encoded}`,
     ];
@@ -1989,7 +2039,9 @@ export async function speakWithGoogleTranslateStream(
             (audio as any).webkitPreservesPitch = true;
             (audio as any).mozPreservesPitch = true;
           } catch (_) {}
-          const effRate = Math.max(0.85, Math.min(1.42, (playbackRate || 1.15) * getSpeechSpeedMultiplier()));
+          const effRate = rateOverride
+            ? Math.max(0.65, Math.min(1.42, rateOverride))
+            : Math.max(0.85, Math.min(1.42, (playbackRate || 1.15) * getSpeechSpeedMultiplier()));
           try {
             audio.playbackRate = effRate;
           } catch (_) {}
@@ -2147,6 +2199,7 @@ async function fetchTtsChunkBytes(
   if (isValidGeminiApiKey(customKey)) {
     headers['x-gemini-api-key'] = customKey;
   }
+  const slowFlag = playbackRate <= 0.68 ? '2' : playbackRate <= 0.9 ? '1' : '0';
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 9500);
@@ -2160,6 +2213,7 @@ async function fetchTtsChunkBytes(
         voice: voiceName,
         preset: presetId,
         rate: playbackRate,
+        slow: slowFlag,
       }),
     });
     clearTimeout(timeoutId);
@@ -2178,7 +2232,7 @@ async function fetchTtsChunkBytes(
   // Fallback GET for cached proxy routes if POST failed
   try {
     const encoded = encodeURIComponent(chunkText);
-    const ttsUrl = `/api/tts?lang=${lang}&voice=${voiceName}&preset=${presetId}&rate=${playbackRate}&text=${encoded}`;
+    const ttsUrl = `/api/tts?lang=${lang}&voice=${voiceName}&preset=${presetId}&rate=${playbackRate}&slow=${slowFlag}&text=${encoded}`;
     const getHeaders: Record<string, string> = {};
     if (isValidGeminiApiKey(customKey)) {
       getHeaders['x-gemini-api-key'] = customKey;
@@ -2476,15 +2530,39 @@ async function transformChunkBytesForPreset(
   }
 }
 
-function getFallbackPresetAudioTuning(preset: VoiceTonePreset, engine?: string): { rate: number; detune: number; preferHtmlPreservesPitch: boolean } {
+function getFallbackPresetAudioTuning(
+  preset: VoiceTonePreset,
+  engine?: string,
+  rateOverride?: number
+): { rate: number; detune: number; preferHtmlPreservesPitch: boolean } {
+  if (typeof rateOverride === 'number' && !isNaN(rateOverride) && rateOverride > 0) {
+    if (engine === 'gemini-3.8' && rateOverride <= 0.92) {
+      // Gemini 3.8 generates natively slow audio when slow=1/2; allow noticeably gentler scaling for beginner examples
+      const gentleScale =
+        rateOverride <= 0.70
+          ? Math.max(0.68, Math.min(0.84, rateOverride / 0.80))
+          : Math.max(0.84, Math.min(1.02, rateOverride / 0.85));
+      return {
+        rate: gentleScale,
+        detune: 0,
+        preferHtmlPreservesPitch: false,
+      };
+    }
+    const clampedOverride = Math.max(0.55, Math.min(1.42, rateOverride));
+    return {
+      rate: clampedOverride,
+      detune: 0,
+      preferHtmlPreservesPitch: engine !== 'gemini-3.8',
+    };
+  }
   const speedMult = getSpeechSpeedMultiplier();
   if (engine === 'gemini-3.8') {
     const baseRate = preset.rate || 1.16;
-    const rate = Math.max(0.92, Math.min(1.32, 1.0 + (baseRate * speedMult - 1.16) * 0.55));
+    const rate = Math.max(0.86, Math.min(1.32, 1.0 + (baseRate * speedMult - 1.16) * 0.55));
     return { rate, detune: 0, preferHtmlPreservesPitch: false };
   }
   const dsp = getFallbackVoiceDspProfile(preset);
-  const rate = Math.max(0.98, Math.min(1.42, dsp.rate * speedMult));
+  const rate = Math.max(0.95, Math.min(1.42, dsp.rate * speedMult));
   return { rate, detune: 0, preferHtmlPreservesPitch: true };
 }
 
@@ -2570,7 +2648,7 @@ async function playUrlWithPersistentAudio(
       };
       el.onloadedmetadata = () => {
         if (el.duration && isFinite(el.duration) && el.duration > 0) {
-          const effRate = Math.max(0.85, playbackRate || 1.15);
+          const effRate = Math.max(0.65, playbackRate || 1.15);
           armSafetyTimer(Math.max(12000, Math.ceil((el.duration / effRate) * 1000) + 5000));
         }
       };
@@ -2588,7 +2666,7 @@ async function playUrlWithPersistentAudio(
         (el as any).webkitPreservesPitch = true;
         (el as any).mozPreservesPitch = true;
       } catch (_) {}
-      const targetRate = Math.max(0.85, Math.min(1.45, playbackRate || 1.15));
+      const targetRate = Math.max(0.65, Math.min(1.45, playbackRate || 1.15));
       try {
         el.playbackRate = targetRate;
       } catch (_) {}
@@ -2620,7 +2698,8 @@ async function playChunkBytes(
   preferHtmlAudio: boolean = isMobileOrSmartTV(),
   engine?: string,
   sessionId: number = activeSpeechSessionId,
-  alreadyMorphed: boolean = false
+  alreadyMorphed: boolean = false,
+  rateOverride?: number
 ): Promise<boolean> {
   if (isSpeechCancelled || sessionId !== activeSpeechSessionId) return false;
 
@@ -2632,7 +2711,7 @@ async function playChunkBytes(
   if (isSpeechCancelled || sessionId !== activeSpeechSessionId) return false;
 
   const mime = detectAudioMimeFromBytes(processedBuf);
-  const tuning = getFallbackPresetAudioTuning(preset, engine);
+  const tuning = getFallbackPresetAudioTuning(preset, engine, rateOverride);
   if (rawChunkBytesCache.size > 180) {
     const firstKey = rawChunkBytesCache.keys().next().value;
     if (firstKey) rawChunkBytesCache.delete(firstKey);
@@ -2707,7 +2786,8 @@ export async function speakWithGoogleCloudTTS(
   onStart?: () => void,
   onEnd?: () => void,
   onError?: (err: any) => void,
-  skipStopAndUnlock: boolean = false
+  skipStopAndUnlock: boolean = false,
+  rateOverride?: number
 ): Promise<boolean> {
   if (!processedText || !processedText.trim()) return false;
 
@@ -2720,15 +2800,16 @@ export async function speakWithGoogleCloudTTS(
 
   const preferHtml = isMobileOrSmartTV();
   const voiceName = preset.geminiVoice || (preset.gender === 'male' ? 'Charon' : 'Kore');
-  const playbackRate = preset.rate || 1.18;
-  const fullKey = `${preset.id}:::${voiceName}:::${lang}:::${processedText.trim()}`;
+  const playbackRate = rateOverride || preset.rate || 1.18;
+  const slowTag = playbackRate <= 0.68 ? 'vslow' : playbackRate <= 0.9 ? 'slow' : 'norm';
+  const fullKey = `${preset.id}:::${voiceName}:::${lang}:::${slowTag}:::${processedText.trim()}`;
 
   // 1. Nếu cả câu đã nằm trong RAM cache
   if (rawChunkBytesCache.has(fullKey)) {
     const cachedRaw = rawChunkBytesCache.get(fullKey)!;
-    const cachedTuning = getFallbackPresetAudioTuning(preset, cachedRaw.engine);
+    const cachedTuning = getFallbackPresetAudioTuning(preset, cachedRaw.engine, rateOverride);
     if (preferHtml || cachedTuning.preferHtmlPreservesPitch) {
-      const ok = await playChunkBytes(cachedRaw.bytes, fullKey, preset, onStart, true, cachedRaw.engine, mySession);
+      const ok = await playChunkBytes(cachedRaw.bytes, fullKey, preset, onStart, true, cachedRaw.engine, mySession, true, rateOverride);
       if (ok && mySession === activeSpeechSessionId && !isSpeechCancelled) {
         if (onEnd) onEnd();
         return true;
@@ -2737,7 +2818,7 @@ export async function speakWithGoogleCloudTTS(
   }
   if (!preferHtml && audioCache.has(fullKey)) {
     const cachedEntry = audioCache.get(fullKey)!;
-    const tuning = getFallbackPresetAudioTuning(preset, cachedEntry.engine);
+    const tuning = getFallbackPresetAudioTuning(preset, cachedEntry.engine, rateOverride);
     if (!tuning.preferHtmlPreservesPitch) {
       const ok = await playAudioBuffer(cachedEntry.buffer, onStart, onEnd, tuning.rate, tuning.detune);
       if (ok && mySession === activeSpeechSessionId && !isSpeechCancelled) return true;
@@ -2749,7 +2830,7 @@ export async function speakWithGoogleCloudTTS(
   if (chunks.length === 0) return false;
 
   const chunkFetchPromises = chunks.map((chunk) => {
-    const chunkKey = `${preset.id}:::${voiceName}:::${lang}:::${chunk}`;
+    const chunkKey = `${preset.id}:::${voiceName}:::${lang}:::${slowTag}:::${chunk}`;
     if (rawChunkBytesCache.has(chunkKey)) {
       const c = rawChunkBytesCache.get(chunkKey)!;
       return Promise.resolve({
@@ -2803,12 +2884,12 @@ export async function speakWithGoogleCloudTTS(
 
     let chunkOk = false;
     if (result.rawBytes) {
-      chunkOk = await playChunkBytes(result.rawBytes, result.chunkKey, preset, triggerStartOnce, preferHtml, result.engine, mySession, true);
+      chunkOk = await playChunkBytes(result.rawBytes, result.chunkKey, preset, triggerStartOnce, preferHtml, result.engine, mySession, true, rateOverride);
     } else if (result.cachedEntry) {
-      const tuning = getFallbackPresetAudioTuning(preset, result.engine);
+      const tuning = getFallbackPresetAudioTuning(preset, result.engine, rateOverride);
       chunkOk = await playAudioBuffer(result.cachedEntry.buffer, triggerStartOnce, undefined, tuning.rate, tuning.detune);
     } else if (result.arrayBuf) {
-      chunkOk = await playChunkBytes(result.arrayBuf, result.chunkKey, preset, triggerStartOnce, preferHtml, result.engine, mySession);
+      chunkOk = await playChunkBytes(result.arrayBuf, result.chunkKey, preset, triggerStartOnce, preferHtml, result.engine, mySession, false, rateOverride);
     }
 
     if (!chunkOk) {
@@ -2832,12 +2913,14 @@ export async function speakWithGoogleCloudTTS(
     hasStarted ? undefined : onStart,
     onEnd,
     undefined,
-    preset
+    preset,
+    true,
+    rateOverride
   );
   if (fallbackOk) return true;
 
   if (mySession === activeSpeechSessionId && !isSpeechCancelled) {
-    const wsOk = speakWithWebSpeech(processedText, preset, lang, hasStarted ? undefined : onStart, onEnd, onError);
+    const wsOk = speakWithWebSpeech(processedText, preset, lang, hasStarted ? undefined : onStart, onEnd, onError, rateOverride);
     if (wsOk) return true;
     if (onError) {
       onError(new Error('Không thể phát âm thanh AI trên thiết bị này'));
@@ -2857,7 +2940,8 @@ export function speakWithWebSpeech(
   lang: 'vi' | 'en' = 'vi',
   onStart?: () => void,
   onEnd?: () => void,
-  onError?: (err: any) => void
+  onError?: (err: any) => void,
+  rateOverride?: number
 ): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
@@ -2918,7 +3002,10 @@ export function speakWithWebSpeech(
       const utterance = new SpeechSynthesisUtterance(part);
       utterance.lang = targetLang;
       utterance.pitch = Math.max(0.92, Math.min(1.12, preset.pitch || 1.0));
-      utterance.rate = Math.max(0.9, Math.min(1.45, (preset.rate || 1.18) * getSpeechSpeedMultiplier()));
+      utterance.rate =
+        typeof rateOverride === 'number' && rateOverride > 0
+          ? Math.max(0.52, Math.min(1.45, rateOverride))
+          : Math.max(0.9, Math.min(1.45, (preset.rate || 1.18) * getSpeechSpeedMultiplier()));
       utterance.volume = 1.0;
       if (matchedVoice) {
         utterance.voice = matchedVoice;
@@ -2945,7 +3032,7 @@ export function speakWithWebSpeech(
           if (!hasStarted) {
             // Nếu chưa kịp phát câu đầu đã lỗi -> chuyển sang máy chủ TTS ngay
             try { window.speechSynthesis.cancel(); } catch (_) {}
-            speakWithGoogleCloudTTS(processedText, preset, lang, onStart, onEnd, onError);
+            speakWithGoogleCloudTTS(processedText, preset, lang, onStart, onEnd, onError, true, rateOverride);
             return;
           }
           currentIndex++;
@@ -2968,7 +3055,7 @@ export function speakWithWebSpeech(
               window.speechSynthesis.cancel();
             } catch (_) {}
             (window as any)._activeUtterances = null;
-            speakWithGoogleCloudTTS(processedText, preset, lang, onStart, onEnd, onError);
+            speakWithGoogleCloudTTS(processedText, preset, lang, onStart, onEnd, onError, true, rateOverride);
           }
         }, 850);
       }
@@ -3032,19 +3119,27 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
 
   if (!processed) return false;
 
-  // 1. Kiểm tra RAM cache theo đúng sắc thái giọng (preset.id + voiceName + lang)
-  const cacheKey = `${preset.id}:::${voiceName}:::${lang}:::${processed.trim()}`;
+  // 1. Kiểm tra RAM cache theo đúng sắc thái giọng (preset.id + voiceName + lang + tốc độ slow/normal)
+  const userSpeedMult = getSpeechSpeedMultiplier();
+  const rateOverride =
+    typeof options.speechRate === 'number' && options.speechRate > 0
+      ? Math.max(0.62, Math.min(1.25, options.speechRate))
+      : isEnglish
+      ? Math.max(0.62, Math.min(1.05, 0.74 * userSpeedMult))
+      : undefined;
+  const slowTag = rateOverride && rateOverride <= 0.9 ? 'slow' : 'norm';
+  const cacheKey = `${preset.id}:::${voiceName}:::${lang}:::${slowTag}:::${processed.trim()}`;
   const preferHtml = isMobileOrSmartTV();
 
   if (rawChunkBytesCache.has(cacheKey)) {
     const cachedRaw = rawChunkBytesCache.get(cacheKey)!;
-    const cachedTuning = getFallbackPresetAudioTuning(preset, cachedRaw.engine);
+    const cachedTuning = getFallbackPresetAudioTuning(preset, cachedRaw.engine, rateOverride);
     if (preferHtml || cachedTuning.preferHtmlPreservesPitch) {
-      playChunkBytes(cachedRaw.bytes, cacheKey, preset, options.onStart, true, cachedRaw.engine, mySession, true).then((ok) => {
+      playChunkBytes(cachedRaw.bytes, cacheKey, preset, options.onStart, true, cachedRaw.engine, mySession, true, rateOverride).then((ok) => {
         if (ok && !isSpeechCancelled && mySession === activeSpeechSessionId && options.onEnd) {
           options.onEnd();
         } else if (!ok && !isSpeechCancelled && mySession === activeSpeechSessionId) {
-          speakWithGoogleCloudTTS(processed, preset, lang, options.onStart, options.onEnd, options.onError, true);
+          speakWithGoogleCloudTTS(processed, preset, lang, options.onStart, options.onEnd, options.onError, true, rateOverride);
         }
       });
       return true;
@@ -3053,11 +3148,11 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
 
   if (!preferHtml && audioCache.has(cacheKey)) {
     const cachedEntry = audioCache.get(cacheKey)!;
-    const tuning = getFallbackPresetAudioTuning(preset, cachedEntry.engine);
+    const tuning = getFallbackPresetAudioTuning(preset, cachedEntry.engine, rateOverride);
     if (!tuning.preferHtmlPreservesPitch) {
       playAudioBuffer(cachedEntry.buffer, options.onStart, options.onEnd, tuning.rate, tuning.detune).then((ok) => {
         if (!ok && !isSpeechCancelled && mySession === activeSpeechSessionId) {
-          speakWithGoogleCloudTTS(processed, preset, lang, options.onStart, options.onEnd, options.onError, true);
+          speakWithGoogleCloudTTS(processed, preset, lang, options.onStart, options.onEnd, options.onError, true, rateOverride);
         }
       });
       return true;
@@ -3065,11 +3160,9 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
   }
 
   const hasNaturalLocal = !isEnglish && hasLocalNaturalVietnameseVoice(preset.gender);
-  const customGeminiKey = getEffectiveGeminiApiKey();
-  const hasGeminiKeyHint = isValidGeminiApiKey(customGeminiKey);
 
-  // Luôn ưu tiên /api/tts + bộ xử lý WSOLA âm sắc đa giọng (Cô giáo / Thầy giáo / MC / Phát thanh viên / Kể chuyện)
-  // trừ trường hợp dùng trực tiếp Web Speech theo yêu cầu riêng hoặc môn Tiếng Anh có giọng bản ngữ.
+  // Luôn ưu tiên /api/tts (Gemini 3.8 Neural TTS diễn cảm & rõ lời cho Tiếng Anh lẫn Tiếng Việt)
+  // trừ trường hợp gọi riêng preferWebSpeech === true
   const useWebSpeechFirst =
     !preferHtml &&
     options.preferWebSpeech === true &&
@@ -3080,20 +3173,13 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
 
   if (useWebSpeechFirst) {
     try {
-      const started = speakWithWebSpeech(processed, preset, lang, options.onStart, options.onEnd, options.onError);
-      if (started) return true;
-    } catch (_) {}
-  }
-
-  if (isEnglish && !preferHtml && !hasGeminiKeyHint && detectedServerTtsEngine !== 'gemini-3.8') {
-    try {
-      const started = speakWithWebSpeech(processed, preset, lang, options.onStart, options.onEnd, options.onError);
+      const started = speakWithWebSpeech(processed, preset, lang, options.onStart, options.onEnd, options.onError, rateOverride);
       if (started) return true;
     } catch (_) {}
   }
 
   // Máy chủ TTS stream (/api/tts) + DSP tách biệt rõ ràng từng giọng đọc
-  speakWithGoogleCloudTTS(processed, preset, lang, options.onStart, options.onEnd, options.onError, true);
+  speakWithGoogleCloudTTS(processed, preset, lang, options.onStart, options.onEnd, options.onError, true, rateOverride);
   return true;
 }
 
@@ -3438,3 +3524,362 @@ export function speakGameVoiceEvent(
   if (!text) return false;
   return speakText(text, options);
 }
+
+// =========================================================================
+// BILINGUAL LEVEL 1 / 2 / 3 SPEECH ENGINE (Dạy Học Tiếng Anh Bộ Môn)
+// =========================================================================
+
+export interface BilingualSpeechSegment {
+  lang: 'vi' | 'en';
+  text: string;
+  isTerm?: boolean;
+}
+
+export function stripBilingualMarkers(text: string): string {
+  if (!text) return '';
+  return String(text).replace(/\[\[EN:([^\]]+)\]\]/g, '$1');
+}
+
+function escapeRegExpForTerms(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Tách văn bản có gắn thẻ [[EN:...]] hoặc các thuật ngữ Tiếng Anh gợi ý thành các đoạn tuần tự VI / EN
+ * phục vụ Mức 1: đọc Tiếng Việt bình thường và tự động chuyển giọng Tiếng Anh chuẩn khi gặp từ khóa gợi ý.
+ */
+export function parseBilingualSegments(
+  rawText: string,
+  suggestedEnglishTerms: string[] = []
+): BilingualSpeechSegment[] {
+  if (!rawText || !rawText.trim()) return [];
+  const source = String(rawText);
+
+  const markerRegex = /\[\[EN:([^\]]+)\]\]/g;
+  const preliminary: BilingualSpeechSegment[] = [];
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = markerRegex.exec(source)) !== null) {
+    if (match.index > lastIdx) {
+      preliminary.push({ lang: 'vi', text: source.slice(lastIdx, match.index) });
+    }
+    const enVal = match[1].trim();
+    if (enVal) {
+      preliminary.push({ lang: 'en', text: enVal, isTerm: true });
+    }
+    lastIdx = markerRegex.lastIndex;
+  }
+  if (lastIdx < source.length) {
+    preliminary.push({ lang: 'vi', text: source.slice(lastIdx) });
+  }
+
+  // Clean & sort optional suggestedEnglishTerms longest-first for fallback matching inside plain VI chunks
+  const cleanTerms = Array.from(
+    new Set(
+      (suggestedEnglishTerms || [])
+        .map((t) => String(t || '').trim())
+        .filter((t) => t.length >= 2 && /[a-zA-Z]/.test(t))
+    )
+  ).sort((a, b) => b.length - a.length);
+
+  if (cleanTerms.length === 0) {
+    return preliminary.filter((seg) => seg.text.trim().length > 0);
+  }
+
+  const termPattern = new RegExp(
+    `\\b(${cleanTerms.map(escapeRegExpForTerms).join('|')})\\b`,
+    'gi'
+  );
+
+  const finalSegments: BilingualSpeechSegment[] = [];
+  for (const seg of preliminary) {
+    if (seg.lang === 'en') {
+      finalSegments.push(seg);
+      continue;
+    }
+    const text = seg.text;
+    let idx = 0;
+    let m: RegExpExecArray | null;
+    termPattern.lastIndex = 0;
+    while ((m = termPattern.exec(text)) !== null) {
+      if (m.index > idx) {
+        const viPart = text.slice(idx, m.index);
+        if (viPart.trim()) finalSegments.push({ lang: 'vi', text: viPart });
+      }
+      finalSegments.push({ lang: 'en', text: m[0], isTerm: true });
+      idx = termPattern.lastIndex;
+    }
+    if (idx < text.length) {
+      const tail = text.slice(idx);
+      if (tail.trim()) finalSegments.push({ lang: 'vi', text: tail });
+    }
+  }
+
+  return finalSegments.filter((s) => s.text.trim().length > 0);
+}
+
+/**
+ * Đọc tuần tự câu song ngữ (Mức 1):
+ * Các phần Tiếng Việt đọc bằng giọng Tiếng Việt bình thường;
+ * chỉ riêng các từ/cụm Tiếng Anh được gợi ý ([[EN:...]] hoặc thuật ngữ) được phát âm chuẩn Tiếng Anh.
+ */
+export function speakMixedBilingualText(
+  rawText: string,
+  options: SpeakOptions = {}
+): boolean {
+  const segments = parseBilingualSegments(rawText, options.suggestedEnglishTerms || []);
+  if (segments.length === 0) return false;
+
+  unlockWebAudio();
+  stopAllSpeech();
+  isSpeechCancelled = false;
+  const mySession = activeSpeechSessionId;
+  const preset = options.preset || VOICE_TONE_PRESETS[0];
+
+  let started = false;
+  const notifyStartOnce = () => {
+    if (!started && !isSpeechCancelled && mySession === activeSpeechSessionId) {
+      started = true;
+      if (options.onStart) options.onStart();
+    }
+  };
+
+  const speakSingleSegment = (seg: BilingualSpeechSegment): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (isSpeechCancelled || mySession !== activeSpeechSessionId) {
+        resolve();
+        return;
+      }
+      const isEn = seg.lang === 'en';
+      const cleaned = isEn
+        ? cleanMathForVietnameseTTS(seg.text, true)
+        : preprocessSpeechText(seg.text, false);
+
+      if (!cleaned || !cleaned.trim()) {
+        resolve();
+        return;
+      }
+
+      const userSpeedMult = getSpeechSpeedMultiplier();
+      const rateForSeg = isEn
+        ? (options.speechRate ? Math.max(0.62, Math.min(1.1, options.speechRate)) : Math.max(0.62, Math.min(0.95, 0.74 * userSpeedMult)))
+        : options.speechRate;
+      const done = () => resolve();
+
+      speakWithGoogleCloudTTS(
+        cleaned,
+        preset,
+        seg.lang,
+        notifyStartOnce,
+        done,
+        done,
+        true,
+        rateForSeg
+      );
+    });
+
+  (async () => {
+    try {
+      for (const seg of segments) {
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) break;
+        await speakSingleSegment(seg);
+      }
+    } catch (err) {
+      if (options.onError) options.onError(err);
+    } finally {
+      if (!isSpeechCancelled && mySession === activeSpeechSessionId && options.onEnd) {
+        options.onEnd();
+      }
+    }
+  })();
+
+  return true;
+}
+
+/**
+ * Bộ điều phối giọng đọc AI tự động theo 3 Mức độ biên soạn:
+ * - level_1: Đọc Tiếng Việt bình thường, chỉ đọc Tiếng Anh chậm & rõ ở các từ gợi ý liên quan.
+ * - level_2: Đọc Tiếng Anh CHẬM, RÕ LỜI, DIỄN CẢM (rate ~0.72) giúp học sinh nghe rõ từng từ.
+ * - level_3: Đọc Tiếng Anh rõ ràng, truyền cảm (rate ~0.82).
+ */
+export function speakLevelAwareText(
+  rawText: string,
+  teachingLevel: 'level_1' | 'level_2' | 'level_3' = 'level_2',
+  options: SpeakOptions = {}
+): boolean {
+  if (!rawText || !rawText.trim()) return false;
+  if (teachingLevel === 'level_1') {
+    return speakMixedBilingualText(rawText, options);
+  }
+  const cleanText = stripBilingualMarkers(rawText);
+  const speedMult = getSpeechSpeedMultiplier();
+  if (teachingLevel === 'level_2') {
+    return speakText(cleanText, {
+      ...options,
+      isEnglish: true,
+      subject: 'English',
+      speechRate: options.speechRate || Math.max(0.62, Math.min(0.95, 0.72 * speedMult)),
+    });
+  }
+  return speakText(cleanText, {
+    ...options,
+    isEnglish: true,
+    subject: 'English',
+    speechRate: options.speechRate || Math.max(0.68, Math.min(1.05, 0.82 * speedMult)),
+  });
+}
+
+/**
+ * Phát câu khen thưởng hoặc động viên bằng Tiếng Anh đơn giản nhất khi HS trả lời đúng / sai
+ */
+export function speakSimpleEnglishFeedback(
+  isCorrect: boolean,
+  preset: VoiceTonePreset = VOICE_TONE_PRESETS[0],
+  slowClear: boolean = false
+): boolean {
+  const praises = [
+    'Well done!',
+    'Great job!',
+    'Good job!',
+    'Excellent!',
+    'Awesome!',
+    'You got it!',
+  ];
+  const encourages = [
+    'Nice try!',
+    'Try again!',
+    'Almost there!',
+    'Keep going!',
+  ];
+  const pool = isCorrect ? praises : encourages;
+  const picked = pool[Math.floor(Math.random() * pool.length)];
+  return speakText(picked, {
+    preset,
+    isEnglish: true,
+    subject: 'English',
+    speechRate: slowClear ? 0.74 : 0.82,
+  });
+}
+
+export type DelayedTermSpeechPhase = 'term' | 'waiting' | 'example';
+
+export interface DelayedTermSpeechOptions extends SpeakOptions {
+  pauseMs?: number;
+  onPhaseChange?: (phase: DelayedTermSpeechPhase) => void;
+}
+
+/**
+ * Đọc chậm & rõ 1 thuật ngữ Tiếng Anh:
+ * 1) Đọc từ vựng chậm rãi
+ * 2) Nghỉ im lặng 3 giây (mặc định 3000ms) để học sinh nghe thấm và lặp lại
+ * 3) Nói "Example." rồi đọc ví dụ cụ thể thật chậm, rõ lời cho người mới học
+ */
+export function speakTermWithDelayedExample(
+  termText: string,
+  exampleText?: string,
+  options: DelayedTermSpeechOptions = {}
+): boolean {
+  const cleanTerm = cleanMathForVietnameseTTS(termText || '', true);
+  if (!cleanTerm) return false;
+
+  const cleanExample = cleanMathForVietnameseTTS(exampleText || '', true);
+  const pauseMs = typeof options.pauseMs === 'number' ? Math.max(0, options.pauseMs) : 3000;
+
+  unlockWebAudio();
+  stopAllSpeech();
+  isSpeechCancelled = false;
+  const mySession = activeSpeechSessionId;
+
+  const preset = options.preset || VOICE_TONE_PRESETS[0];
+  const speedMult = getSpeechSpeedMultiplier();
+  const termRate = Math.max(0.60, Math.min(0.85, 0.68 * speedMult));
+  const exampleRate = Math.max(0.52, Math.min(0.68, 0.56 * speedMult));
+
+  let started = false;
+  const triggerStartOnce = () => {
+    if (!started && !isSpeechCancelled && mySession === activeSpeechSessionId) {
+      started = true;
+      options.onStart?.();
+    }
+  };
+
+  const speakUtteranceAsync = (utteranceText: string, rate: number): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (isSpeechCancelled || mySession !== activeSpeechSessionId || !utteranceText.trim()) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      speakWithGoogleCloudTTS(
+        utteranceText,
+        preset,
+        'en',
+        triggerStartOnce,
+        done,
+        done,
+        true,
+        rate
+      );
+    });
+
+  const sleepCancellable = (ms: number): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (ms <= 0 || isSpeechCancelled || mySession !== activeSpeechSessionId) {
+        resolve();
+        return;
+      }
+      const startedAt = Date.now();
+      const tick = () => {
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) {
+          resolve();
+          return;
+        }
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= ms) {
+          resolve();
+          return;
+        }
+        setTimeout(tick, Math.min(120, ms - elapsed));
+      };
+      setTimeout(tick, Math.min(120, ms));
+    });
+
+  (async () => {
+    try {
+      options.onPhaseChange?.('term');
+      await speakUtteranceAsync(cleanTerm, termRate);
+      if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+
+      if (cleanExample) {
+        options.onPhaseChange?.('waiting');
+        await sleepCancellable(pauseMs);
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+
+        options.onPhaseChange?.('example');
+        await speakUtteranceAsync('Example.', termRate);
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+
+        await sleepCancellable(350);
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+
+        await speakUtteranceAsync(cleanExample, exampleRate);
+      }
+    } catch (err) {
+      options.onError?.(err);
+    } finally {
+      if (!isSpeechCancelled && mySession === activeSpeechSessionId) {
+        options.onEnd?.();
+      }
+    }
+  })();
+
+  return true;
+}
+
+

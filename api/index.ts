@@ -839,7 +839,18 @@ export default async function handler(req: any, res: any) {
       const voice = validVoices.includes(requestedVoice) ? requestedVoice : 'Kore';
       const presetId = String(req.query?.preset || parsedUrl.searchParams.get('preset') || voice).trim();
       const allowGemini = Boolean(ai) && parsedUrl.searchParams.get('useGemini') !== '0';
-      const cacheKey = `${allowGemini ? 'g38' : 'gt'}:${voice}:${presetId}:${lang}:${text}`;
+      const rawRateParam = req.query?.rate || parsedUrl.searchParams.get('rate');
+      const isExtraSlowEnglish =
+        lang === 'en' &&
+        (String(req.query?.slow || parsedUrl.searchParams.get('slow') || '') === '2' ||
+          (rawRateParam !== undefined && rawRateParam !== null && Number(rawRateParam) <= 0.68));
+      const isSlowEnglish =
+        isExtraSlowEnglish ||
+        (lang === 'en' &&
+          (String(req.query?.slow || parsedUrl.searchParams.get('slow') || '') === '1' ||
+            (rawRateParam !== undefined && rawRateParam !== null && Number(rawRateParam) <= 0.92)));
+      const speedTier = isExtraSlowEnglish ? 'vslow' : isSlowEnglish ? 'slow' : 'norm';
+      const cacheKey = `${allowGemini ? 'g38' : 'gt'}:${voice}:${presetId}:${lang}:${speedTier}:${text}`;
 
       if (ttsAudioCache.has(cacheKey)) {
         const cached = ttsAudioCache.get(cacheKey)!;
@@ -856,7 +867,11 @@ export default async function handler(req: any, res: any) {
           const voiceSpec = VOICE_STYLE_HINTS[voice] || VOICE_STYLE_HINTS.Kore;
           const langStylePrefix =
             lang === 'en'
-              ? 'Natural English pronunciation. '
+              ? isExtraSlowEnglish
+                ? 'Speak VERY SLOWLY, word by word, with clear brief pauses between every word and gentle, super-clear articulation for beginner English learners. '
+                : isSlowEnglish
+                ? 'Speak slowly, clearly, warmly, and expressively like a caring bilingual teacher speaking to high school students learning STEM in English. Enunciate every word distinctly with gentle, natural pauses between words and phrases. '
+                : 'Warm, expressive, clear standard English classroom teacher voice. '
               : 'Natural standard Vietnamese pronunciation (miền Bắc/chuẩn SGK). ';
           const speechStyle = `${langStylePrefix}${voiceSpec.style}`;
 
@@ -2085,6 +2100,539 @@ QUY TẮC KỸ THUẬT BẮT BUỘC:
     }
   }
 
+  // 7. Generate Complete Bilingual / English-Medium Teaching Package
+  if (url.includes('/api/ai/generate-english-teaching') && req.method === 'POST') {
+    const {
+      prompt: rawPrompt = '',
+      subject = 'Toán học',
+      grade = 'Lớp 12',
+      englishRatio = 'Mức 2: Câu Tiếng Anh ngắn gọn, dễ hiểu (đọc AI chậm & rõ)',
+      teachingLevel: rawTeachingLevel = 'level_2',
+      suggestedTerms = [],
+      className = '12A1',
+      studentCount = 45,
+      englishCoTeacher = '',
+      scheduleTiming = '1 bài/học kỳ 1, tuần 17, tiết 51',
+      textbookLesson = '',
+      mode = 'full',
+      fastMode = false,
+      existingPackage = null,
+      exerciseCount = 4,
+    } = req.body || {};
+    const teachingLevel: 'level_1' | 'level_2' | 'level_3' =
+      rawTeachingLevel === 'level_1' || rawTeachingLevel === 'level_3' ? rawTeachingLevel : 'level_2';
+    const cleanSuggestedTerms: string[] = Array.isArray(suggestedTerms)
+      ? suggestedTerms.map((t: any) => String(t || '').trim()).filter(Boolean).slice(0, 12)
+      : [];
+
+    const cleanLesson = String(textbookLesson || '').trim();
+    const trimmedPrompt = String(rawPrompt || '').trim() || cleanLesson;
+    if (!trimmedPrompt && mode !== 'more_exercises') {
+      return res.status(400).json({
+        success: false,
+        error: 'Vui lòng chọn bài học SGK hoặc nhập chủ đề giảng dạy bằng Tiếng Anh.',
+      });
+    }
+    if (!ai) {
+      return res.status(403).json({ success: false, error: 'Chưa cấu hình Gemini API Key.' });
+    }
+
+    const parseJsonObjectRobust = (rawText: string): any => {
+      if (!rawText) return null;
+      const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const candidates: string[] = [cleaned];
+      const startObj = cleaned.indexOf('{');
+      const endObj = cleaned.lastIndexOf('}');
+      if (startObj !== -1 && endObj > startObj) {
+        candidates.push(cleaned.slice(startObj, endObj + 1));
+      }
+      for (const candidate of candidates) {
+        const escaped = escapeUnescapedLatexInJsonServerless(candidate);
+        for (const variant of [escaped, candidate]) {
+          try {
+            const parsed = JSON.parse(variant);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              return parsed;
+            }
+          } catch (_) {}
+        }
+      }
+      return null;
+    };
+
+    const parseJsonArrayRobust = (rawText: string): any[] => {
+      const parsed = safeParseServerlessJsonWithLatex(rawText);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && typeof parsed === 'object' && Array.isArray((parsed as any).exercises)) {
+        return (parsed as any).exercises;
+      }
+      return [];
+    };
+
+    const normMath = (val: any): string => (val === null || val === undefined ? '' : normalizeServerlessMathInText(String(val)));
+    const subjectEnMap: Record<string, string> = {
+      'Toán học': 'Mathematics',
+      'Vật lý': 'Physics',
+      'Hóa học': 'Chemistry',
+      'Sinh học': 'Biology',
+      'Khoa học tự nhiên': 'Natural Science',
+      'Tin học': 'Computer Science',
+      'Lịch sử & Địa lý': 'History & Geography',
+      'Giáo dục kinh tế & pháp luật': 'Economics & Law',
+    };
+    const subjectEn = subjectEnMap[subject] || subject;
+
+    const callModelWithFallback = async (promptText: string, systemInstruction: string, timeoutMs: number) => {
+      const modelsOrder = fastMode
+        ? (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const)
+        : SERVERLESS_TEXT_MODELS;
+      let lastErr: any = null;
+      for (const model of modelsOrder) {
+        try {
+          return await Promise.race([
+            ai.models.generateContent({
+              model,
+              contents: promptText,
+              config: buildServerlessModelConfig(model, {
+                responseMimeType: 'application/json',
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              }),
+            }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Timeout after ${Math.round(timeoutMs / 1000)}s for ${model}`)), timeoutMs)),
+          ]);
+        } catch (err: any) {
+          lastErr = err;
+          if (isServerlessFatalAuthErr(err?.message || String(err))) throw err;
+        }
+      }
+      throw lastErr || new Error('All models failed');
+    };
+
+    try {
+      if (mode === 'more_exercises' && existingPackage) {
+        const count = Math.min(Math.max(Number(exerciseCount) || 4, 2), 6);
+        const existingQs = Array.isArray(existingPackage.interactiveExercises)
+          ? existingPackage.interactiveExercises.map((e: any) => e.questionEn).slice(0, 8)
+          : [];
+        const morePrompt = `You are a CLIL specialist teaching ${subjectEn} (${grade}, Vietnamese MOET 2018 Curriculum) in English with Vietnamese support.
+Topic: "${existingPackage.titleEn}" (${existingPackage.titleVi}).
+Avoid duplicating: ${JSON.stringify(existingQs)}.
+Create ${count} NEW interactive English exercises (mix of MCQ with 4 options A, B, C, D and 1 short_answer).
+Return ONLY a JSON array of ${count} objects with type, difficulty, questionEn, optionsEn, correctAnswer, explanationEn, explanationVi.`;
+        const resp = await callModelWithFallback(morePrompt, 'You are a bilingual STEM CLIL teacher. Return valid JSON only.', 26000);
+        const arr = parseJsonArrayRobust((resp.text || '').trim());
+        if (arr.length === 0) {
+          return res.status(502).json({ success: false, error: 'AI chưa trả về thêm được bài tập Tiếng Anh.' });
+        }
+        const baseIdx = Array.isArray(existingPackage.interactiveExercises) ? existingPackage.interactiveExercises.length : 0;
+        const exercises = arr.map((ex: any, i: number) => ({
+          id: `eng_ex_${Date.now()}_${i + 1}`,
+          index: baseIdx + i + 1,
+          type: ex.type === 'short_answer' ? 'short_answer' : 'mcq',
+          difficulty: String(ex.difficulty || (i === 0 ? 'Foundation' : 'Core')),
+          questionEn: normMath(ex.questionEn || ''),
+          optionsEn: Array.isArray(ex.optionsEn)
+            ? ex.optionsEn.map((o: any, oi: number) => ({
+                key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                text: normMath(o?.text || ''),
+              }))
+            : undefined,
+          correctAnswer: String(ex.correctAnswer || 'A').trim(),
+          explanationEn: normMath(ex.explanationEn || ''),
+          explanationVi: normMath(ex.explanationVi || ''),
+        }));
+        return res.status(200).json({ success: true, exercises });
+      }
+
+      const suggestedTermsNote =
+        cleanSuggestedTerms.length > 0
+          ? `\nSUGGESTED SUBJECT TERMS:\n${cleanSuggestedTerms.map((t) => `- ${t}`).join('\n')}\n`
+          : '';
+      const levelInstruction =
+        teachingLevel === 'level_1'
+          ? `LEVEL 1 — SONG NGỮ HỖ TRỢ / MỨC CƠ BẢN (20%–30% EN · GIAI ĐOẠN KHỞI ĐỘNG): Teacher explains core concepts, logic, and manages class mainly in Vietnamese; integrate topic English Glossary, formula/symbol pronunciation, and simple classroom commands. STRICT FORMAT RULE: NEVER mix Vietnamese and English in the same sentence (no "Equation của Plane...", no "[[EN:...]]" inside Vietnamese). Write "titleVi", "objectivesVi", "slides[].slideTitleVi", "slides[].bulletPointsVi", "slides[].vietnameseNotes", "slides[].visualSpec.captionVi", "lessonPlanStages[].vietnameseNote", "worksheetTasks[].promptVi", and "interactiveExercises[].explanationVi" in 100% PURE, NATURAL VIETNAMESE strictly aligned with SGK Kết nối tri thức. Write "titleEn", "objectivesEn", "slides[].slideTitleEn", "slides[].bulletPointsEn", "slides[].teacherScriptEn", "slides[].visualSpec.captionEn", "worksheetTasks[].promptEn", and "interactiveExercises[].questionEn" in 100% CLEAN, SIMPLE ENGLISH (short A2-B1 sentences matching the Vietnamese lines 1-to-1, with NO Vietnamese words) to serve as italic English subtitles. Keep "vocabulary" as standard English terms & formula/symbol readings with IPA, Vietnamese, mathNotation, beginner exampleSentence, and exampleSentenceVi, plus practical basic classroom commands in "classroomPhrases".`
+          : teachingLevel === 'level_2'
+          ? `LEVEL 2 — SONG NGỮ KẾT HỢP / CHUYỂN TIẾP (50%–70% EN · GIAI ĐOẠN PHÁT TRIỂN): Use short, clear English sentences (8-14 words, CEFR A2-B1, easy for slow AI speech) for familiar sections: lesson intro, stating definitions, theorems, problem statements, and standard worked-example steps; use Vietnamese ("vietnameseNotes", "lessonPlanStages[].vietnameseNote", "explanationVi") specifically to explain abstract concepts, complex logical proofs, and deep student questions. Design "worksheetTasks" as bilingual worksheets requiring students to write short solutions or summarize proof steps using standard English sentence frames ("guidedHintVi" + "sampleAnswerEn").`
+          : `LEVEL 3 — TOÀN PHẦN TIẾNG ANH EMI/CLIL (90%–100% EN · GIAI ĐOẠN HOÀN THIỆN): Conduct entire teaching flow (lecturing, probing questions, group discussion prompts, exercises, assessment) in natural academic English via CLIL so students think directly in English without intermediate Vietnamese translation; keep "vietnameseNotes" and "explanationVi" strictly minimal for terminology cross-reference only in special cases.`;
+
+      const fullPrompt = `You are a Master CLIL Educator in Vietnam designing a comprehensive lesson package for teaching ${subject} (${subjectEn}) in English strictly following Vietnam's GDPT 2018 textbook series "Kết nối tri thức với cuộc sống".
+Topic / Textbook Lesson: "${cleanLesson || trimmedPrompt}" (${grade})
+Additional Teacher Request: "${trimmedPrompt}"
+English Usage Mode: ${englishRatio}
+${suggestedTermsNote}
+${levelInstruction}
+STRICT REQUIREMENTS:
+- VERBATIM TEXTBOOK FIDELITY (BẮT BUỘC TUÂN THỦ TUYỆT ĐỐI SGK KẾT NỐI TRI THỨC 2018): Every definition, theorem/law, property, symbol, unit, and formula MUST match word-for-word / accurately the official Vietnamese textbook series "Kết nối tri thức với cuộc sống" (${subject} ${grade}, GDPT 2018). Never mix conventions from other textbook series.
+- Follow SGK Kết nối tri thức (${subject} ${grade}, GDPT 2018) progression thoroughly: Khởi động -> Định nghĩa & Ký hiệu -> Định lý/Tính chất & Công thức -> Ví dụ minh họa 1 & 2 có lời giải từng bước -> Tổng kết.
+- PROGRESSIVE-DISCLOSURE FORMAT: Every item in BOTH "bulletPointsVi" and "bulletPointsEn" MUST start with a crisp Topic Heading followed by ":" (e.g., "Định nghĩa: ..." / "Definition: ...") so slides display topic headings first and reveal full textbook details when clicked.
+- Return ONLY 1 valid JSON object with fields: titleEn, titleVi, objectivesEn, objectivesVi, vocabulary (8-10 individual items with term, ipa, partOfSpeech, vietnamese, exampleSentence, exampleSentenceVi, mathNotation), classroomPhrases (5 items), lessonPlanStages (4 stages), slides (EXACTLY 6 rich slides with slideNumber, slideTitleEn, slideTitleVi, slideSubtitleEn, bulletPointsEn with 3-4 detailed "Heading: Content" bullets, bulletPointsVi matching bulletPointsEn 1-to-1, keyFormulaLatex, teacherScriptEn, vietnameseNotes, visualSpec), worksheetTasks (3 tasks), infographic (headlineEn, headlineVi, bigIdeaEn, bigIdeaVi, visualChartTitleEn, visualChartData, blocks), interactiveExercises (4 exercises with explanationEn and explanationVi).`;
+
+      const resp = await callModelWithFallback(fullPrompt, 'You are a Senior Bilingual STEM Curriculum Specialist for Vietnamese high schools following SGK Kết nối tri thức (GDPT 2018). Return valid JSON with 6 detailed slides, 1-to-1 Vietnamese subtitles (bulletPointsVi), and KaTeX math in $...$.', 42000);
+      const parsed = parseJsonObjectRobust((resp.text || '').trim());
+      if (!parsed) {
+        return res.status(502).json({ success: false, error: 'AI chưa trả về đúng định dạng bài giảng Tiếng Anh.' });
+      }
+
+      const now = new Date().toISOString();
+      const pkg = {
+        id: `eng_pkg_${Date.now()}`,
+        titleEn: normMath(parsed.titleEn || cleanLesson || trimmedPrompt),
+        titleVi: normMath(parsed.titleVi || cleanLesson || trimmedPrompt),
+        subject,
+        subjectEn,
+        grade,
+        topicPrompt: trimmedPrompt,
+        englishRatio,
+        teachingLevel,
+        suggestedEnglishTerms: cleanSuggestedTerms,
+        className: String(className || '12A1'),
+        studentCount: Number(studentCount) || 45,
+        englishCoTeacher: String(englishCoTeacher || ''),
+        scheduleTiming: String(scheduleTiming || '1 bài/học kỳ 1, tuần 17, tiết 51'),
+        organizationMode:
+          'Soạn giảng bằng tiếng Anh có ghi chú Tiếng Việt, phiếu học tập song ngữ, có hình ảnh minh họa, có bài tập tương tác bằng tiếng Anh (có giải thích tiếng Việt khi cần thiết)',
+        objectivesEn: Array.isArray(parsed.objectivesEn) ? parsed.objectivesEn.map((x: any) => normMath(x)).filter(Boolean) : [],
+        objectivesVi: Array.isArray(parsed.objectivesVi) ? parsed.objectivesVi.map((x: any) => normMath(x)).filter(Boolean) : [],
+        vocabulary: Array.isArray(parsed.vocabulary)
+          ? parsed.vocabulary.map((v: any) => ({
+              term: String(v?.term || ''),
+              ipa: String(v?.ipa || ''),
+              partOfSpeech: String(v?.partOfSpeech || 'noun'),
+              vietnamese: String(v?.vietnamese || ''),
+              exampleSentence: normMath(v?.exampleSentence || ''),
+              exampleSentenceVi: v?.exampleSentenceVi ? normMath(v.exampleSentenceVi) : '',
+              mathNotation: v?.mathNotation ? normMath(v.mathNotation) : undefined,
+            }))
+          : [],
+        classroomPhrases: Array.isArray(parsed.classroomPhrases)
+          ? parsed.classroomPhrases.map((p: any) => ({
+              stage: String(p?.stage || 'Classroom'),
+              englishPhrase: normMath(p?.englishPhrase || ''),
+              vietnameseMeaning: String(p?.vietnameseMeaning || ''),
+              pronunciationTip: p?.pronunciationTip ? String(p.pronunciationTip) : undefined,
+            }))
+          : [],
+        lessonPlanStages: Array.isArray(parsed.lessonPlanStages)
+          ? parsed.lessonPlanStages.map((st: any, idx: number) => ({
+              stageName: String(st?.stageName || `Stage ${idx + 1}`),
+              durationMinutes: Number(st?.durationMinutes) || 10,
+              teacherActivityEn: normMath(st?.teacherActivityEn || ''),
+              studentActivityEn: normMath(st?.studentActivityEn || ''),
+              vietnameseNote: normMath(st?.vietnameseNote || ''),
+              boardOrSlideContent: st?.boardOrSlideContent ? normMath(st.boardOrSlideContent) : undefined,
+            }))
+          : [],
+        slides: Array.isArray(parsed.slides)
+          ? parsed.slides.map((s: any, idx: number) => ({
+              slideNumber: Number(s?.slideNumber) || idx + 1,
+              slideTitleEn: normMath(s?.slideTitleEn || `Slide ${idx + 1}`),
+              slideTitleVi: s?.slideTitleVi ? normMath(s.slideTitleVi) : undefined,
+              slideSubtitleEn: s?.slideSubtitleEn ? normMath(s.slideSubtitleEn) : undefined,
+              bulletPointsEn: Array.isArray(s?.bulletPointsEn) ? s.bulletPointsEn.map((b: any) => normMath(b)).filter(Boolean) : [],
+              bulletPointsVi: Array.isArray(s?.bulletPointsVi) ? s.bulletPointsVi.map((b: any) => normMath(b)).filter(Boolean) : [],
+              keyFormulaLatex: s?.keyFormulaLatex ? normMath(s.keyFormulaLatex) : undefined,
+              teacherScriptEn: normMath(s?.teacherScriptEn || ''),
+              vietnameseNotes: normMath(s?.vietnameseNotes || ''),
+              visualSpec: s?.visualSpec
+                ? {
+                    visualType: s.visualSpec.visualType || 'concept_diagram',
+                    captionEn: normMath(s.visualSpec.captionEn || ''),
+                    captionVi: normMath(s.visualSpec.captionVi || ''),
+                    highlightFormula: s.visualSpec.highlightFormula ? normMath(s.visualSpec.highlightFormula) : undefined,
+                    items: Array.isArray(s.visualSpec.items)
+                      ? s.visualSpec.items.map((it: any) => ({
+                          label: normMath(it?.label || ''),
+                          value: typeof it?.value === 'number' ? it.value : Number(it?.value) || undefined,
+                          note: it?.note ? normMath(it.note) : undefined,
+                        }))
+                      : [],
+                  }
+                : undefined,
+            }))
+          : [],
+        worksheetTasks: Array.isArray(parsed.worksheetTasks)
+          ? parsed.worksheetTasks.map((w: any, idx: number) => ({
+              id: `ws_${Date.now()}_${idx + 1}`,
+              partLabel: String(w?.partLabel || `Part ${String.fromCharCode(65 + idx)}`),
+              promptEn: normMath(w?.promptEn || ''),
+              promptVi: normMath(w?.promptVi || ''),
+              guidedHintVi: w?.guidedHintVi ? normMath(w.guidedHintVi) : undefined,
+              sampleAnswerEn: normMath(w?.sampleAnswerEn || ''),
+            }))
+          : [],
+        infographic: {
+          headlineEn: normMath(parsed.infographic?.headlineEn || parsed.titleEn || cleanLesson || trimmedPrompt),
+          headlineVi: normMath(parsed.infographic?.headlineVi || parsed.titleVi || cleanLesson || trimmedPrompt),
+          bigIdeaEn: normMath(parsed.infographic?.bigIdeaEn || ''),
+          bigIdeaVi: normMath(parsed.infographic?.bigIdeaVi || ''),
+          visualChartTitleEn: normMath(parsed.infographic?.visualChartTitleEn || 'Visual Key Summary'),
+          visualChartData: Array.isArray(parsed.infographic?.visualChartData)
+            ? parsed.infographic.visualChartData.map((d: any) => ({
+                label: String(d?.label || ''),
+                value: Number(d?.value) || 0,
+                note: d?.note ? String(d.note) : undefined,
+              }))
+            : [],
+          blocks: Array.isArray(parsed.infographic?.blocks)
+            ? parsed.infographic.blocks.map((b: any, bIdx: number) => ({
+                headingEn: normMath(b?.headingEn || `Key Block ${bIdx + 1}`),
+                headingVi: normMath(b?.headingVi || ''),
+                keyFormulaLatex: b?.keyFormulaLatex ? normMath(b.keyFormulaLatex) : undefined,
+                accentTone: (['emerald', 'indigo', 'amber', 'sky'].includes(b?.accentTone)
+                  ? b.accentTone
+                  : ['emerald', 'indigo', 'amber', 'sky'][bIdx % 4]) as any,
+                points: Array.isArray(b?.points)
+                  ? b.points.map((pt: any) => ({
+                      en: normMath(pt?.en || ''),
+                      vi: normMath(pt?.vi || ''),
+                    }))
+                  : [],
+              }))
+            : [],
+        },
+        interactiveExercises: Array.isArray(parsed.interactiveExercises)
+          ? parsed.interactiveExercises.map((ex: any, idx: number) => ({
+              id: `eng_ex_${Date.now()}_${idx + 1}`,
+              index: idx + 1,
+              type: ex?.type === 'short_answer' ? 'short_answer' : 'mcq',
+              difficulty: String(ex?.difficulty || (idx === 0 ? 'Foundation' : idx === 3 ? 'Extension' : 'Core')),
+              questionEn: normMath(ex?.questionEn || ''),
+              optionsEn: Array.isArray(ex?.optionsEn)
+                ? ex.optionsEn.map((o: any, oi: number) => ({
+                    key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                    text: normMath(o?.text || ''),
+                  }))
+                : undefined,
+              correctAnswer: String(ex?.correctAnswer || 'A').trim(),
+              explanationEn: normMath(ex?.explanationEn || ''),
+              explanationVi: normMath(ex?.explanationVi || ''),
+            }))
+          : [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      return res.status(200).json({ success: true, package: pkg });
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      return res.status(isServerlessFatalAuthErr(msg) ? 403 : 502).json({
+        success: false,
+        error: isServerlessFatalAuthErr(msg)
+          ? 'Chưa cấu hình hoặc sai Gemini API Key.'
+          : `Không thể tạo bộ bài giảng Tiếng Anh lúc này (${msg.slice(0, 120)}).`,
+      });
+    }
+  }
+
+  if (pathname === '/api/english-teaching/normalize-subtitles' && req.method === 'POST') {
+    const { pkg, apiKey: bodyApiKey = '' } = req.body || {};
+    if (!pkg || typeof pkg !== 'object') {
+      return res.status(400).json({ success: false, error: 'Thiếu dữ liệu bài giảng.' });
+    }
+    if (!ai) {
+      return res.status(403).json({ success: false, error: 'Chưa cấu hình Gemini API Key.' });
+    }
+
+    const parseJsonObjectRobust = (rawText: string): any => {
+      if (!rawText) return null;
+      const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const candidates: string[] = [cleaned];
+      const startObj = cleaned.indexOf('{');
+      const endObj = cleaned.lastIndexOf('}');
+      if (startObj !== -1 && endObj > startObj) {
+        candidates.push(cleaned.slice(startObj, endObj + 1));
+      }
+      for (const candidate of candidates) {
+        const escaped = escapeUnescapedLatexInJsonServerless(candidate);
+        for (const variant of [escaped, candidate]) {
+          try {
+            const parsed = JSON.parse(variant);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              return parsed;
+            }
+          } catch (_) {}
+        }
+      }
+      return null;
+    };
+
+    const normMath = (val: any): string => (val === null || val === undefined ? '' : normalizeServerlessMathInText(String(val)));
+    const VI_DIACRITICS_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]/;
+    const needsEnTranslation = (enVal: string, viVal: string): boolean => {
+      const cleanEn = String(enVal || '').trim();
+      const cleanVi = String(viVal || '').trim();
+      if (pkg.teachingLevel !== 'level_1') return false;
+      if (!cleanEn) return Boolean(cleanVi);
+      if (VI_DIACRITICS_RE.test(cleanEn)) return true;
+      if (cleanVi && cleanEn.toLowerCase() === cleanVi.toLowerCase() && VI_DIACRITICS_RE.test(cleanVi)) return true;
+      return false;
+    };
+
+    try {
+      const enItems: Array<{ key: string; vi: string; hintEn?: string }> = [];
+      if (needsEnTranslation(pkg.titleEn || '', pkg.titleVi || '')) {
+        enItems.push({ key: 'titleEn', vi: pkg.titleVi || pkg.titleEn || '', hintEn: pkg.titleEn || '' });
+      }
+      const objViList: string[] = Array.isArray(pkg.objectivesVi) ? pkg.objectivesVi : [];
+      const objEnList: string[] = Array.isArray(pkg.objectivesEn) ? pkg.objectivesEn : [];
+      const objCount = Math.max(objViList.length, objEnList.length);
+      for (let i = 0; i < objCount; i++) {
+        if (needsEnTranslation(objEnList[i] || '', objViList[i] || '')) {
+          enItems.push({
+            key: `obj_${i}`,
+            vi: objViList[i] || objEnList[i] || '',
+            hintEn: objEnList[i] || '',
+          });
+        }
+      }
+
+      const slides: any[] = Array.isArray(pkg.slides) ? pkg.slides : [];
+      slides.forEach((s: any, sIdx: number) => {
+        if (needsEnTranslation(s?.slideTitleEn || '', s?.slideTitleVi || '')) {
+          enItems.push({
+            key: `s_${sIdx}_title`,
+            vi: s?.slideTitleVi || s?.slideTitleEn || '',
+            hintEn: s?.slideTitleEn || '',
+          });
+        }
+        const bVi: string[] = Array.isArray(s?.bulletPointsVi) ? s.bulletPointsVi : [];
+        const bEn: string[] = Array.isArray(s?.bulletPointsEn) ? s.bulletPointsEn : [];
+        const bCount = Math.max(bVi.length, bEn.length);
+        for (let bi = 0; bi < bCount; bi++) {
+          if (needsEnTranslation(bEn[bi] || '', bVi[bi] || '')) {
+            enItems.push({
+              key: `s_${sIdx}_b_${bi}`,
+              vi: bVi[bi] || bEn[bi] || '',
+              hintEn: bEn[bi] || '',
+            });
+          }
+        }
+        if (s?.visualSpec && needsEnTranslation(s.visualSpec.captionEn || '', s.visualSpec.captionVi || '')) {
+          enItems.push({
+            key: `s_${sIdx}_cap`,
+            vi: s.visualSpec.captionVi || s.visualSpec.captionEn || '',
+            hintEn: s.visualSpec.captionEn || '',
+          });
+        }
+      });
+
+      const vocabList: any[] = Array.isArray(pkg.vocabulary) ? pkg.vocabulary : [];
+      const vocabExampleItems: Array<{ key: string; term: string; en: string }> = [];
+      vocabList.forEach((v: any, vIdx: number) => {
+        if (v?.exampleSentence && !String(v?.exampleSentenceVi || '').trim()) {
+          vocabExampleItems.push({
+            key: `v_${vIdx}`,
+            term: String(v?.term || ''),
+            en: String(v.exampleSentence),
+          });
+        }
+      });
+
+      if (enItems.length === 0 && vocabExampleItems.length === 0) {
+        return res.status(200).json({ success: true, package: pkg });
+      }
+
+      const keyTermsHint = vocabList.map((v: any) => v?.term).filter(Boolean).slice(0, 12);
+      const normalizePrompt = `Translate these STEM lesson lines accurately for Vietnamese high school students (${pkg.subject || 'Toán học'}, ${pkg.grade || 'Lớp 12'}).
+Key English terms to use naturally when appropriate: ${JSON.stringify(keyTermsHint)}.
+
+RULES:
+1. For every item in "toEnglish": translate "vi" (or mixed "hintEn") into 100% CLEAN, SIMPLE ENGLISH (CEFR A2-B1, ZERO Vietnamese words or diacritics, NO [[EN:...]] tags). Preserve every $...$ math formula intact!
+2. For every item in "toVietnamese": translate the English sentence "en" into natural Vietnamese, preserving every $...$ math formula intact!
+
+Input:
+${JSON.stringify({ toEnglish: enItems, toVietnamese: vocabExampleItems })}
+
+Return ONLY 1 valid JSON object:
+{
+  "enMap": { "key": "100% clean English..." },
+  "viMap": { "key": "Nghĩa Tiếng Việt tự nhiên..." }
+}`;
+
+      const modelsOrder = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
+      let resp: any = null;
+      for (const model of modelsOrder) {
+        try {
+          resp = await Promise.race([
+            ai.models.generateContent({
+              model,
+              contents: normalizePrompt,
+              config: buildServerlessModelConfig(model, {
+                responseMimeType: 'application/json',
+                systemInstruction: 'Return valid JSON only with enMap and viMap. Output 100% clean English in enMap (zero Vietnamese characters) and natural Vietnamese in viMap.',
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              }),
+            }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 42000)),
+          ]);
+          if (resp?.text) break;
+        } catch (_) {}
+      }
+
+      const parsed = parseJsonObjectRobust((resp?.text || '').trim());
+      if (!parsed) {
+        return res.status(502).json({ success: false, error: 'Không chuẩn hóa được phụ đề.' });
+      }
+
+      const enMap: Record<string, string> = parsed.enMap && typeof parsed.enMap === 'object' ? parsed.enMap : {};
+      const viMap: Record<string, string> = parsed.viMap && typeof parsed.viMap === 'object' ? parsed.viMap : {};
+
+      const nextObjectivesEn = [...objEnList];
+      for (let i = 0; i < objCount; i++) {
+        const tr = enMap[`obj_${i}`];
+        if (tr && !VI_DIACRITICS_RE.test(tr)) {
+          nextObjectivesEn[i] = normMath(tr);
+        }
+      }
+
+      const updatedPkg = {
+        ...pkg,
+        titleEn: enMap.titleEn && !VI_DIACRITICS_RE.test(enMap.titleEn) ? normMath(enMap.titleEn) : pkg.titleEn,
+        objectivesEn: nextObjectivesEn,
+        vocabulary: vocabList.map((v: any, idx: number) => {
+          const viTr = viMap[`v_${idx}`];
+          return {
+            ...v,
+            exampleSentenceVi: viTr ? normMath(viTr) : v.exampleSentenceVi || '',
+          };
+        }),
+        slides: slides.map((sl: any, sIdx: number) => {
+          const bVi: string[] = Array.isArray(sl?.bulletPointsVi) ? sl.bulletPointsVi : [];
+          const bEn: string[] = Array.isArray(sl?.bulletPointsEn) ? [...sl.bulletPointsEn] : [];
+          const bCount = Math.max(bVi.length, bEn.length);
+          for (let bi = 0; bi < bCount; bi++) {
+            const bTr = enMap[`s_${sIdx}_b_${bi}`];
+            if (bTr && !VI_DIACRITICS_RE.test(bTr)) {
+              bEn[bi] = normMath(bTr);
+            }
+          }
+          const titleTr = enMap[`s_${sIdx}_title`];
+          const capTr = enMap[`s_${sIdx}_cap`];
+          return {
+            ...sl,
+            slideTitleEn: titleTr && !VI_DIACRITICS_RE.test(titleTr) ? normMath(titleTr) : sl.slideTitleEn,
+            bulletPointsEn: bEn,
+            visualSpec: sl.visualSpec
+              ? {
+                  ...sl.visualSpec,
+                  captionEn: capTr && !VI_DIACRITICS_RE.test(capTr) ? normMath(capTr) : sl.visualSpec.captionEn,
+                }
+              : undefined,
+          };
+        }),
+        updatedAt: new Date().toISOString(),
+      };
+
+      return res.status(200).json({ success: true, package: updatedPkg });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Không chuẩn hóa được phụ đề lúc này.',
+      });
+    }
+  }
+
   return res.status(404).json({ error: 'Endpoint not found on serverless router' });
 }
+
 

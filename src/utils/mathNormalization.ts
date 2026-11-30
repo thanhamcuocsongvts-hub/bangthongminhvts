@@ -156,7 +156,7 @@ export function recoverCorruptedJsonLatexControlChars(text: string, inMathMode: 
  */
 export function collapseDoubleBackslashLatexCommands(text: string): string {
   if (!text || !text.includes('\\\\')) return text;
-  return text.replace(/\\\\([a-zA-Z]{2,})/g, (full, cmd) =>
+  return text.replace(/(?<!\\)\\\\([a-zA-Z]{2,})/g, (full, cmd) =>
     KNOWN_LATEX_COMMANDS.has(cmd) ? `\\${cmd}` : full
   );
 }
@@ -574,6 +574,97 @@ export function sanitizeMathExpression(raw: string): string {
   return math;
 }
 
+/**
+ * Splits a sanitized LaTeX math expression onto multiple aligned lines starting cleanly
+ * at top-level equivalence operators (\Leftrightarrow, \Longleftrightarrow, \iff)
+ * so long equations never wrap awkwardly mid-term after + or -.
+ */
+export function formatLatexEquivalenceLineBreaks(latex: string, minLength = 20): string {
+  if (!latex) return latex;
+  const trimmed = latex.trim();
+  if (trimmed.length < minLength) return latex;
+  if (/^\\begin\{(?:aligned|align\*?|gathered|gather\*?)\}/.test(trimmed)) return latex;
+  if (!/\\(?:Leftrightarrow|Longleftrightarrow|iff)\b/.test(trimmed)) return latex;
+
+  let braceDepth = 0;
+  let envDepth = 0;
+  let lrDepth = 0;
+  const splitPoints: Array<{ start: number; end: number; op: string }> = [];
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '\\') {
+      const rest = trimmed.slice(i);
+      if (rest.startsWith('\\{') || rest.startsWith('\\}') || rest.startsWith('\\\\')) {
+        i += 1;
+        continue;
+      }
+      if (/^\\begin\{/.test(rest)) {
+        envDepth++;
+        i += 6;
+        continue;
+      }
+      if (/^\\end\{/.test(rest)) {
+        envDepth = Math.max(0, envDepth - 1);
+        i += 4;
+        continue;
+      }
+      if (/^\\left(?![a-zA-Z])/.test(rest)) {
+        lrDepth++;
+        i += 4;
+        continue;
+      }
+      if (/^\\right(?![a-zA-Z])/.test(rest)) {
+        lrDepth = Math.max(0, lrDepth - 1);
+        i += 5;
+        continue;
+      }
+
+      if (braceDepth === 0 && envDepth === 0 && lrDepth === 0) {
+        const opMatch = rest.match(/^(\\(?:Longleftrightarrow|Leftrightarrow|iff))(?![a-zA-Z])/);
+        if (opMatch) {
+          splitPoints.push({
+            start: i,
+            end: i + opMatch[1].length,
+            op: opMatch[1],
+          });
+          i += opMatch[1].length - 1;
+          continue;
+        }
+      }
+
+      const cmdMatch = rest.match(/^\\[a-zA-Z]+/);
+      if (cmdMatch) {
+        i += cmdMatch[0].length - 1;
+      }
+      continue;
+    }
+
+    if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+  }
+
+  if (splitPoints.length === 0) return latex;
+
+  const lines: string[] = [];
+  let cursor = 0;
+  const firstPart = trimmed.slice(0, splitPoints[0].start).trim();
+  if (!firstPart) return latex;
+  lines.push(`&${firstPart}`);
+
+  for (let idx = 0; idx < splitPoints.length; idx++) {
+    const sp = splitPoints[idx];
+    const nextStart = idx + 1 < splitPoints.length ? splitPoints[idx + 1].start : trimmed.length;
+    const rhs = trimmed.slice(sp.end, nextStart).trim();
+    if (!rhs) continue;
+    lines.push(`&${sp.op} ${rhs}`);
+    cursor = nextStart;
+  }
+
+  if (lines.length < 2 || cursor < trimmed.length) return latex;
+  return `\\begin{aligned}\n${lines.join(' \\\\[6pt]\n')}\n\\end{aligned}`;
+}
+
 const MATH_TOKEN_DETECT_RE =
   /\\(?:frac|dfrac|tfrac|sqrt|int|iint|sum|prod|lim|vec|overrightarrow|overleftarrow|overleftrightarrow|widehat|overline|alpha|beta|gamma|delta|Delta|epsilon|theta|lambda|mu|pi|sigma|varphi|phi|omega|Omega|infty|times|cdot|div|le|leq|ge|geq|ne|neq|approx|equiv|pm|mp|to|rightarrow|leftarrow|Leftrightarrow|Rightarrow|mathbb|setminus|cup|cap|subset|subseteq|emptyset|varnothing|forall|exists|perp|parallel|angle|triangle|circ|in|notin|sin|cos|tan|cot|ln|log)/;
 
@@ -606,14 +697,26 @@ export function normalizeAndWrapPlainMathSegment(plain: string): string {
     return `$${trimmed.replace(/^(-?)(\d+)\/(\d+)$/, '$1\\frac{$2}{$3}')}$`;
   }
 
+  // Protect \begin{env}...\end{env} blocks so prose wrapping keeps matrices/cases/determinants intact
+  const envBlocks: string[] = [];
+  const envRe = /\\begin\{(array|matrix|pmatrix|bmatrix|vmatrix|cases|aligned|gathered)\}[\s\S]*?\\end\{\1\}/gi;
+  normalized = normalized.replace(envRe, (m) => {
+    const idx = envBlocks.length;
+    envBlocks.push(m);
+    return `__ENVBLK_${idx}__`;
+  });
+  const restoreEnvBlocks = (s: string) =>
+    envBlocks.length > 0 ? s.replace(/__ENVBLK_(\d+)__/g, (_, i) => envBlocks[Number(i)] || '') : s;
+
   const hasUnitVectorLinearCombo =
     /(?:^|[^a-zA-Z_\\])[+-]?\s*\d*\s*[ijk]\s*[+-]\s*\d*\s*[jk](?![a-zA-Z0-9_])/.test(normalized) ||
     /(?:^|[^a-zA-Z_\\])[+-]?\s*\d*\s*[ij]\s*[+-]\s*\d*\s*[ijk](?![a-zA-Z0-9_])/.test(normalized);
 
   const hasEquationInProse =
-    /(?:^|[\s:(,;])(?:[a-zA-Z][0-9']*(?:\([a-zA-Z,;\s]+\))?|[0-9a-zA-Z+\-*/^_{}()\s]+[+\-*/][0-9a-zA-Z+\-*/^_{}()\s]+)\s*=\s*[-+]?[0-9a-zA-Z(\\]/.test(normalized);
+    /(?:^|[\s:(,;])(?:[a-zA-Z][0-9']*(?:\([a-zA-Z,;\s]+\))?|[0-9a-zA-Z+\-*/^_{}()\s]+[+\-*/][0-9a-zA-Z+\-*/^_{}()\s]+)\s*=\s*[-+]?[0-9a-zA-Z(\\_]/.test(normalized);
 
   const hasMathContent =
+    envBlocks.length > 0 ||
     MATH_TOKEN_DETECT_RE.test(normalized) ||
     UNICODE_MATH_DETECT_RE.test(normalized) ||
     hasUnitVectorLinearCombo ||
@@ -635,9 +738,9 @@ export function normalizeAndWrapPlainMathSegment(plain: string): string {
         /^[A-Z]?\s*\(\s*[-+]?\d+(?:[.,]\d+)?(?:\s*;\s*[-+]?\d+(?:[.,]\d+)?){1,3}\s*\)$/.test(trimmed)
       );
     if (isPureMathOption) {
-      return `$${sanitizeMathExpression(trimmed)}$`;
+      return `$${sanitizeMathExpression(restoreEnvBlocks(trimmed))}$`;
     }
-    return normalized;
+    return restoreEnvBlocks(normalized);
   }
 
   // Case 1: Pure math text (no Vietnamese prose words at all)
@@ -646,13 +749,11 @@ export function normalizeAndWrapPlainMathSegment(plain: string): string {
     const body = trailingMatch?.[1]?.trim() || normalized.trim();
     const punct = trailingMatch?.[2] || '';
     if (body) {
-      return `$${sanitizeMathExpression(body)}$${punct}`;
+      return `$${sanitizeMathExpression(restoreEnvBlocks(body))}$${punct}`;
     }
   }
 
   // Case 2: Mixed Vietnamese prose + math expressions
-  // Convert unicode symbols ONLY inside candidate math segments during extraction,
-  // or first convert symbols that are unambiguously mathematical (ℝ, ∈, ∞, ≤, ≥, ≠, ⊥, ∥, ∠, ∪, ∩, ∅, ∀, ∃, ±)
   for (const [re, rep] of UNICODE_SYMBOL_REPLACEMENTS) {
     normalized = normalized.replace(re, rep);
   }
@@ -661,9 +762,10 @@ export function normalizeAndWrapPlainMathSegment(plain: string): string {
   const escapedSetBrace = '(?:\\\\\\{[^{}]*\\\\\\})';
   const parenTuple = '(?:\\([^()$]+\\))';
   const bracketTuple = '(?:\\[[^\\[\\]$]+\\])';
+  const envToken = '(?:__ENVBLK_\\d+__)';
   const trigOrFnCall = `(?:(?:arcsin|arccos|arctan|sin|cos|tan|cot|tg|cotg|arctg|ln|log|lg)(?:\\s*${parenTuple}|\\s+[a-zA-Z0-9']+)|[a-zA-Z][0-9']*${parenTuple}(?:\\s*[\\^_]\\s*(?:${braceArg}|[a-zA-Z0-9'+-]+))*)`;
   const mathTerm =
-    `(?:(?:[+-]\\s*)?\\\\[a-zA-Z]+(?:\\s*\\[[^\\[\\]]+\\])?(?:\\s*${braceArg})*(?:\\s*[\\^_]\\s*(?:${braceArg}|[a-zA-Z0-9'+-]+))*` +
+    `(?:${envToken}|(?:[+-]\\s*)?\\\\[a-zA-Z]+(?:\\s*\\[[^\\[\\]]+\\])?(?:\\s*${braceArg})*(?:\\s*[\\^_]\\s*(?:${braceArg}|[a-zA-Z0-9'+-]+))*` +
     `|(?:[+-]?\\s*)?(?:${trigOrFnCall}|${escapedSetBrace}|${braceArg}|${parenTuple}|${bracketTuple}|\\d+(?:[.,]\\d+)?(?:'|[a-zA-Z](?:[0-9']*))?(?:\\s*[\\^_]\\s*(?:${braceArg}|[a-zA-Z0-9'+-]+))*|[A-Z][a-zA-Z0-9']*(?:\\s*[\\^_]\\s*(?:${braceArg}|[a-zA-Z0-9'+-]+))*|[a-zA-Z](?:[0-9']+)?(?:\\s*[\\^_]\\s*(?:${braceArg}|[a-zA-Z0-9'+-]+))*))`;
   const mathOp =
     `(?:\\s*(?:[+\\-*/=<>≤≥≠]|<=|>=|!=|<=>|=>|->|\\\\(?:cdot|times|div|le|leq|ge|geq|ne|neq|approx|equiv|pm|mp|in|notin|cup|cap|subset|subseteq|supset|setminus|to|rightarrow|leftarrow|Rightarrow|Leftrightarrow|perp|parallel)(?![a-zA-Z]))\\s*)`;
@@ -680,18 +782,68 @@ export function normalizeAndWrapPlainMathSegment(plain: string): string {
     const hasSlashExpr = /(?:[a-zA-Z][0-9']*|\([^()]+\))\s*\/\s*(?:\([^()]+\)|[a-zA-Z0-9]+)/.test(trimmed);
     const hasEquation = /[=<>]/.test(trimmed) && (/[0-9^_\\()]/.test(trimmed) || /^[a-zA-Z][0-9']*(\([a-zA-Z]\))?\s*[=<>]/.test(trimmed));
     const hasIntervalWithInfOrCmd = /^[\[(].*(?:\\infty|\\pi|\\frac|\\sqrt|;).*[)\]]$/.test(trimmed);
-    const hasMathCmd = MATH_TOKEN_DETECT_RE.test(trimmed);
+    const hasMathCmd = MATH_TOKEN_DETECT_RE.test(trimmed) || /__ENVBLK_\d+__/.test(trimmed);
     const hasScript = /\^[0-9{+-]|_[0-9{]/.test(trimmed);
 
     if (hasMathCmd || isUnitCombo || hasScript || hasSlashExpr || hasEquation || hasIntervalWithInfOrCmd) {
       const leadingSpace = /^\s/.test(match) ? ' ' : '';
       const trailingSpace = /\s$/.test(match) ? ' ' : '';
-      return `${leadingSpace}$${sanitizeMathExpression(trimmed)}$${trailingSpace}`;
+      return `${leadingSpace}$${sanitizeMathExpression(restoreEnvBlocks(trimmed))}$${trailingSpace}`;
     }
     return match;
   });
 
-  return normalized;
+  return restoreEnvBlocks(normalized);
+}
+
+/**
+ * Heals previously persisted formulas where `\begin{vmatrix|cases|...}...\end{...}`
+ * was erroneously wrapped in `$$...$$` while already inside an outer `$...$` block.
+ */
+function healCorruptedEnvDelimiters(input: string): string {
+  if (!input || !input.includes('$$') || !input.includes('\\begin{')) return input;
+
+  let result = '';
+  let i = 0;
+  let inSingleDollar = false;
+
+  while (i < input.length) {
+    if (input[i] === '\\' && input[i + 1] === '$') {
+      result += '\\$';
+      i += 2;
+      continue;
+    }
+
+    if (input[i] === '$' && input[i + 1] === '$') {
+      if (inSingleDollar) {
+        const rest = input.slice(i + 2);
+        const envMatch = rest.match(
+          /^\s*(\\begin\{(array|matrix|pmatrix|bmatrix|vmatrix|cases|aligned|gathered)\}[\s\S]*?\\end\{\2\})\s*\$\$/i
+        );
+        if (envMatch) {
+          result += envMatch[1];
+          i += 2 + envMatch[0].length;
+          continue;
+        }
+      }
+      // Regular $$...$$ outside single dollar: copy through closing $$
+      const closeDisplay = input.indexOf('$$', i + 2);
+      if (closeDisplay !== -1 && !inSingleDollar) {
+        result += input.slice(i, closeDisplay + 2);
+        i = closeDisplay + 2;
+        continue;
+      }
+    }
+
+    if (input[i] === '$') {
+      inSingleDollar = !inSingleDollar;
+    }
+
+    result += input[i];
+    i++;
+  }
+
+  return result;
 }
 
 /**
@@ -701,14 +853,10 @@ export function normalizeAndWrapPlainMathSegment(plain: string): string {
 export function normalizeAllMathInText(text: string): string {
   if (!text || typeof text !== 'string') return text || '';
 
-  let prepared = text
-    .replace(/\\\[([\s\S]*?)\\\]/g, '$$$$$1$$$$')
-    .replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$');
-
-  // Wrap bare \begin{cases|array|matrix|...} blocks
-  prepared = prepared.replace(
-    /(?<!\$|\\begin\{)(\\begin\{(?:array|matrix|pmatrix|bmatrix|vmatrix|cases|aligned)\}[\s\S]*?\\end\{(?:array|matrix|pmatrix|bmatrix|vmatrix|cases|aligned)\})(?!\$)/gi,
-    '$$$$$1$$$$'
+  const prepared = healCorruptedEnvDelimiters(
+    text
+      .replace(/\\\[([\s\S]*?)\\\]/g, '$$$$$1$$$$')
+      .replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$')
   );
 
   const segments = splitMathDelimiters(prepared);

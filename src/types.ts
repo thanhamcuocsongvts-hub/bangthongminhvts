@@ -537,3 +537,153 @@ export interface TeachingMethodPlan {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface BilingualVocabularyItem {
+  term: string;
+  ipa: string;
+  partOfSpeech: string;
+  vietnamese: string;
+  exampleSentence: string;
+  exampleSentenceVi?: string;
+  mathNotation?: string;
+}
+
+export interface BilingualClassroomPhrase {
+  stage: string;
+  englishPhrase: string;
+  vietnameseMeaning: string;
+  pronunciationTip?: string;
+}
+
+export interface BilingualLessonPlanStage {
+  stageName: string;
+  durationMinutes: number;
+  teacherActivityEn: string;
+  studentActivityEn: string;
+  vietnameseNote: string;
+  boardOrSlideContent?: string;
+}
+
+export interface EnglishSlideVisualSpec {
+  visualType:
+    | 'distribution_chart'
+    | 'bar_comparison'
+    | 'concept_diagram'
+    | 'formula_spotlight'
+    | 'process_flow';
+  captionEn: string;
+  captionVi: string;
+  items?: Array<{ label: string; value?: number; note?: string }>;
+  highlightFormula?: string;
+}
+
+export interface EnglishTeachingSlide {
+  slideNumber: number;
+  slideTitleEn: string;
+  slideTitleVi?: string;
+  slideSubtitleEn?: string;
+  bulletPointsEn: string[];
+  bulletPointsVi?: string[];
+  keyFormulaLatex?: string;
+  teacherScriptEn: string;
+  vietnameseNotes: string;
+  visualSpec?: EnglishSlideVisualSpec;
+}
+
+export interface BilingualWorksheetTask {
+  id: string;
+  partLabel: string;
+  promptEn: string;
+  promptVi: string;
+  guidedHintVi?: string;
+  sampleAnswerEn: string;
+}
+
+export interface BilingualInfographicBlock {
+  headingEn: string;
+  headingVi: string;
+  keyFormulaLatex?: string;
+  points: Array<{ en: string; vi: string }>;
+  accentTone?: 'emerald' | 'indigo' | 'amber' | 'sky';
+}
+
+export interface EnglishInteractiveExercise {
+  id: string;
+  index: number;
+  type: 'mcq' | 'short_answer';
+  difficulty: string;
+  questionEn: string;
+  optionsEn?: Array<{ key: string; text: string }>;
+  correctAnswer: string;
+  explanationEn: string;
+  explanationVi: string;
+}
+
+export type EnglishTeachingLevel = 'level_1' | 'level_2' | 'level_3';
+
+export interface EnglishTeachingPackage {
+  id: string;
+  teacherId?: string;
+  titleEn: string;
+  titleVi: string;
+  subject: string;
+  subjectEn: string;
+  grade: string;
+  topicPrompt: string;
+  englishRatio: string;
+  teachingLevel?: EnglishTeachingLevel;
+  suggestedEnglishTerms?: string[];
+  className: string;
+  studentCount: number;
+  englishCoTeacher: string;
+  scheduleTiming: string;
+  organizationMode: string;
+  objectivesEn: string[];
+  objectivesVi: string[];
+  vocabulary: BilingualVocabularyItem[];
+  classroomPhrases: BilingualClassroomPhrase[];
+  lessonPlanStages: BilingualLessonPlanStage[];
+  slides: EnglishTeachingSlide[];
+  worksheetTasks: BilingualWorksheetTask[];
+  infographic: {
+    headlineEn: string;
+    headlineVi: string;
+    bigIdeaEn: string;
+    bigIdeaVi: string;
+    blocks: BilingualInfographicBlock[];
+    visualChartTitleEn: string;
+    visualChartData: Array<{ label: string; value: number; note?: string }>;
+  };
+  interactiveExercises: EnglishInteractiveExercise[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnglishRegistrationMeta {
+  title: string;
+  subtitle: string;
+  planReference: string;
+  schoolOrDepartment: string;
+}
+
+export interface EnglishRegistrationRow {
+  id: string;
+  teacherName: string;
+  subjectActivity: string;
+  className: string;
+  studentCount: string;
+  topicLesson: string;
+  organizationMethod: string;
+  scheduleTiming: string;
+  englishCoTeacher: string;
+  deliverablesEvidence: string;
+  linkedPackageId?: string;
+  evidenceStatus: {
+    lessonPlan: boolean;
+    powerPoint: boolean;
+    infographic: boolean;
+    bilingualWorksheet: boolean;
+  };
+  updatedAt: string;
+}
+

@@ -20,6 +20,7 @@ import { DocumentReaderView } from './components/DocumentReaderView';
 import { TouchWhiteboard } from './components/TouchWhiteboard';
 import { LiveQuizHub } from './components/LiveQuizHub';
 import { TeachingMethodHub } from './components/TeachingMethodHub';
+import { EnglishTeachingHub } from './components/EnglishTeachingHub';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { ClassGradebook } from './components/ClassGradebook';
 import { DocumentLibrary } from './components/DocumentLibrary';
@@ -37,6 +38,7 @@ import { AIConfigModal } from './components/AIConfigModal';
 import { AdminManagementModal } from './components/AdminManagementModal';
 import { CasioCalculatorModal, CasioDisplayMode } from './components/CasioCalculatorModal';
 import { StepByStepConstructionModal } from './components/StepByStepConstructionModal';
+import { SubjectGlossaryBankModal } from './components/SubjectGlossaryBankModal';
 import { cleanStudentList } from './utils/studentFilter';
 import { StudentMobilePortal } from './components/StudentMobilePortal';
 import { StudentHomeworkPortal } from './components/StudentHomeworkPortal';
@@ -550,6 +552,7 @@ export default function App() {
   const [isCasioDockedOpen, setIsCasioDockedOpen] = useState<boolean>(false);
   const [casioDockPosition, setCasioDockPosition] = useState<'left' | 'right'>('right');
   const [showStepByStepModal, setShowStepByStepModal] = useState<boolean>(false);
+  const [showGlossaryBankModal, setShowGlossaryBankModal] = useState<boolean>(false);
 
   const handleChangeCasioDisplayMode = (mode: CasioDisplayMode) => {
     setCasioDisplayMode(mode);
@@ -1597,6 +1600,7 @@ export default function App() {
           isCasioActive={showCasioModal || (casioDisplayMode === 'with_blackboard' && isCasioDockedOpen)}
           casioDisplayMode={casioDisplayMode}
           onOpenStepByStepSimulation={() => setShowStepByStepModal(true)}
+          onOpenGlossaryBank={() => setShowGlossaryBankModal(true)}
         />
       )}
 
@@ -1890,6 +1894,79 @@ export default function App() {
                       isLive: true,
                       updatedAt: new Date().toISOString(),
                     }, { merge: true }).catch(() => {});
+                  } catch (_) {}
+                  try {
+                    const postRes = await fetch('/api/rooms', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        pin: teacherRoomPin,
+                        title: resolvedTitle,
+                        questions: newQuestions,
+                      }),
+                    });
+                    if (postRes.ok) {
+                      const postData = await postRes.json();
+                      if (postData?.room) {
+                        lastRoomMutationAtRef.current = Date.now();
+                        setRoomState(postData.room);
+                      }
+                    }
+                  } catch (e) {
+                    console.warn('Sync room error', e);
+                  }
+                  setActiveTab('quiz');
+                }}
+              />
+            )}
+
+            {/* Tab: Dạy Học Tiếng Anh (CLIL Bilingual Studio + Slides + Infographic + Worksheet + Registry 35/THPTVTS) */}
+            {activeTab === 'english_teaching' && (
+              <EnglishTeachingHub
+                teacher={activeTeacher || null}
+                currentLesson={currentLesson}
+                hasExternalSidePanel={isCasioDockedActive}
+                onOpenCasioCalculator={handleOpenCasioButton}
+                onOpenGlossaryBank={() => setShowGlossaryBankModal(true)}
+                onSendExercisesToQuiz={async (newQuestions, quizTitle) => {
+                  lastRoomMutationAtRef.current = Date.now();
+                  const resolvedTitle = quizTitle || currentLesson.title;
+                  setRoomState((prev) => ({
+                    ...(prev || {
+                      pin: teacherRoomPin,
+                      title: resolvedTitle,
+                      submissions: {},
+                      isLive: true,
+                      activeQuestionIndex: 0,
+                      startedAt: new Date().toISOString(),
+                      activeStudents: [],
+                      questions: [],
+                    }),
+                    pin: teacherRoomPin,
+                    title: resolvedTitle,
+                    questions: newQuestions,
+                    activeQuestionIndex: 0,
+                    isLive: true,
+                  }));
+                  try {
+                    localStorage.setItem(teacherLiveStorageKeys.questionsKey, JSON.stringify(newQuestions));
+                    localStorage.setItem(teacherLiveStorageKeys.titleKey, resolvedTitle);
+                  } catch (_) {}
+                  try {
+                    const roomRef = doc(db, 'rooms', teacherRoomPin);
+                    safeSetDoc(
+                      roomRef,
+                      {
+                        pin: teacherRoomPin,
+                        teacherId: normalizeTeacherOwnerId(activeTeacher?.id),
+                        title: resolvedTitle,
+                        questions: newQuestions,
+                        activeQuestionIndex: 0,
+                        isLive: true,
+                        updatedAt: new Date().toISOString(),
+                      },
+                      { merge: true }
+                    ).catch(() => {});
                   } catch (_) {}
                   try {
                     const postRes = await fetch('/api/rooms', {
@@ -2276,6 +2353,13 @@ export default function App() {
       <StepByStepConstructionModal
         isOpen={showStepByStepModal}
         onClose={() => setShowStepByStepModal(false)}
+      />
+
+      {/* Multi-Subject Academic English Glossary Bank Modal */}
+      <SubjectGlossaryBankModal
+        isOpen={showGlossaryBankModal}
+        defaultSubject={currentLesson?.subject || 'Toán học'}
+        onClose={() => setShowGlossaryBankModal(false)}
       />
 
       {/* Global QR Code Modal */}

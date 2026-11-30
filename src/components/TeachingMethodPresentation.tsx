@@ -18,11 +18,14 @@ import {
   Lightbulb,
   ListChecks,
   Loader2,
+  Maximize2,
   Mic,
   Minimize,
+  Minimize2,
   Play,
   RotateCcw,
   Sparkles,
+  Type,
   Volume2,
   VolumeX,
   X,
@@ -66,10 +69,80 @@ interface TeachingMethodPresentationProps {
   initialSlideIndex?: number;
   fontScale: number;
   onChangeFontScale: (next: number) => void;
+  hasExternalSidePanel?: boolean;
   onClose: () => void;
   onOpenCasioCalculator?: () => void;
   onSendToQuizHub?: () => void;
 }
+
+type PresentationFontId =
+  | 'theme_default'
+  | 'be_vietnam'
+  | 'lexend'
+  | 'plus_jakarta'
+  | 'lora'
+  | 'nunito'
+  | 'handwriting';
+
+interface PresentationFontOption {
+  id: PresentationFontId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  css: string;
+}
+
+const PRESENTATION_FONT_OPTIONS: PresentationFontOption[] = [
+  {
+    id: 'theme_default',
+    label: 'Mặc định theo mẫu',
+    shortLabel: 'Theo mẫu',
+    description: 'Tự động khớp theo mẫu template đang chọn',
+    css: '',
+  },
+  {
+    id: 'be_vietnam',
+    label: 'Be Vietnam Pro',
+    shortLabel: 'Be Vietnam',
+    description: 'Tròn nét chuẩn sách giáo khoa Việt Nam',
+    css: "'Be Vietnam Pro', sans-serif",
+  },
+  {
+    id: 'lexend',
+    label: 'Lexend (Dễ đọc xa)',
+    shortLabel: 'Lexend',
+    description: 'Khoảng chữ thoáng, học sinh cuối lớp nhìn rất rõ',
+    css: "'Lexend', 'Be Vietnam Pro', sans-serif",
+  },
+  {
+    id: 'plus_jakarta',
+    label: 'Plus Jakarta Sans',
+    shortLabel: 'Jakarta',
+    description: 'Hiện đại, sắc nét trên màn hình TV 75 inch',
+    css: "'Plus Jakarta Sans', 'Be Vietnam Pro', sans-serif",
+  },
+  {
+    id: 'lora',
+    label: 'Lora Serif (Hàn lâm)',
+    shortLabel: 'Lora Serif',
+    description: 'Chữ có chân trang trọng kiểu tạp chí tri thức',
+    css: "'Lora', 'Merriweather', serif",
+  },
+  {
+    id: 'nunito',
+    label: 'Nunito (Thân thiện)',
+    shortLabel: 'Nunito',
+    description: 'Nét chữ mềm mại, dễ gần gũi',
+    css: "'Nunito', 'Be Vietnam Pro', sans-serif",
+  },
+  {
+    id: 'handwriting',
+    label: 'Chữ viết tay phấn bảng',
+    shortLabel: 'Viết tay',
+    description: 'Mô phỏng nét chữ giáo viên viết trên bảng',
+    css: "'Playpen Sans', 'Patrick Hand', cursive, sans-serif",
+  },
+];
 
 type StageThemeId =
   | 'chalkboard'
@@ -413,6 +486,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
   initialSlideIndex = 0,
   fontScale,
   onChangeFontScale,
+  hasExternalSidePanel = false,
   onClose,
   onOpenCasioCalculator,
   onSendToQuizHub,
@@ -476,6 +550,13 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
     } catch (_) {}
     return 'chalkboard';
   });
+  const [fontId, setFontId] = useState<PresentationFontId>(() => {
+    try {
+      const saved = localStorage.getItem('smartboard_method_stage_font') as PresentationFontId | null;
+      if (saved && PRESENTATION_FONT_OPTIONS.some((f) => f.id === saved)) return saved;
+    } catch (_) {}
+    return 'theme_default';
+  });
   const [transitionMode, setTransitionMode] = useState<SlideTransitionMode>(() =>
     getSavedSlideTransition('smartboard_method_slide_transition', 'slide')
   );
@@ -486,8 +567,13 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
     getSavedSlideTransitionsEnabled(true)
   );
   const [showTransitionMenu, setShowTransitionMenu] = useState<boolean>(false);
+  const [showFontMenu, setShowFontMenu] = useState<boolean>(false);
   const [showTemplateGallery, setShowTemplateGallery] = useState<boolean>(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
 
   // Progressive Reveal states per slide
   const [showOverviewMistakes, setShowOverviewMistakes] = useState<boolean>(false);
@@ -521,7 +607,33 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
   const speechWatchdogRef = useRef<any>(null);
 
   const theme = STAGE_THEMES[themeId];
+  const activeFontOption =
+    PRESENTATION_FONT_OPTIONS.find((f) => f.id === fontId) || PRESENTATION_FONT_OPTIONS[0];
+  const resolvedTitleFontClass = fontId === 'theme_default' ? theme.titleFontClass : '';
   const currentSlide = slides[slideIdx] || slides[0];
+
+  useEffect(() => {
+    const syncFs = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const handleToggleBrowserFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+      setIsBrowserFullscreen(false);
+    } else {
+      const target = document.documentElement || stageContainerRef.current;
+      target?.requestFullscreen?.().catch(() => {});
+      setIsBrowserFullscreen(true);
+    }
+  }, []);
 
   useEffect(() => {
     const syncSpeed = (e: Event) => {
@@ -766,12 +878,18 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (showTemplateGallery) {
+        if (showTemplateGallery || showFontMenu || showTransitionMenu || showVoiceMenu) {
           setShowTemplateGallery(false);
+          setShowFontMenu(false);
+          setShowTransitionMenu(false);
+          setShowVoiceMenu(false);
           return;
         }
         stopSpeechNow();
         onClose();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        handleToggleBrowserFullscreen();
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
         handleAdvanceAction();
@@ -782,7 +900,18 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleAdvanceAction, slideIdx, jumpToSlide, stopSpeechNow, onClose, showTemplateGallery]);
+  }, [
+    handleAdvanceAction,
+    slideIdx,
+    jumpToSlide,
+    stopSpeechNow,
+    onClose,
+    showTemplateGallery,
+    showFontMenu,
+    showTransitionMenu,
+    showVoiceMenu,
+    handleToggleBrowserFullscreen,
+  ]);
 
   const handleToggleSound = () => {
     const next = !soundEnabled;
@@ -802,6 +931,13 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
     }
     try {
       localStorage.setItem('smartboard_method_stage_theme', id);
+    } catch (_) {}
+  };
+
+  const handleSelectFont = (id: PresentationFontId) => {
+    setFontId(id);
+    try {
+      localStorage.setItem('smartboard_method_stage_font', id);
     } catch (_) {}
   };
 
@@ -858,7 +994,13 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
   const stepDisplayNumber = (num: number) => String(num).padStart(2, '0');
 
   return (
-    <div className={`w-full h-full flex flex-col overflow-hidden ${theme.bgClass} transition-colors duration-300 relative`}>
+    <div
+      ref={stageContainerRef}
+      style={{ fontFamily: activeFontOption.css || undefined }}
+      className={`${
+        hasExternalSidePanel ? 'w-full h-full' : 'fixed inset-0 z-[90] w-screen h-dvh'
+      } flex flex-col overflow-hidden ${theme.bgClass} transition-colors duration-300`}
+    >
       {/* TOP STAGE COMMAND BAR */}
       <header
         className={`shrink-0 border-b px-3 sm:px-5 py-2 flex items-center justify-between gap-2 backdrop-blur-md z-30 ${theme.topBarClass}`}
@@ -868,7 +1010,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
             {slideIdx + 1}/{slides.length}
           </div>
           <div className="min-w-0">
-            <div className={`text-xs sm:text-sm font-bold truncate max-w-[160px] sm:max-w-[260px] xl:max-w-[380px] ${theme.titleFontClass}`}>
+            <div className={`text-xs sm:text-sm font-bold truncate max-w-[160px] sm:max-w-[260px] xl:max-w-[380px] ${resolvedTitleFontClass}`}>
               <MathFormulaRenderer content={plan.title} />
             </div>
             <div className="text-[11px] opacity-75 flex items-center gap-1.5 truncate">
@@ -891,6 +1033,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                 setShowVoiceMenu((v) => !v);
                 setShowTemplateGallery(false);
                 setShowTransitionMenu(false);
+                setShowFontMenu(false);
               }}
               className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${theme.btnSecondary}`}
               title={`Chọn giọng đọc AI (${selectedVoice.name})`}
@@ -1044,6 +1187,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                 setShowTransitionMenu((v) => !v);
                 setShowVoiceMenu(false);
                 setShowTemplateGallery(false);
+                setShowFontMenu(false);
               }}
               className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${theme.btnSecondary}`}
               title={
@@ -1156,6 +1300,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
               setShowTemplateGallery((v) => !v);
               setShowVoiceMenu(false);
               setShowTransitionMenu(false);
+              setShowFontMenu(false);
             }}
             className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${theme.btnSecondary}`}
             title="Chọn trong 8 mẫu template trình chiếu & hiệu ứng chuyển slide"
@@ -1165,20 +1310,147 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
             <span className="md:hidden">Mẫu (8)</span>
           </button>
 
-          {/* Font Scale */}
-          <div className={`hidden sm:flex items-center rounded-xl border overflow-hidden ${theme.btnSecondary}`}>
+          {/* Typography: Font Family & Font Size Menu */}
+          <div className="relative">
             <button
               type="button"
-              onClick={() => onChangeFontScale(Math.max(0.85, Number((fontScale - 0.1).toFixed(2))))}
+              onClick={() => {
+                setShowFontMenu((v) => !v);
+                setShowVoiceMenu(false);
+                setShowTransitionMenu(false);
+                setShowTemplateGallery(false);
+              }}
+              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${theme.btnSecondary}`}
+              title="Chỉnh cỡ chữ & kiểu font chữ trình chiếu"
+            >
+              <Type className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="hidden xl:inline max-w-[95px] truncate">{activeFontOption.shortLabel}</span>
+              <span className="tabular-nums opacity-85">{Math.round(fontScale * 100)}%</span>
+              <ChevronDown className="w-3 h-3 opacity-80" />
+            </button>
+
+            {showFontMenu && (
+              <div className={`absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border p-3.5 z-50 space-y-3 ${theme.popoverClass}`}>
+                <div className="flex items-center justify-between pb-1.5 border-b border-current/15">
+                  <span className="text-xs font-bold flex items-center gap-1.5">
+                    <Type className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Cỡ chữ &amp; Font chữ trình chiếu</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowFontMenu(false)}
+                    className="p-1 rounded-lg hover:bg-black/15 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Font Size Controls */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold opacity-80">Kích thước chữ &amp; công thức:</span>
+                    <span className="text-xs font-extrabold tabular-nums">{Math.round(fontScale * 100)}%</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onChangeFontScale(Math.max(0.75, Number((fontScale - 0.1).toFixed(2))))}
+                      className={`p-2 rounded-xl border cursor-pointer ${theme.btnSecondary}`}
+                      title="Giảm cỡ chữ"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.8}
+                      step={0.05}
+                      value={fontScale}
+                      onChange={(e) => onChangeFontScale(Number(e.target.value))}
+                      className="flex-1 accent-amber-400 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onChangeFontScale(Math.min(1.8, Number((fontScale + 0.1).toFixed(2))))}
+                      className={`p-2 rounded-xl border cursor-pointer ${theme.btnSecondary}`}
+                      title="Tăng cỡ chữ"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { val: 0.85, label: '85%' },
+                      { val: 1.0, label: '100%' },
+                      { val: 1.25, label: '125%' },
+                      { val: 1.5, label: '150% TV' },
+                    ].map((preset) => {
+                      const active = Math.abs(fontScale - preset.val) < 0.03;
+                      return (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => onChangeFontScale(preset.val)}
+                          className={`px-2 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer tabular-nums ${
+                            active ? theme.primaryBtnClass : theme.btnSecondary
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Font Family Selector */}
+                <div className="pt-2 border-t border-current/15 space-y-1.5">
+                  <div className="text-[11px] font-bold opacity-80">Kiểu Font chữ bài giảng:</div>
+                  <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                    {PRESENTATION_FONT_OPTIONS.map((f) => {
+                      const active = fontId === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => handleSelectFont(f.id)}
+                          style={{ fontFamily: f.css || undefined }}
+                          className={`w-full text-left px-3 py-2 rounded-xl border text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                            active
+                              ? 'bg-amber-400 text-slate-950 border-amber-300 font-bold'
+                              : theme.isLight
+                              ? 'bg-slate-50 hover:bg-emerald-50 border-slate-200 text-slate-800'
+                              : 'bg-white/5 hover:bg-white/15 border-white/10 text-white'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{f.label}</div>
+                            <div className={`text-[11px] truncate ${active ? 'text-slate-800' : 'opacity-75'}`}>
+                              {f.description}
+                            </div>
+                          </div>
+                          {active && <Check className="w-4 h-4 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Quick Font Scale - / + */}
+          <div className={`flex items-center rounded-xl border overflow-hidden ${theme.btnSecondary}`}>
+            <button
+              type="button"
+              onClick={() => onChangeFontScale(Math.max(0.75, Number((fontScale - 0.1).toFixed(2))))}
               className="px-2 py-2 hover:bg-black/15 cursor-pointer"
               title="Thu nhỏ chữ"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="px-1.5 text-xs font-bold tabular-nums">{Math.round(fontScale * 100)}%</span>
             <button
               type="button"
-              onClick={() => onChangeFontScale(Math.min(1.6, Number((fontScale + 0.1).toFixed(2))))}
+              onClick={() => onChangeFontScale(Math.min(1.8, Number((fontScale + 0.1).toFixed(2))))}
               className="px-2 py-2 hover:bg-black/15 cursor-pointer"
               title="Phóng to chữ 75 inch"
             >
@@ -1197,7 +1469,22 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
             </button>
           )}
 
-          {/* Exit Fullscreen Presentation */}
+          {/* Browser Fullscreen Toggle */}
+          <button
+            type="button"
+            onClick={handleToggleBrowserFullscreen}
+            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${theme.btnSecondary}`}
+            title={isBrowserFullscreen ? 'Thoát toàn màn hình (Phím F)' : 'Hiển thị toàn màn hình (Phím F)'}
+          >
+            {isBrowserFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span className="hidden xl:inline">{isBrowserFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
+          </button>
+
+          {/* Exit Presentation */}
           <button
             type="button"
             onClick={() => {
@@ -1213,10 +1500,10 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
       </header>
 
       {/* CENTRAL PRESENTATION STAGE */}
-      <main className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll p-3 sm:p-6 md:p-8 flex items-start sm:items-center justify-center relative">
+      <main className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll p-2.5 sm:p-4 md:p-6 flex items-start sm:items-center justify-center relative">
         <div
           key={`${currentSlide.id}_${themeId}_${transitionMode}`}
-          className={`w-full max-w-6xl rounded-3xl border p-5 sm:p-8 md:p-10 space-y-6 relative overflow-hidden ${theme.cardClass} ${slideAnimClass}`}
+          className={`w-full max-w-7xl rounded-3xl border p-5 sm:p-8 md:p-10 space-y-6 relative overflow-hidden ${theme.cardClass} ${slideAnimClass}`}
         >
           {/* Architectural / Geometric Stage Accents (tailored to template) */}
           {theme.frameOrnament === 'blueprint' && (
@@ -1265,7 +1552,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                   <span className="tabular-nums">{plan.steps.length} bước trọng tâm</span>
                 </div>
                 <h1
-                  className={`font-extrabold tracking-tight text-balance ${theme.titleFontClass}`}
+                  className={`font-extrabold tracking-tight text-balance ${resolvedTitleFontClass}`}
                   style={{ fontSize: `${Math.round((theme.layout === 'split_editorial' ? 32 : 30) * fontScale)}px`, lineHeight: 1.25 }}
                 >
                   <MathFormulaRenderer content={plan.title} />
@@ -1371,7 +1658,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                     Phần I · Sơ đồ tổng hợp quy trình
                   </div>
                   <h2
-                    className={`font-extrabold text-balance ${theme.titleFontClass}`}
+                    className={`font-extrabold text-balance ${resolvedTitleFontClass}`}
                     style={{ fontSize: `${Math.round(28 * fontScale)}px`, lineHeight: 1.25 }}
                   >
                     Tóm tắt các bước thực hiện
@@ -1404,7 +1691,10 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                           {stepDisplayNumber(s.stepNumber || idx + 1)}
                         </div>
                         <div className="flex-1 min-w-0 space-y-1">
-                          <div className={`font-extrabold text-base sm:text-lg ${theme.titleFontClass}`}>
+                          <div
+                            className={`font-extrabold ${resolvedTitleFontClass}`}
+                            style={{ fontSize: `${Math.round(19 * fontScale)}px`, lineHeight: 1.35 }}
+                          >
                             <MathFormulaRenderer content={s.title} />
                           </div>
                           {summary && (
@@ -1435,7 +1725,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                         <span className={theme.accentText}>Tổng hợp trên 1 trang</span>
                       </div>
                       <h2
-                        className={`font-extrabold text-balance ${theme.titleFontClass}`}
+                        className={`font-extrabold text-balance ${resolvedTitleFontClass}`}
                         style={{ fontSize: `${Math.round(28 * fontScale)}px`, lineHeight: 1.28 }}
                       >
                         Tóm tắt các bước thực hiện
@@ -1482,7 +1772,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                         <div className="flex-1 min-w-0 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <h3
-                              className={`font-extrabold ${theme.titleFontClass}`}
+                              className={`font-extrabold ${resolvedTitleFontClass}`}
                               style={{ fontSize: `${Math.round(20 * fontScale)}px`, lineHeight: 1.35 }}
                             >
                               <MathFormulaRenderer content={s.title} />
@@ -1522,7 +1812,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                     Phần I · Bước {currentSlide.stepIdx + 1} trên {currentSlide.totalSteps}
                   </div>
                   <h2
-                    className={`font-extrabold text-balance ${theme.titleFontClass}`}
+                    className={`font-extrabold text-balance ${resolvedTitleFontClass}`}
                     style={{ fontSize: `${Math.round(28 * fontScale)}px`, lineHeight: 1.28 }}
                   >
                     <MathFormulaRenderer content={currentSlide.step.title} />
@@ -1549,7 +1839,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
 
                   {stepDetailVisible && currentSlide.step.formula && (
                     <div
-                      className={`p-5 sm:p-6 rounded-2xl border text-center overflow-x-auto select-text animate-method-step-reveal ${theme.formulaBoxClass}`}
+                      className={`p-5 sm:p-6 rounded-2xl border text-center flex flex-col justify-center overflow-x-auto select-text animate-method-step-reveal ${theme.formulaBoxClass}`}
                       style={{ animationDelay: '90ms' }}
                     >
                       <div className="text-xs font-extrabold uppercase tracking-wider opacity-80 mb-2">
@@ -1559,6 +1849,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                         <MathFormulaRenderer
                           content={currentSlide.step.formula}
                           isBlock={currentSlide.step.formula.includes('$$')}
+                          breakOnEquivalence
                         />
                       </div>
                     </div>
@@ -1590,7 +1881,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                         Phần I · Trình tự các bước giải ({currentSlide.stepIdx + 1}/{currentSlide.totalSteps})
                       </div>
                       <h2
-                        className={`font-extrabold text-balance ${theme.titleFontClass}`}
+                        className={`font-extrabold text-balance ${resolvedTitleFontClass}`}
                         style={{ fontSize: `${Math.round(28 * fontScale)}px`, lineHeight: 1.3 }}
                       >
                         <MathFormulaRenderer content={currentSlide.step.title} />
@@ -1630,6 +1921,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                           <MathFormulaRenderer
                             content={currentSlide.step.formula}
                             isBlock={currentSlide.step.formula.includes('$$')}
+                            breakOnEquivalence
                           />
                         </div>
                       </div>
@@ -1665,7 +1957,10 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                     <div className={`text-xs sm:text-sm font-bold ${theme.textMuted}`}>
                       Phần II · Hệ thống ghi nhớ nhanh ({Math.min(formulaRevealCount, plan.formulas.length)}/{plan.formulas.length})
                     </div>
-                    <h2 className={`text-xl sm:text-2xl font-extrabold ${theme.titleFontClass}`}>
+                    <h2
+                      className={`font-extrabold ${resolvedTitleFontClass}`}
+                      style={{ fontSize: `${Math.round(24 * fontScale)}px`, lineHeight: 1.3 }}
+                    >
                       Công thức trọng tâm cần nhớ
                     </h2>
                   </div>
@@ -1706,7 +2001,10 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                     key={idx}
                     className={`p-5 rounded-2xl border flex flex-col justify-between gap-3 animate-method-step-reveal ${theme.subCardClass}`}
                   >
-                    <div className="font-bold text-sm sm:text-base flex items-center gap-2">
+                    <div
+                      className="font-bold flex items-center gap-2"
+                      style={{ fontSize: `${Math.round(17 * fontScale)}px` }}
+                    >
                       <span className={`px-2 py-0.5 rounded-md text-xs font-extrabold tabular-nums ${theme.accentBadge}`}>
                         {idx + 1}
                       </span>
@@ -1716,10 +2014,13 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                       className={`p-4 rounded-xl border text-center overflow-x-auto select-text ${theme.formulaBoxClass}`}
                       style={{ fontSize: `${Math.round(21 * fontScale)}px` }}
                     >
-                      <MathFormulaRenderer content={f.expression} />
+                      <MathFormulaRenderer content={f.expression} breakOnEquivalence />
                     </div>
                     {f.condition && (
-                      <div className={`text-xs sm:text-sm select-text ${theme.textMuted}`}>
+                      <div
+                        className={`select-text ${theme.textMuted}`}
+                        style={{ fontSize: `${Math.round(15 * fontScale)}px`, lineHeight: 1.5 }}
+                      >
                         <MathFormulaRenderer content={f.condition} />
                       </div>
                     )}
@@ -1742,7 +2043,10 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                     <div className={`text-xs sm:text-sm font-bold ${theme.textMuted}`}>
                       Phần III · Ví dụ minh họa ({shown}/{total} bước đã mở)
                     </div>
-                    <h2 className={`text-xl sm:text-2xl font-extrabold ${theme.accentText} ${theme.titleFontClass}`}>
+                    <h2
+                      className={`font-extrabold ${theme.accentText} ${resolvedTitleFontClass}`}
+                      style={{ fontSize: `${Math.round(24 * fontScale)}px`, lineHeight: 1.3 }}
+                    >
                       <MathFormulaRenderer content={ex.title} />
                     </h2>
                   </div>
@@ -1817,7 +2121,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                         </div>
                         {st.resultFormula && (
                           <div className={`p-3 rounded-xl border overflow-x-auto select-text ${theme.formulaBoxClass}`} style={proseStyle}>
-                            <MathFormulaRenderer content={st.resultFormula} />
+                            <MathFormulaRenderer content={st.resultFormula} breakOnEquivalence />
                           </div>
                         )}
                       </div>
@@ -1840,9 +2144,12 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                     )}
 
                     {shown >= total && ex.teacherTip && (
-                      <div className={`p-4 rounded-2xl border flex items-start gap-2.5 animate-method-step-reveal select-text ${theme.highlightNoteClass}`}>
+                      <div
+                        className={`p-4 rounded-2xl border flex items-start gap-2.5 animate-method-step-reveal select-text ${theme.highlightNoteClass}`}
+                        style={{ fontSize: `${Math.round(16 * fontScale)}px`, lineHeight: 1.55 }}
+                      >
                         <Calculator className={`w-5 h-5 shrink-0 mt-0.5 ${theme.accentText}`} />
-                        <div className="text-sm sm:text-base">
+                        <div>
                           <span className="font-bold">Mẹo giảng / Kiểm tra Casio: </span>
                           <MathFormulaRenderer content={ex.teacherTip} />
                         </div>
@@ -1869,7 +2176,10 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                       <span aria-hidden="true">·</span>
                       <span className={theme.accentText}>{ex.level}</span>
                     </div>
-                    <h2 className={`text-xl sm:text-2xl font-extrabold ${theme.titleFontClass}`}>
+                    <h2
+                      className={`font-extrabold ${resolvedTitleFontClass}`}
+                      style={{ fontSize: `${Math.round(24 * fontScale)}px`, lineHeight: 1.3 }}
+                    >
                       Bài tập tương tự {ex.index || currentSlide.exerciseIdx + 1} / {currentSlide.totalExercises}
                     </h2>
                   </div>

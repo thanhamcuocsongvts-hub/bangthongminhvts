@@ -277,11 +277,17 @@ export const TeachingMethodHub: React.FC<TeachingMethodHubProps> = ({
     setIsFullscreen(true);
     setShowComposerOnStage(false);
     window.dispatchEvent(new CustomEvent('set-feature-fullscreen', { detail: { active: true } }));
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
   };
 
   const closePresentation = () => {
     setIsFullscreen(false);
     window.dispatchEvent(new CustomEvent('set-feature-fullscreen', { detail: { active: false } }));
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
   };
 
   const toggleFullscreen = () => {
@@ -534,6 +540,7 @@ export const TeachingMethodHub: React.FC<TeachingMethodHubProps> = ({
         initialSlideIndex={presentationStartSlide}
         fontScale={fontScale}
         onChangeFontScale={setFontScale}
+        hasExternalSidePanel={hasExternalSidePanel}
         onClose={closePresentation}
         onOpenCasioCalculator={onOpenCasioCalculator}
         onSendToQuizHub={onSendExercisesToQuiz ? handleSendToQuizHub : undefined}
@@ -1401,7 +1408,7 @@ export const TeachingMethodHub: React.FC<TeachingMethodHubProps> = ({
                               <div className="p-3 rounded-xl bg-white border border-indigo-200/80 text-indigo-950 overflow-x-auto select-text">
                                 <div className="text-xs font-semibold text-indigo-700 mb-1">Công thức áp dụng:</div>
                                 <div style={{ fontSize: `${Math.round(17 * fontScale)}px` }}>
-                                  <MathFormulaRenderer content={step.formula} isBlock={step.formula.includes('$$')} />
+                                  <MathFormulaRenderer content={step.formula} isBlock={step.formula.includes('$$')} breakOnEquivalence />
                                 </div>
                               </div>
                             )}
@@ -1448,7 +1455,7 @@ export const TeachingMethodHub: React.FC<TeachingMethodHubProps> = ({
                         className="p-3 rounded-lg bg-white border border-slate-200 text-indigo-950 overflow-x-auto text-center select-text"
                         style={{ fontSize: `${Math.round(17 * fontScale)}px` }}
                       >
-                        <MathFormulaRenderer content={f.expression} />
+                        <MathFormulaRenderer content={f.expression} breakOnEquivalence />
                       </div>
                       {f.condition && (
                         <div className="text-xs sm:text-sm text-slate-600 select-text">
@@ -1584,7 +1591,7 @@ export const TeachingMethodHub: React.FC<TeachingMethodHubProps> = ({
                                 </div>
                                 {st.resultFormula && (
                                   <div className="pt-1 text-indigo-900 font-medium overflow-x-auto select-text" style={proseStyle}>
-                                    <MathFormulaRenderer content={st.resultFormula} />
+                                    <MathFormulaRenderer content={st.resultFormula} breakOnEquivalence />
                                   </div>
                                 )}
                               </div>
