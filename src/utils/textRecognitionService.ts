@@ -218,12 +218,12 @@ export async function recognizeHandwritingFast(
   const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
   const fastPrompt =
-    'Đọc chính xác và ĐẦY ĐỦ TOÀN BỘ chữ viết tay tiếng Việt từ trái sang phải, TUYỆT ĐỐI KHÔNG BỎ SÓT từ nào hay âm tiết nào (ví dụ: "Tuấn Kiệt" thì bắt buộc phải đọc cả hai từ "Tuấn Kiệt", không đọc thiếu thành "Tuấn Ki"). Tự động khôi phục từ ngữ có nghĩa kể cả chữ viết xấu, viết ẩu hoặc dính nét. Chỉ trả về đúng văn bản kết quả, không giải thích.';
+    'Đọc chính xác và ĐẦY ĐỦ TOÀN BỘ chữ viết tay tiếng Việt, công thức toán và bảng biến thiên. BẢO TOÀN ĐÚNG SỐ DÒNG bằng ký tự xuống dòng \\n (tuyệt đối không gộp các dòng trên bảng thành 1 dòng). Công thức bọc trong $...$, dấu ngoặc vuông hoặc dùng $\\left[ \\begin{array}{l} a \\\\ b \\end{array} \\right.$ (không dùng bmatrix). Nếu có Bảng biến thiên xuất [BBT]{...}[/BBT]. Chỉ trả về văn bản kết quả, không giải thích.';
 
-  // 1. Thử gửi server endpoint với timeout 6s
+  // 1. Thử gửi server endpoint với timeout 13s để đủ thời gian failover giữa các model
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 13000);
 
     const res = await fetch('/api/ai/recognize-handwriting', {
       method: 'POST',
@@ -232,7 +232,7 @@ export async function recognizeHandwritingFast(
       body: JSON.stringify({
         imageBase64: cleanBase64,
         mimeType,
-        context: fastPrompt,
+        context: contextHint || fastPrompt,
       }),
     });
     clearTimeout(timeoutId);
@@ -251,14 +251,18 @@ export async function recognizeHandwritingFast(
     // Server endpoint took too long or was unavailable
   }
 
-  // 2. Direct client-side Gemini Flash fallback (<300ms)
+  // 2. Direct client-side Gemini fallback
   try {
     const apiKey = getGeminiApiKey();
     if (apiKey) {
-      const ai = new GoogleGenAI({ apiKey });
-      const clientModels = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite'];
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const clientModels = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
       for (const m of clientModels) {
         try {
+          const config = m.startsWith('gemini-4-') ? {} : { temperature: 0.1 };
           const resp = await ai.models.generateContent({
             model: m,
             contents: [
@@ -277,10 +281,7 @@ export async function recognizeHandwritingFast(
                 ],
               },
             ],
-            config: {
-              temperature: 0.1,
-              maxOutputTokens: 250,
-            },
+            config,
           });
 
           const text = resp.text ? cleanOcrResult(resp.text) : '';
@@ -299,31 +300,28 @@ export async function recognizeHandwritingFast(
 }
 
 /**
- * Làm sạch văn bản OCR trả về (loại bỏ markdown, dấu ngoặc kép, và cú pháp giải thích ánh xạ như `\` -> 'C')
+ * Làm sạch văn bản OCR trả về (loại bỏ markdown, dấu ngoặc kép, giữ nguyên các dòng xuống dòng \n)
  */
 export function cleanOcrResult(raw: string): string {
   if (!raw) return '';
-  let s = raw.trim();
+  let s = raw.replace(/\r\n/g, '\n').trim();
 
   // 1. Gỡ bỏ khối mã markdown ```...```
-  s = s.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/g, '');
+  s = s.replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/gi, '').trim();
 
-  // 2. Nếu AI xuất cú pháp giải thích ánh xạ như: `\` -> 'C' hoặc a -> b hoặc nét -> "C"
-  // Lấy chính xác ký tự đích ở phía sau mũi tên
-  const arrowMatch = s.match(/(?:->|=>|→|thành|đọc là)\s*['"`]?([^'"`\n]+)['"`]?/i);
-  if (arrowMatch && arrowMatch[1] && arrowMatch[1].trim()) {
-    s = arrowMatch[1].trim();
-  } else if (s.includes('->')) {
-    const parts = s.split('->');
-    if (parts.length > 1 && parts[parts.length - 1].trim()) {
-      s = parts[parts.length - 1].trim();
+  // 2. Nếu AI xuất cú pháp giải thích ánh xạ như: `\` -> 'C' (chỉ áp dụng khi là 1 dòng ngắn không chứa dấu toán)
+  if (!s.includes('\n') && !s.includes('=>') && !s.includes('\\Rightarrow') && !s.includes('\\Leftrightarrow') && s.length < 40) {
+    const arrowMatch = s.match(/(?:->|thành|đọc là)\s*['"`]?([^'"`\n]+)['"`]?/i);
+    if (arrowMatch && arrowMatch[1] && arrowMatch[1].trim()) {
+      s = arrowMatch[1].trim();
     }
   }
 
-  // 3. Gỡ bỏ dấu nháy đơn, nháy kép, dấu huyền/backtick lạc bọc ngoài ký tự đơn
-  s = s.replace(/^[`\\'"]+/, '').replace(/[`\\'"]+$/, '');
-  s = s.replace(/^["'“”«»]/, '').replace(/["'“”«»]$/, '');
-  s = s.replace(/\s+/g, ' ').trim();
-
-  return s;
+  // 3. Gỡ bỏ dấu nháy đơn, nháy kép bọc ngoài (nhưng KHÔNG xóa \ hoặc ' của đạo hàm y' bên trong)
+  s = s.replace(/^[`"“”«»]+/, '').replace(/[`"“”«»]+$/, '');
+  return s
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
 }

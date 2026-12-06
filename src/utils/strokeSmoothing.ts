@@ -730,7 +730,7 @@ export async function recognizeVietnameseHandwriting(
   contextHint = 'bài giảng lớp học, công thức toán học'
 ): Promise<string> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12000); // 12s timeout for reliable AI recognition
+  const timeoutId = setTimeout(() => controller.abort(), 15000); // 15s timeout allowing server candidate failover
 
   try {
     const base64Data = imageDataUrl.replace(/^data:image\/\w+;base64,/, '');
@@ -769,8 +769,7 @@ export async function recognizeVietnameseHandwriting(
       }
     }
 
-    // If server returned non-OK or non-JSON (e.g. 404 or index.html on Vercel)
-    console.info('[AI Client Fallback] Server API unavailable on this host, calling Gemini directly in browser...');
+    // If server returned non-OK or non-JSON (e.g. static Vercel host), fall back only if direct client key is set
     return await directRecognizeHandwriting(imageDataUrl, contextHint);
   } catch (err: any) {
     clearTimeout(timeoutId);

@@ -482,25 +482,7 @@ export function extractEmbeddedDiagramAndCleanText(content: string): ExtractedDi
     };
   }
 
-  // 5. Statistics table keyword fallback
-  if (lower.includes('bảng thống kê') || lower.includes('tần số') || lower.includes('tần suất')) {
-    return {
-      cleanContent: content,
-      detectedType: 'data_table',
-      detectedData: {
-        title: 'Bảng phân bố tần số ghép nhóm',
-        headers: ['Nhóm [a; b)', 'Giá trị đại diện', 'Tần số (n_i)', 'Tần suất (%)'],
-        tableRows: [
-          ['[0; 2)', '1', '5', '10%'],
-          ['[2; 4)', '3', '12', '24%'],
-          ['[4; 6)', '5', '18', '36%'],
-          ['[6; 8)', '7', '10', '20%'],
-          ['[8; 10]', '9', '5', '10%'],
-          ['Tổng cộng', '—', 'n = 50', '100%'],
-        ],
-      },
-    };
-  }
+  // 5. Không tự chèn bảng thống kê giả cố định làm sai lệch dữ liệu câu hỏi
 
   // 6. Function graph keyword fallback
   if (

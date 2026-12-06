@@ -25,6 +25,11 @@ import {
   Share2,
   FileUp,
   Calculator,
+  Type,
+  Minus,
+  Plus,
+  Palette,
+  X,
 } from 'lucide-react';
 import { LessonDoc, SlideItem } from '../types';
 import JSZip from 'jszip';
@@ -49,6 +54,13 @@ import {
   SlideTransitionMode,
   SlideTransitionSpeed,
 } from '../utils/slideTransitions';
+import {
+  PRESENTATION_FONT_CHOICES,
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  resolveFontCssById,
+  getSavedStringPref,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 /**
  * Ensures all text in PPTX rendered DOM has high contrast and is completely visible.
@@ -162,6 +174,44 @@ export const PPTXViewer: React.FC<PPTXViewerProps> = ({
   const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
   const [showTransitionMenu, setShowTransitionMenu] = useState<boolean>(false);
   const [showTransitionToast, setShowTransitionToast] = useState<string | null>(null);
+
+  // Typography customization state (Font size, Font family, Text color)
+  const [pptFontScale, setPptFontScale] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('smartboard_ppt_font_scale'));
+      if (Number.isFinite(saved) && saved >= 0.8 && saved <= 1.8) return saved;
+      return 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [pptFontId, setPptFontId] = useState<string>(() =>
+    getSavedStringPref('smartboard_ppt_font_id', 'default')
+  );
+  const [pptTextColor, setPptTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_ppt_text_color', '')
+  );
+  const [showTypographyMenu, setShowTypographyMenu] = useState<boolean>(false);
+
+  const activeFontCss = resolveFontCssById(pptFontId);
+  const hasCustomFont = Boolean(activeFontCss);
+  const hasCustomTextColor = Boolean(pptTextColor && pptTextColor.trim().length > 0);
+
+  const updatePptFontScale = useCallback((nextScale: number) => {
+    const clamped = Math.round(Math.min(1.8, Math.max(0.8, nextScale)) * 10) / 10;
+    setPptFontScale(clamped);
+    saveStringPref('smartboard_ppt_font_scale', String(clamped));
+  }, []);
+
+  const updatePptFontId = useCallback((nextId: string) => {
+    setPptFontId(nextId);
+    saveStringPref('smartboard_ppt_font_id', nextId);
+  }, []);
+
+  const updatePptTextColor = useCallback((nextColor: string) => {
+    setPptTextColor(nextColor);
+    saveStringPref('smartboard_ppt_text_color', nextColor);
+  }, []);
 
   // Sync slides data when lesson changes
   useEffect(() => {
@@ -741,6 +791,49 @@ export const PPTXViewer: React.FC<PPTXViewerProps> = ({
     }
   }, [isFullscreen]);
 
+  // Apply font scale directly to native pptx-preview text elements cleanly
+  useEffect(() => {
+    if (renderEngine !== 'pptx-preview' || !pptxMountRef.current || loading) return;
+    const container = pptxMountRef.current;
+
+    const applyScaleToNativeDom = () => {
+      try {
+        const els = container.querySelectorAll(
+          '.pptx-preview-wrapper p, .pptx-preview-wrapper span, .pptx-preview-wrapper div, .pptx-preview-wrapper text, .pptx-preview-wrapper tspan, .pptx-preview-wrapper a, .pptx-preview-wrapper h1, .pptx-preview-wrapper h2, .pptx-preview-wrapper h3, .pptx-preview-wrapper h4'
+        );
+        els.forEach((node) => {
+          const el = node as HTMLElement;
+          if (
+            el.classList.contains('pptx-preview-wrapper') ||
+            el.classList.contains('pptx-preview-slide-wrapper')
+          ) {
+            return;
+          }
+          let orig = el.dataset.origFontSize;
+          if (!orig && el.style.fontSize) {
+            const parsed = parseFloat(el.style.fontSize);
+            if (Number.isFinite(parsed) && parsed > 0) {
+              orig = String(parsed);
+              el.dataset.origFontSize = orig;
+            }
+          }
+          if (orig) {
+            const base = parseFloat(orig);
+            if (pptFontScale === 1) {
+              el.style.fontSize = `${base}px`;
+            } else {
+              el.style.fontSize = `${(base * pptFontScale).toFixed(1)}px`;
+            }
+          }
+        });
+      } catch (_) {}
+    };
+
+    applyScaleToNativeDom();
+    const timer = setTimeout(applyScaleToNativeDom, 180);
+    return () => clearTimeout(timer);
+  }, [renderEngine, pptFontScale, currentSlideIndex, loading]);
+
   const currentSlide: SlideItem = slides[currentSlideIndex] || {
     id: 'empty',
     title: title || 'Slide Trình Chiếu',
@@ -853,38 +946,59 @@ export const PPTXViewer: React.FC<PPTXViewerProps> = ({
         {renderEngine === 'smart-deck' && (
           <div
             key={`smart_deck_${currentSlideIndex}_${slideTransition}`}
-            className={`w-full h-full max-w-6xl max-h-[90vh] aspect-video m-auto bg-gradient-to-br from-slate-900 via-indigo-950/90 to-slate-950 rounded-2xl border border-indigo-500/30 p-8 md:p-14 shadow-2xl flex flex-col justify-between relative ${getSlideTransitionClass(
+            className={`w-full h-full max-w-6xl max-h-[90vh] aspect-video m-auto bg-gradient-to-br from-slate-900 via-indigo-950/90 to-slate-950 rounded-2xl border border-indigo-500/30 p-8 md:p-14 shadow-2xl flex flex-col justify-between relative ${
+              hasCustomFont ? 'presentation-font-scope' : ''
+            } ${hasCustomTextColor ? 'presentation-color-scope' : ''} ${getSlideTransitionClass(
               slideTransition,
               slideDirection,
               transitionsEnabled
             )}`}
+            style={{
+              ...(hasCustomFont ? { '--presentation-font-family': activeFontCss } : {}),
+              ...(hasCustomTextColor ? { '--presentation-text-color': pptTextColor } : {}),
+            } as React.CSSProperties}
           >
             {/* Slide Header */}
             <div>
               <div className="flex items-center justify-between border-b border-indigo-500/20 pb-4 mb-6">
                 <div className="flex items-center gap-3">
-                  <span className="px-3 py-1 rounded-full bg-orange-500/20 text-orange-400 text-xs font-bold font-mono border border-orange-500/30">
+                  <span
+                    data-preserve-color="true"
+                    className="px-3 py-1 rounded-full bg-orange-500/20 text-orange-400 text-xs font-bold font-mono border border-orange-500/30"
+                  >
                     Slide {currentSlideIndex + 1} / {totalSlides}
                   </span>
                   <span className="text-xs text-slate-400 font-bold truncate max-w-md">{title}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono text-indigo-400 bg-indigo-950/80 px-2.5 py-1 rounded-lg border border-indigo-500/30">
-                    SmartBoard 75" 4K Mode
+                  <span
+                    data-preserve-color="true"
+                    className="text-[11px] font-mono text-indigo-400 bg-indigo-950/80 px-2.5 py-1 rounded-lg border border-indigo-500/30"
+                  >
+                    SmartBoard 75&quot; 4K Mode
                   </span>
                 </div>
               </div>
 
-              <h1 className="text-3xl md:text-5xl font-black text-white tracking-tight leading-tight mb-4 text-balance">
+              <h1
+                className="text-3xl md:text-5xl font-black text-white tracking-tight leading-tight mb-4 text-balance"
+                style={pptFontScale !== 1 ? { fontSize: `${Math.round(42 * pptFontScale)}px` } : undefined}
+              >
                 <MathFormulaRenderer text={currentSlide.title} />
               </h1>
               {currentSlide.subtitle && (
-                <h2 className="text-lg md:text-2xl font-semibold text-indigo-300 mb-6">
+                <h2
+                  className="text-lg md:text-2xl font-semibold text-indigo-300 mb-6"
+                  style={pptFontScale !== 1 ? { fontSize: `${Math.round(24 * pptFontScale)}px` } : undefined}
+                >
                   <MathFormulaRenderer text={currentSlide.subtitle} />
                 </h2>
               )}
               {currentSlide.formula && (
-                <div className="mb-4 px-4 py-3 rounded-2xl bg-indigo-950/80 border border-indigo-500/40 text-amber-300 font-mono text-base md:text-lg shadow-lg flex items-center gap-3 backdrop-blur-md">
+                <div
+                  className="mb-4 px-4 py-3 rounded-2xl bg-indigo-950/80 border border-indigo-500/40 text-amber-300 font-mono text-base md:text-lg shadow-lg flex items-center gap-3 backdrop-blur-md"
+                  style={pptFontScale !== 1 ? { fontSize: `${Math.round(18 * pptFontScale)}px` } : undefined}
+                >
                   <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
                   <div className="overflow-x-auto custom-scrollbar">
                     <MathFormulaRenderer text={currentSlide.formula} />
@@ -895,14 +1009,20 @@ export const PPTXViewer: React.FC<PPTXViewerProps> = ({
 
             {/* Slide Body Content & Media */}
             <div className="flex-1 overflow-y-auto custom-scrollbar my-4 pr-2 flex flex-col md:flex-row gap-6 items-center">
-              <div className="flex-1 space-y-4 text-base md:text-xl text-slate-200 leading-relaxed font-sans w-full">
+              <div
+                className="flex-1 space-y-4 text-base md:text-xl text-slate-200 leading-relaxed font-sans w-full"
+                style={pptFontScale !== 1 ? { fontSize: `${Math.round(20 * pptFontScale)}px` } : undefined}
+              >
                 {currentSlide.content.split('\n').map((line, lIdx) => {
                   if (!line.trim()) return null;
                   const isBullet = line.trim().startsWith('•') || line.trim().startsWith('-');
                   const cleanLine = line.replace(/^[•\-▸]\s*/, '');
                   return (
                     <div key={lIdx} className="flex items-start gap-3">
-                      <span className="text-orange-400 font-black text-xl leading-none mt-1 shrink-0">
+                      <span
+                        data-preserve-color="true"
+                        className="text-orange-400 font-black text-xl leading-none mt-1 shrink-0"
+                      >
                         {isBullet ? '•' : '▸'}
                       </span>
                       <div className="flex-1">
@@ -1114,11 +1234,191 @@ export const PPTXViewer: React.FC<PPTXViewerProps> = ({
           <Moon className="w-5 h-5" />
         </button>
 
+        {/* Typography Customization: Font Size, Font Family & Text Color */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setShowTypographyMenu((v) => !v);
+              setShowTransitionMenu(false);
+            }}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0 ${
+              hasCustomFont || hasCustomTextColor || pptFontScale !== 1
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+            }`}
+            title="Tăng cỡ chữ, chọn Font chữ & Màu chữ slide"
+          >
+            <Type className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Chữ &amp; Màu</span>
+            {hasCustomTextColor && (
+              <span
+                className="w-3 h-3 rounded-full border border-white/80 shrink-0"
+                style={{ backgroundColor: pptTextColor }}
+              />
+            )}
+          </button>
+
+          {showTypographyMenu && (
+            <div className="absolute bottom-full right-0 mb-2 w-80 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900/95 text-white p-3.5 shadow-2xl backdrop-blur-md z-50 space-y-3.5">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                <div className="flex items-center gap-1.5">
+                  <Palette className="w-4 h-4 text-amber-400" />
+                  <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    Cỡ Chữ · Font · Màu Chữ
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTypographyMenu(false)}
+                  className="p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Font Scale Controls */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-300">Cỡ chữ slide:</span>
+                  <span className="font-mono font-black text-amber-300 tabular-nums">
+                    {Math.round(pptFontScale * 100)}%
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updatePptFontScale(pptFontScale - 0.1)}
+                    disabled={pptFontScale <= 0.8}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-35 cursor-pointer"
+                    title="Thu nhỏ chữ"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.8}
+                    step={0.1}
+                    value={pptFontScale}
+                    onChange={(e) => updatePptFontScale(Number(e.target.value))}
+                    className="flex-1 accent-amber-400 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => updatePptFontScale(pptFontScale + 0.1)}
+                    disabled={pptFontScale >= 1.8}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-35 cursor-pointer"
+                    title="Tăng cỡ chữ"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  {pptFontScale !== 1 && (
+                    <button
+                      type="button"
+                      onClick={() => updatePptFontScale(1)}
+                      className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-300 cursor-pointer"
+                    >
+                      100%
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Font Family Selector */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-slate-300">Chọn Font chữ:</div>
+                <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                  {PRESENTATION_FONT_CHOICES.map((f) => {
+                    const active = pptFontId === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => updatePptFontId(f.id)}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                          active
+                            ? 'bg-amber-400 text-slate-950 font-bold'
+                            : 'bg-slate-800/70 hover:bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        <span className="truncate" style={f.css ? { fontFamily: f.css } : undefined}>
+                          {f.label}
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Text Color Picker */}
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-300">Màu chữ:</span>
+                  {hasCustomTextColor && (
+                    <button
+                      type="button"
+                      onClick={() => updatePptTextColor('')}
+                      className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                    >
+                      Mặc định
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PRESENTATION_TEXT_COLOR_CHOICES.map((preset) => {
+                    const selected = pptTextColor === preset.value;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => updatePptTextColor(preset.value)}
+                        title={preset.label}
+                        className={`w-7 h-7 rounded-full border flex items-center justify-center transition-transform cursor-pointer ${
+                          selected
+                            ? 'ring-2 ring-amber-400 scale-110 border-white'
+                            : 'border-slate-600 hover:scale-105'
+                        }`}
+                        style={{ background: preset.swatch }}
+                      >
+                        {selected && (
+                          <Check
+                            className={`w-3.5 h-3.5 ${
+                              preset.value === '#ffffff' || preset.value === '#fde047'
+                                ? 'text-slate-900'
+                                : 'text-white drop-shadow'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                  <label
+                    className="w-7 h-7 rounded-full border border-dashed border-slate-400 flex items-center justify-center cursor-pointer overflow-hidden bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500"
+                    title="Tự chọn bảng màu"
+                  >
+                    <input
+                      type="color"
+                      value={hasCustomTextColor ? pptTextColor : '#ffffff'}
+                      onChange={(e) => updatePptTextColor(e.target.value)}
+                      className="opacity-0 w-full h-full cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Slide Transition Selector (Slide / Fade / Zoom / Rise / Flip 3D) */}
         <div className="relative">
           <button
             type="button"
-            onClick={() => setShowTransitionMenu((v) => !v)}
+            onClick={() => {
+              setShowTransitionMenu((v) => !v);
+              setShowTypographyMenu(false);
+            }}
             className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
             title="Chọn hiệu ứng chuyển slide (Trượt / Fade / Zoom / Nâng cảnh / Lật 3D)"
           >
@@ -1344,6 +1644,8 @@ export const PPTXViewer: React.FC<PPTXViewerProps> = ({
           pointer-events: none !important;
           opacity: 0 !important;
         }
+        ${hasCustomFont ? `.pptx-preview-wrapper :is(p, span, div, text, tspan, a, h1, h2, h3, h4, h5, h6) { font-family: ${activeFontCss} !important; }` : ''}
+        ${hasCustomTextColor ? `.pptx-preview-wrapper :is(p, span, text, tspan, a, h1, h2, h3, h4, h5, h6) { color: ${pptTextColor} !important; fill: ${pptTextColor} !important; }` : ''}
       `}</style>
     </div>
   );

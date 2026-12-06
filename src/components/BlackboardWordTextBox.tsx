@@ -69,8 +69,23 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
 
+  // Parse text into ordered segments of text lines and structured Bảng Biến Thiên / Bảng Xét Dấu
+  const hasStructuredTable = /\[(BBT|BXD)\]/i.test(textBox.text || '');
+  const plainLongestLineLen = Math.max(
+    1,
+    ...(textBox.text || '')
+      .replace(/\[(BBT|BXD)\][\s\S]*?\[\/\1\]/gi, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim().length)
+  );
+
   // Default width and height
-  const width = textBox.width || Math.max(220, (textBox.text.length || 10) * (textBox.size * 0.55) + 40);
+  const width =
+    textBox.width ||
+    Math.max(
+      hasStructuredTable ? 520 : 220,
+      plainLongestLineLen * (textBox.size * 0.55) + 48
+    );
   const height = textBox.height || Math.max(70, textBox.size * 2 + 30);
   const fontFamily = textBox.fontFamily || 'sans';
   const align = textBox.align || 'left';
@@ -225,9 +240,10 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
   };
 
   // Quick Math / Science formula insert
-  const insertMathFormula = (snippet: string) => {
+  const insertMathFormula = (snippet: string, asNewLine = false) => {
     const prev = textBox.text || '';
-    const updated = prev ? `${prev} ${snippet}` : snippet;
+    const sep = asNewLine ? '\n' : ' ';
+    const updated = prev ? `${prev}${sep}${snippet}` : snippet;
     onChange({ ...textBox, text: updated });
     setIsEditing(true);
   };
@@ -471,7 +487,7 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
               <Sparkles className="w-3.5 h-3.5" />
             </button>
             {showMathPresets && (
-              <div className="absolute top-10 right-0 bg-slate-900 border border-slate-700 p-2 rounded-xl shadow-2xl grid grid-cols-2 gap-1 text-xs text-white z-50 min-w-[180px]">
+              <div className="absolute top-10 right-0 bg-slate-900 border border-slate-700 p-2 rounded-xl shadow-2xl grid grid-cols-2 gap-1 text-xs text-white z-50 min-w-[230px]">
                 <button
                   onClick={() => {
                     insertMathFormula('$\\frac{a}{b}$');
@@ -492,12 +508,21 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
                 </button>
                 <button
                   onClick={() => {
-                    insertMathFormula('$x^2 + y^2$');
+                    insertMathFormula('$\\left[ \\begin{array}{l} x = 0 \\\\ x = 1 \\end{array} \\right.$');
                     setShowMathPresets(false);
                   }}
                   className="px-2 py-1 bg-white/5 hover:bg-white/10 rounded font-mono text-left"
                 >
-                  Số mũ x^2
+                  Ngoặc "Hoặc" [
+                </button>
+                <button
+                  onClick={() => {
+                    insertMathFormula('$\\begin{cases} x = 0 \\\\ y = 1 \\end{cases}$');
+                    setShowMathPresets(false);
+                  }}
+                  className="px-2 py-1 bg-white/5 hover:bg-white/10 rounded font-mono text-left"
+                >
+                  Hệ "Và" &#123;
                 </button>
                 <button
                   onClick={() => {
@@ -507,6 +532,18 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
                   className="px-2 py-1 bg-white/5 hover:bg-white/10 rounded font-mono text-left"
                 >
                   Tích phân \int
+                </button>
+                <button
+                  onClick={() => {
+                    insertMathFormula(
+                      '[BBT]{"x":["-\\\\infty","0","1","+\\\\infty"],"yPrime":["+","0","-","0","+"],"yArrows":[{"start":"-\\\\infty","end":"2","dir":"up"},{"start":"2","end":"1","dir":"down"},{"start":"1","end":"+\\\\infty","dir":"up"}]}[/BBT]',
+                      true
+                    );
+                    setShowMathPresets(false);
+                  }}
+                  className="px-2 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded font-bold text-left"
+                >
+                  Bảng biến thiên
                 </button>
               </div>
             )}
@@ -527,7 +564,11 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
           {/* AI TTS Read Button */}
           <button
             onClick={() => {
-              speakText(textBox.text);
+              const readable = (textBox.text || '')
+                .replace(/\[BBT\][\s\S]*?\[\/BBT\]/gi, 'Bảng biến thiên.')
+                .replace(/\[BXD\][\s\S]*?\[\/BXD\]/gi, 'Bảng xét dấu.')
+                .trim();
+              if (readable) speakText(readable);
             }}
             className="px-2 py-1 rounded-xl bg-indigo-500/20 hover:bg-indigo-600 text-indigo-300 hover:text-white transition-colors flex items-center gap-1 text-xs font-bold cursor-pointer"
             title="Đọc to nội dung văn bản này bằng AI"
@@ -572,7 +613,7 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
           <span className="text-[9px] text-slate-400 font-mono">Double click để gõ</span>
         </div>
 
-        {/* Text Body: Either Live Editable Textarea OR Beautiful LaTeX/Math Formula View */}
+        {/* Text Body: Either Live Editable Textarea OR Beautiful Multi-line + LaTeX + Variation Table View */}
         {isEditing ? (
           <textarea
             ref={textareaRef}
@@ -588,7 +629,7 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
             style={{
               color: textBox.color,
               fontSize: `${textBox.size}px`,
-              lineHeight: 1.18,
+              lineHeight: 1.24,
               fontFamily: getFontFamilyCss(),
               fontWeight: textBox.bold ? 700 : 400,
               fontStyle: textBox.italic ? 'italic' : 'normal',
@@ -598,11 +639,17 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
           />
         ) : (
           <div
-            className="w-full h-full min-h-[30px] break-words cursor-pointer leading-tight"
+            className={`w-full h-full min-h-[30px] break-words cursor-pointer leading-snug ${
+              align === 'left'
+                ? '[&_.katex-display]:text-left [&_.katex-display]:my-1'
+                : align === 'right'
+                ? '[&_.katex-display]:text-right [&_.katex-display]:my-1'
+                : '[&_.katex-display]:my-1'
+            }`}
             style={{
               color: textBox.color,
               fontSize: `${textBox.size}px`,
-              lineHeight: 1.18,
+              lineHeight: 1.28,
               fontFamily: getFontFamilyCss(),
               fontWeight: textBox.bold ? 700 : 400,
               fontStyle: textBox.italic ? 'italic' : 'normal',
@@ -612,11 +659,11 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
             onClick={() => onSelect()}
             onDoubleClick={() => setIsEditing(true)}
           >
-            {textBox.text.includes('$') || textBox.text.includes('\\') ? (
-              <MathFormulaRenderer content={textBox.text} />
-            ) : (
-              <span className="whitespace-pre-wrap">{textBox.text}</span>
-            )}
+            <BlackboardRichContent
+              text={textBox.text}
+              baseFontSize={textBox.size}
+              isLightPaper={bgColor === 'white' || bgColor === 'yellow' || bgColor === 'cyan'}
+            />
           </div>
         )}
 
@@ -677,3 +724,517 @@ export const BlackboardWordTextBox: React.FC<BlackboardWordTextBoxProps> = ({
     </div>
   );
 };
+
+interface BlackboardVariationData {
+  x?: string[];
+  yPrime?: string[];
+  yArrows?: Array<{ start: string; end: string; dir: 'up' | 'down' }>;
+}
+
+interface BlackboardSignData {
+  x?: string[];
+  rows?: Array<{ label: string; signs: string[] }>;
+}
+
+function safeParseTableJson<T>(rawJson: string): T | null {
+  try {
+    return JSON.parse(rawJson) as T;
+  } catch {
+    try {
+      const escaped = rawJson.replace(/\\(?!(?:["\\/bfnrtu]|\\))/g, '\\\\');
+      return JSON.parse(escaped) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function normalizeSgkSigns(
+  rawList: string[],
+  xCount: number,
+  fallbackDirs?: Array<{ dir?: string }>
+): { roots: string[]; intervals: string[] } {
+  const n = Math.max(2, xCount);
+  const list = Array.isArray(rawList) ? rawList.map((s) => (s ?? '').toString().trim()) : [];
+  const roots: string[] = [];
+  const intervals: string[] = [];
+
+  if (list.length === 2 * n - 3) {
+    for (let i = 0; i < n - 1; i++) {
+      intervals.push(list[i * 2] || (fallbackDirs?.[i]?.dir === 'up' ? '+' : '-'));
+    }
+    for (let i = 1; i < n - 1; i++) {
+      roots.push(list[i * 2 - 1] || '0');
+    }
+  } else if (list.length >= 2 * n - 2) {
+    for (let i = 0; i < n - 1; i++) {
+      intervals.push(list[i * 2 + 1] || list[i * 2] || (fallbackDirs?.[i]?.dir === 'up' ? '+' : '-'));
+    }
+    for (let i = 1; i < n - 1; i++) {
+      roots.push(list[i * 2] || '0');
+    }
+  } else {
+    for (let i = 0; i < n - 1; i++) {
+      intervals.push(list[i] || (fallbackDirs?.[i]?.dir === 'up' ? '+' : '-'));
+    }
+    for (let i = 1; i < n - 1; i++) {
+      roots.push('0');
+    }
+  }
+  return { roots, intervals };
+}
+
+function tryParseInlineBbtLine(line: string): { prefix?: string; data: BlackboardVariationData } | null {
+  // Match fallback inline pattern like: "Bảng biến thiên: x | -∞ 0 1/3 +∞ y' | + 0 - 0 + y | ↗ ↘ ↗"
+  const m = line.match(/^(?:(Bảng biến thiên\s*:?)\s*)?x\s*\|\s*([^\n]+?)\s+y'\s*\|\s*([^\n]+?)\s+y\s*\|\s*([^\n]+)$/i);
+  if (!m) return null;
+
+  const prefix = m[1]?.trim();
+  const xTokens = m[2].trim().split(/\s+/).filter(Boolean);
+  const yPrimeTokens = m[3].trim().split(/\s+/).filter(Boolean);
+  const arrowTokens = m[4].trim().split(/\s+/).filter(Boolean);
+
+  if (xTokens.length < 2) return null;
+  const dirs: Array<'up' | 'down'> = arrowTokens
+    .filter((t) => t === '↗' || t === '↘' || t === '↑' || t === '↓')
+    .map((t) => (t === '↗' || t === '↑' ? 'up' : 'down'));
+
+  const yArrows: Array<{ start: string; end: string; dir: 'up' | 'down' }> = [];
+  for (let i = 0; i < xTokens.length - 1; i++) {
+    const dir = dirs[i] || (yPrimeTokens[i * 2] === '-' ? 'down' : 'up');
+    yArrows.push({
+      start: i === 0 ? (dir === 'up' ? '-\\infty' : '+\\infty') : '',
+      end: i === xTokens.length - 2 ? (dir === 'up' ? '+\\infty' : '-\\infty') : '',
+      dir,
+    });
+  }
+
+  return {
+    prefix,
+    data: {
+      x: xTokens,
+      yPrime: yPrimeTokens,
+      yArrows,
+    },
+  };
+}
+
+const BlackboardVariationTable: React.FC<{
+  data: BlackboardVariationData;
+  baseFontSize: number;
+  isLightPaper: boolean;
+}> = ({ data, baseFontSize, isLightPaper }) => {
+  const markerId = React.useId().replace(/:/g, '');
+  const xVals = data.x && data.x.length >= 2 ? data.x : ['-\\infty', '0', '1', '+\\infty'];
+  const n = Math.max(2, xVals.length);
+  const padPct = 8;
+  const getXPos = (i: number) => padPct + (i * (100 - 2 * padPct)) / (n - 1);
+
+  const rawArrows =
+    data.yArrows && data.yArrows.length > 0
+      ? data.yArrows
+      : Array.from({ length: n - 1 }).map((_, idx) => ({
+          start: idx === 0 ? '-\\infty' : '',
+          end: idx === n - 2 ? '+\\infty' : '',
+          dir: (idx % 2 === 0 ? 'up' : 'down') as 'up' | 'down',
+        }));
+
+  const pointValues: Array<{ val: string; isHigh: boolean }> = [];
+  for (let i = 0; i < n; i++) {
+    if (i === 0) {
+      const isHigh = rawArrows[0]?.dir === 'down';
+      pointValues.push({ val: rawArrows[0]?.start || (isHigh ? '+\\infty' : '-\\infty'), isHigh });
+    } else {
+      const prevArr = rawArrows[i - 1];
+      const isHigh = prevArr ? prevArr.dir === 'up' : false;
+      const nextArr = rawArrows[i];
+      const val = prevArr?.end || nextArr?.start || (isHigh ? '+\\infty' : '-\\infty');
+      pointValues.push({ val, isHigh });
+    }
+  }
+
+  const yPrimeList = data.yPrime || ['+', '0', '-', '0', '+'];
+  const { roots: yPrimeRoots, intervals: yPrimeIntervals } = normalizeSgkSigns(yPrimeList, n, rawArrows);
+
+  const tableFontPx = Math.max(15, Math.min(26, Math.round(baseFontSize * 0.72)));
+  const borderCls = isLightPaper ? 'border-slate-900' : 'border-current/80';
+  const cardBgCls = isLightPaper ? 'bg-white text-slate-900' : 'bg-slate-950/35 backdrop-blur-xs';
+
+  return (
+    <div
+      className={`my-2 w-full min-w-[420px] max-w-[680px] border-2 ${borderCls} ${cardBgCls} rounded-md overflow-hidden select-none font-serif`}
+      style={{ fontSize: `${tableFontPx}px` }}
+    >
+      {/* Hàng 1: x */}
+      <div className={`flex border-b-[1.5px] ${borderCls}`}>
+        <div className={`w-12 sm:w-14 shrink-0 flex items-center justify-center font-bold italic border-r-[1.5px] ${borderCls} py-2`}>
+          <MathFormulaRenderer content="$x$" disableAutoEquivalenceBreak />
+        </div>
+        <div className="relative flex-1 min-h-[2.4em] flex items-center">
+          {xVals.map((val, idx) => (
+            <div
+              key={idx}
+              className="absolute -translate-x-1/2 font-semibold whitespace-nowrap px-1"
+              style={{ left: `${getXPos(idx)}%` }}
+            >
+              <MathFormulaRenderer
+                content={val.startsWith('$') ? val : `$${val}$`}
+                disableAutoEquivalenceBreak
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Hàng 2: y' */}
+      <div className={`flex border-b-[1.5px] ${borderCls}`}>
+        <div className={`w-12 sm:w-14 shrink-0 flex items-center justify-center font-bold italic border-r-[1.5px] ${borderCls} py-2`}>
+          <MathFormulaRenderer content="$y'$" disableAutoEquivalenceBreak />
+        </div>
+        <div className="relative flex-1 min-h-[2.4em] flex items-center">
+          {xVals.map((_, idx) => {
+            if (idx === 0 || idx === n - 1) return null;
+            const rootSign = yPrimeRoots[idx - 1] || '0';
+            const isAsymptote = rootSign === '||' || rootSign === '|';
+            return (
+              <div
+                key={`root-${idx}`}
+                className={`absolute -translate-x-1/2 font-bold ${
+                  isAsymptote ? 'tracking-tighter font-mono' : ''
+                }`}
+                style={{ left: `${getXPos(idx)}%` }}
+              >
+                {isAsymptote ? '||' : rootSign}
+              </div>
+            );
+          })}
+          {Array.from({ length: n - 1 }).map((_, idx) => {
+            const midLeft = (getXPos(idx) + getXPos(idx + 1)) / 2;
+            const sign = (yPrimeIntervals[idx] || '+').trim();
+            return (
+              <div
+                key={`sign-${idx}`}
+                className="absolute -translate-x-1/2 font-bold text-[1.08em]"
+                style={{ left: `${midLeft}%` }}
+              >
+                {sign}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Hàng 3: y + Mũi tên biến thiên */}
+      <div className="flex">
+        <div className={`w-12 sm:w-14 shrink-0 flex items-center justify-center font-bold italic border-r-[1.5px] ${borderCls}`}>
+          <MathFormulaRenderer content="$y$" disableAutoEquivalenceBreak />
+        </div>
+        <div className="relative flex-1 h-28 sm:h-32 overflow-hidden">
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <marker
+                id={`bbtArrow_${markerId}`}
+                viewBox="0 0 10 10"
+                refX="7"
+                refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto"
+              >
+                <path d="M 0 1 L 9 5 L 0 9 z" fill="currentColor" />
+              </marker>
+            </defs>
+
+            {xVals.map((_, idx) => {
+              if (idx === 0 || idx === n - 1) return null;
+              const rootSign = yPrimeRoots[idx - 1];
+              if (rootSign === '||' || rootSign === '|') {
+                const xP = getXPos(idx);
+                return (
+                  <g key={`asymp-${idx}`}>
+                    <line x1={xP - 0.45} y1="0" x2={xP - 0.45} y2="100" stroke="currentColor" strokeWidth="0.7" />
+                    <line x1={xP + 0.45} y1="0" x2={xP + 0.45} y2="100" stroke="currentColor" strokeWidth="0.7" />
+                  </g>
+                );
+              }
+              return null;
+            })}
+
+            {rawArrows.map((arr, idx) => {
+              if (idx >= n - 1) return null;
+              const x1 = getXPos(idx);
+              const x2 = getXPos(idx + 1);
+              const isUp = arr.dir === 'up';
+              return (
+                <line
+                  key={`arr-${idx}`}
+                  x1={x1 + 4}
+                  y1={isUp ? 76 : 24}
+                  x2={x2 - 4}
+                  y2={isUp ? 24 : 76}
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  markerEnd={`url(#bbtArrow_${markerId})`}
+                />
+              );
+            })}
+          </svg>
+
+          {pointValues.map((pt, idx) => {
+            const xPos = getXPos(idx);
+            const rootSign = idx > 0 && idx < n - 1 ? yPrimeRoots[idx - 1] : '';
+            const isAsym = rootSign === '||' || rootSign === '|';
+            if (isAsym && idx > 0 && idx < n - 1) {
+              const prevArr = rawArrows[idx - 1];
+              const nextArr = rawArrows[idx];
+              return (
+                <React.Fragment key={`val-${idx}`}>
+                  {prevArr?.end && (
+                    <div
+                      className={`absolute font-semibold px-1 whitespace-nowrap z-10 ${
+                        prevArr.dir === 'up' ? 'top-1.5' : 'bottom-1.5'
+                      }`}
+                      style={{ left: `${xPos - 2}%`, transform: 'translateX(-100%)' }}
+                    >
+                      <MathFormulaRenderer
+                        content={prevArr.end.startsWith('$') ? prevArr.end : `$${prevArr.end}$`}
+                        disableAutoEquivalenceBreak
+                      />
+                    </div>
+                  )}
+                  {nextArr?.start && (
+                    <div
+                      className={`absolute font-semibold px-1 whitespace-nowrap z-10 ${
+                        nextArr.dir === 'down' ? 'top-1.5' : 'bottom-1.5'
+                      }`}
+                      style={{ left: `${xPos + 2}%` }}
+                    >
+                      <MathFormulaRenderer
+                        content={nextArr.start.startsWith('$') ? nextArr.start : `$${nextArr.start}$`}
+                        disableAutoEquivalenceBreak
+                      />
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            }
+            if (!pt.val) return null;
+            return (
+              <div
+                key={`val-${idx}`}
+                className={`absolute -translate-x-1/2 font-semibold px-1 whitespace-nowrap z-10 ${
+                  pt.isHigh ? 'top-1.5' : 'bottom-1.5'
+                }`}
+                style={{ left: `${xPos}%` }}
+              >
+                <MathFormulaRenderer
+                  content={pt.val.startsWith('$') ? pt.val : `$${pt.val}$`}
+                  disableAutoEquivalenceBreak
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const BlackboardSignTable: React.FC<{
+  data: BlackboardSignData;
+  baseFontSize: number;
+  isLightPaper: boolean;
+}> = ({ data, baseFontSize, isLightPaper }) => {
+  const xVals = data.x && data.x.length >= 2 ? data.x : ['-\\infty', '-2', '3', '+\\infty'];
+  const n = Math.max(2, xVals.length);
+  const padPct = 8;
+  const getXPos = (i: number) => padPct + (i * (100 - 2 * padPct)) / (n - 1);
+  const rows = data.rows || [{ label: "f'(x)", signs: ['+', '0', '-', '0', '+'] }];
+
+  const tableFontPx = Math.max(15, Math.min(26, Math.round(baseFontSize * 0.72)));
+  const borderCls = isLightPaper ? 'border-slate-900' : 'border-current/80';
+  const cardBgCls = isLightPaper ? 'bg-white text-slate-900' : 'bg-slate-950/35 backdrop-blur-xs';
+
+  return (
+    <div
+      className={`my-2 w-full min-w-[380px] max-w-[680px] border-2 ${borderCls} ${cardBgCls} rounded-md overflow-hidden select-none font-serif`}
+      style={{ fontSize: `${tableFontPx}px` }}
+    >
+      <div className={`flex border-b-[1.5px] ${borderCls}`}>
+        <div className={`w-16 shrink-0 flex items-center justify-center font-bold italic border-r-[1.5px] ${borderCls} py-2`}>
+          <MathFormulaRenderer content="$x$" disableAutoEquivalenceBreak />
+        </div>
+        <div className="relative flex-1 min-h-[2.3em] flex items-center">
+          {xVals.map((val, idx) => (
+            <div
+              key={idx}
+              className="absolute -translate-x-1/2 font-semibold whitespace-nowrap"
+              style={{ left: `${getXPos(idx)}%` }}
+            >
+              <MathFormulaRenderer
+                content={val.startsWith('$') ? val : `$${val}$`}
+                disableAutoEquivalenceBreak
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+      {rows.map((row, rIdx) => {
+        const { roots, intervals } = normalizeSgkSigns(row.signs || [], n);
+        return (
+          <div key={rIdx} className={`flex border-b-[1.5px] last:border-b-0 ${borderCls}`}>
+            <div className={`w-16 shrink-0 flex items-center justify-center font-bold italic border-r-[1.5px] ${borderCls} py-2 px-1`}>
+              <MathFormulaRenderer
+                content={row.label.includes('$') ? row.label : `$${row.label}$`}
+                disableAutoEquivalenceBreak
+              />
+            </div>
+            <div className="relative flex-1 min-h-[2.3em] flex items-center">
+              {xVals.map((_, idx) => {
+                if (idx === 0 || idx === n - 1) return null;
+                const sym = roots[idx - 1] || '0';
+                const isAsym = sym === '||' || sym === '|';
+                return (
+                  <div
+                    key={`r-${idx}`}
+                    className={`absolute -translate-x-1/2 font-bold ${isAsym ? 'font-mono tracking-tighter' : ''}`}
+                    style={{ left: `${getXPos(idx)}%` }}
+                  >
+                    {isAsym ? '||' : sym}
+                  </div>
+                );
+              })}
+              {Array.from({ length: n - 1 }).map((_, idx) => {
+                const midLeft = (getXPos(idx) + getXPos(idx + 1)) / 2;
+                return (
+                  <div
+                    key={`s-${idx}`}
+                    className="absolute -translate-x-1/2 font-bold text-[1.08em]"
+                    style={{ left: `${midLeft}%` }}
+                  >
+                    {(intervals[idx] || '+').trim()}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const BlackboardRichContent: React.FC<{
+  text: string;
+  baseFontSize: number;
+  isLightPaper: boolean;
+}> = ({ text, baseFontSize, isLightPaper }) => {
+  if (!text) return null;
+
+  type Part =
+    | { type: 'lines'; lines: string[] }
+    | { type: 'bbt'; data: BlackboardVariationData }
+    | { type: 'bxd'; data: BlackboardSignData };
+
+  const parts: Part[] = [];
+  const tagRegex = /\[(BBT|BXD)\]([\s\S]*?)\[\/\1\]/gi;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  const pushTextChunk = (chunk: string) => {
+    const rawLines = chunk.split(/\r?\n/);
+    let currentLineGroup: string[] = [];
+    const flushLines = () => {
+      if (currentLineGroup.length > 0) {
+        parts.push({ type: 'lines', lines: currentLineGroup });
+        currentLineGroup = [];
+      }
+    };
+
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        currentLineGroup.push('');
+        continue;
+      }
+      const inlineBbt = tryParseInlineBbtLine(trimmed);
+      if (inlineBbt) {
+        if (inlineBbt.prefix) currentLineGroup.push(inlineBbt.prefix);
+        flushLines();
+        parts.push({ type: 'bbt', data: inlineBbt.data });
+      } else {
+        currentLineGroup.push(trimmed);
+      }
+    }
+    flushLines();
+  };
+
+  while ((match = tagRegex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      pushTextChunk(text.slice(lastIdx, match.index));
+    }
+    const kind = match[1].toUpperCase();
+    const payload = match[2].trim();
+    if (kind === 'BBT') {
+      const parsed = safeParseTableJson<BlackboardVariationData>(payload);
+      if (parsed) {
+        parts.push({ type: 'bbt', data: parsed });
+      }
+    } else if (kind === 'BXD') {
+      const parsed = safeParseTableJson<BlackboardSignData>(payload);
+      if (parsed) {
+        parts.push({ type: 'bxd', data: parsed });
+      }
+    }
+    lastIdx = match.index + match[0].length;
+  }
+
+  if (lastIdx < text.length) {
+    pushTextChunk(text.slice(lastIdx));
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {parts.map((part, pIdx) => {
+        if (part.type === 'bbt') {
+          return (
+            <BlackboardVariationTable
+              key={`bbt-${pIdx}`}
+              data={part.data}
+              baseFontSize={baseFontSize}
+              isLightPaper={isLightPaper}
+            />
+          );
+        }
+        if (part.type === 'bxd') {
+          return (
+            <BlackboardSignTable
+              key={`bxd-${pIdx}`}
+              data={part.data}
+              baseFontSize={baseFontSize}
+              isLightPaper={isLightPaper}
+            />
+          );
+        }
+        return part.lines.map((line, lIdx) =>
+          line === '' ? (
+            <div key={`empty-${pIdx}-${lIdx}`} className="h-[0.45em]" />
+          ) : (
+            <div key={`line-${pIdx}-${lIdx}`} className="leading-snug">
+              <MathFormulaRenderer
+                content={line}
+                preserveLineBreaks
+                disableAutoEquivalenceBreak
+              />
+            </div>
+          )
+        );
+      })}
+    </div>
+  );
+};
+

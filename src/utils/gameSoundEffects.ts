@@ -21,6 +21,10 @@ class SoundSynthesizer {
 
   public setMuted(muted: boolean) {
     this.isMuted = muted;
+    if (muted) {
+      this.stopBattleMusic();
+      this.stopSuspenseMusic();
+    }
   }
 
   public getMuted(): boolean {
@@ -958,6 +962,331 @@ class SoundSynthesizer {
       osc2.start(now + 0.05);
       osc2.stop(now + 0.28);
     } catch (_) {}
+  }
+
+  /**
+   * Sound 23: Esports Fighting Arena Round Start Bell + Bass Hit
+   */
+  public playFightStart() {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    try {
+      const now = this.ctx.currentTime;
+      // Metallic ring bell
+      [880, 1318.5, 1760].forEach((freq) => {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+        osc.connect(gain);
+        gain.connect(this.ctx!.destination);
+        osc.start(now);
+        osc.stop(now + 0.58);
+      });
+
+      // Punchy bass boom
+      const bass = this.ctx.createOscillator();
+      const bassGain = this.ctx.createGain();
+      bass.type = 'sine';
+      bass.frequency.setValueAtTime(140, now);
+      bass.frequency.exponentialRampToValueAtTime(42, now + 0.3);
+      bassGain.gain.setValueAtTime(0.26, now);
+      bassGain.gain.exponentialRampToValueAtTime(0.002, now + 0.32);
+      bass.connect(bassGain);
+      bassGain.connect(this.ctx.destination);
+      bass.start(now);
+      bass.stop(now + 0.34);
+    } catch (_) {}
+  }
+
+  /**
+   * Sound 24: Sword / Energy Strike (scales intensity with combo)
+   */
+  public playSwordStrike(combo: number = 1) {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    try {
+      const now = this.ctx.currentTime;
+      // Sharp blade whoosh noise
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.18);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const out = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        out[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1600 + Math.min(combo, 5) * 300, now);
+      filter.frequency.exponentialRampToValueAtTime(520, now + 0.16);
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.24, now);
+      nGain.gain.exponentialRampToValueAtTime(0.005, now + 0.17);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.ctx.destination);
+      noise.start(now);
+
+      // Impact thud + combo chime
+      const punch = this.ctx.createOscillator();
+      const pGain = this.ctx.createGain();
+      punch.type = 'sine';
+      punch.frequency.setValueAtTime(160 + combo * 20, now + 0.03);
+      punch.frequency.exponentialRampToValueAtTime(48, now + 0.2);
+      pGain.gain.setValueAtTime(0.26, now + 0.03);
+      pGain.gain.exponentialRampToValueAtTime(0.005, now + 0.22);
+      punch.connect(pGain);
+      pGain.connect(this.ctx.destination);
+      punch.start(now + 0.03);
+      punch.stop(now + 0.24);
+    } catch (_) {}
+  }
+
+  /**
+   * Sound 25: Shield Block Deflect
+   */
+  public playBlockShield() {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    try {
+      const now = this.ctx.currentTime;
+      [640, 960].forEach((freq, idx) => {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.03);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.35, now + 0.14);
+        gain.gain.setValueAtTime(0.18, now + idx * 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.002, now + 0.22);
+        osc.connect(gain);
+        gain.connect(this.ctx!.destination);
+        osc.start(now + idx * 0.03);
+        osc.stop(now + 0.24);
+      });
+    } catch (_) {}
+  }
+
+  /**
+   * Sound 26: Heavy Critical / K.O. Impact Boom
+   */
+  public playKOExplosion() {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    try {
+      const now = this.ctx.currentTime;
+      const boom = this.ctx.createOscillator();
+      const bGain = this.ctx.createGain();
+      boom.type = 'sawtooth';
+      boom.frequency.setValueAtTime(150, now);
+      boom.frequency.exponentialRampToValueAtTime(32, now + 0.65);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(420, now);
+
+      bGain.gain.setValueAtTime(0.32, now);
+      bGain.gain.exponentialRampToValueAtTime(0.002, now + 0.7);
+      boom.connect(lp);
+      lp.connect(bGain);
+      bGain.connect(this.ctx.destination);
+      boom.start(now);
+      boom.stop(now + 0.72);
+
+      // Triumphant stadium chord after impact
+      setTimeout(() => this.playVictoryFanfare(), 240);
+    } catch (_) {}
+  }
+
+  private bgmInterval: ReturnType<typeof setInterval> | null = null;
+  private bgmMasterGain: GainNode | null = null;
+  private bgmNoiseBuffer: AudioBuffer | null = null;
+  private bgmStep: number = 0;
+
+  /**
+   * Energetic 136 BPM Web Audio Esports Battle Music Loop
+   * Kick + Snare + Hi-Hat + Pumping Synth Bass + Heroic Arcade Lead
+   */
+  public startBattleMusic() {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    this.stopBattleMusic();
+
+    try {
+      const ctx = this.ctx;
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.01, ctx.currentTime);
+      master.gain.linearRampToValueAtTime(0.16, ctx.currentTime + 0.35);
+      master.connect(ctx.destination);
+      this.bgmMasterGain = master;
+
+      if (!this.bgmNoiseBuffer) {
+        const len = Math.floor(ctx.sampleRate * 0.16);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.bgmNoiseBuffer = buf;
+      }
+
+      this.bgmStep = 0;
+
+      // 32-step (2 bars at 16th notes) E-minor esports anthem progression
+      const bassPattern: (number | null)[] = [
+        82.41, null, 82.41, null, 82.41, null, 98.0, null,   // E2 -> G2
+        110.0, null, 110.0, null, 123.47, null, 110.0, 98.0, // A2 -> B2 -> A2 -> G2
+        130.81, null, 130.81, null, 130.81, null, 146.83, null, // C3 -> D3
+        123.47, null, 123.47, null, 98.0, null, 110.0, null, // B2 -> G2 -> A2
+      ];
+
+      const leadPattern: (number | null)[] = [
+        329.63, null, 392.0, null, 493.88, null, 659.25, null, // E4 G4 B4 E5
+        587.33, null, 493.88, null, 440.0, null, 392.0, null,  // D5 B4 A4 G4
+        523.25, null, 659.25, null, 587.33, null, 523.25, null,// C5 E5 D5 C5
+        493.88, null, 392.0, null, 440.0, null, 493.88, null,  // B4 G4 A4 B4
+      ];
+
+      const playStep = () => {
+        if (this.isMuted || !this.ctx || !this.bgmMasterGain) return;
+        const c = this.ctx;
+        const m = this.bgmMasterGain;
+        const t = c.currentTime + 0.015;
+        const s = this.bgmStep % 32;
+
+        try {
+          // 1. Driving Kick Drum (quarter notes + energetic turnaround hits)
+          if (s % 4 === 0 || s === 14 || s === 30) {
+            const kick = c.createOscillator();
+            const kGain = c.createGain();
+            kick.type = 'sine';
+            kick.frequency.setValueAtTime(s % 4 === 0 ? 132 : 115, t);
+            kick.frequency.exponentialRampToValueAtTime(40, t + 0.11);
+            kGain.gain.setValueAtTime(s % 4 === 0 ? 0.65 : 0.42, t);
+            kGain.gain.exponentialRampToValueAtTime(0.005, t + 0.13);
+            kick.connect(kGain);
+            kGain.connect(m);
+            kick.start(t);
+            kick.stop(t + 0.14);
+          }
+
+          // 2. Crisp Backbeat Snare / Clap on steps 4, 12, 20, 28
+          if (s % 8 === 4 && this.bgmNoiseBuffer) {
+            const snare = c.createBufferSource();
+            snare.buffer = this.bgmNoiseBuffer;
+            const bp = c.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(1850, t);
+            bp.Q.setValueAtTime(0.9, t);
+            const sGain = c.createGain();
+            sGain.gain.setValueAtTime(0.32, t);
+            sGain.gain.exponentialRampToValueAtTime(0.005, t + 0.12);
+            snare.connect(bp);
+            bp.connect(sGain);
+            sGain.connect(m);
+            snare.start(t);
+            snare.stop(t + 0.13);
+          }
+
+          // 3. Hi-Hat groove on 8th off-beats + subtle 16th shimmer
+          if (s % 2 === 1 && this.bgmNoiseBuffer) {
+            const hat = c.createBufferSource();
+            hat.buffer = this.bgmNoiseBuffer;
+            const hp = c.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.setValueAtTime(6200, t);
+            const hGain = c.createGain();
+            hGain.gain.setValueAtTime(s % 4 === 2 ? 0.16 : 0.08, t);
+            hGain.gain.exponentialRampToValueAtTime(0.002, t + 0.045);
+            hat.connect(hp);
+            hp.connect(hGain);
+            hGain.connect(m);
+            hat.start(t);
+            hat.stop(t + 0.05);
+          }
+
+          // 4. Pumping Synth Bassline
+          const bassFreq = bassPattern[s];
+          if (bassFreq) {
+            const bass = c.createOscillator();
+            const lp = c.createBiquadFilter();
+            const bGain = c.createGain();
+            bass.type = 'sawtooth';
+            bass.frequency.setValueAtTime(bassFreq, t);
+            lp.type = 'lowpass';
+            lp.frequency.setValueAtTime(680, t);
+            lp.frequency.exponentialRampToValueAtTime(240, t + 0.16);
+            bGain.gain.setValueAtTime(0.28, t);
+            bGain.gain.exponentialRampToValueAtTime(0.008, t + 0.17);
+            bass.connect(lp);
+            lp.connect(bGain);
+            bGain.connect(m);
+            bass.start(t);
+            bass.stop(t + 0.18);
+          }
+
+          // 5. Heroic Arcade Synth Lead
+          const leadFreq = leadPattern[s];
+          if (leadFreq) {
+            const lead = c.createOscillator();
+            const lGain = c.createGain();
+            lead.type = 'triangle';
+            lead.frequency.setValueAtTime(leadFreq, t);
+            lGain.gain.setValueAtTime(0.01, t);
+            lGain.gain.linearRampToValueAtTime(0.2, t + 0.015);
+            lGain.gain.exponentialRampToValueAtTime(0.005, t + 0.19);
+            lead.connect(lGain);
+            lGain.connect(m);
+            lead.start(t);
+            lead.stop(t + 0.21);
+          }
+        } catch (_) {}
+
+        this.bgmStep = (this.bgmStep + 1) % 32;
+      };
+
+      playStep();
+      // 136 BPM -> 16th note ≈ 110ms
+      this.bgmInterval = setInterval(playStep, 110);
+    } catch (_) {}
+  }
+
+  public stopBattleMusic() {
+    if (this.bgmInterval) {
+      clearInterval(this.bgmInterval);
+      this.bgmInterval = null;
+    }
+    if (this.bgmMasterGain && this.ctx) {
+      const gainNode = this.bgmMasterGain;
+      this.bgmMasterGain = null;
+      try {
+        const now = this.ctx.currentTime;
+        gainNode.gain.cancelScheduledValues(now);
+        gainNode.gain.setValueAtTime(gainNode.gain.value || 0.1, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        setTimeout(() => {
+          try {
+            gainNode.disconnect();
+          } catch (_) {}
+        }, 150);
+      } catch (_) {}
+    } else {
+      this.bgmMasterGain = null;
+    }
   }
 }
 

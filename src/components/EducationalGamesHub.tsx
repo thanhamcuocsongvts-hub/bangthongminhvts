@@ -42,11 +42,13 @@ import {
   Shield,
   Music,
   Coins,
+  Swords,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { QuizQuestion, Student, ClassroomGroup, TeacherProfile } from '../types';
 import { QuizRichContentRenderer } from './QuizRichContentRenderer';
 import { MathFormulaRenderer } from './MathFormulaRenderer';
+import { KnowledgeFighterGame } from './KnowledgeFighterGame';
 import { gameSounds } from '../utils/gameSoundEffects';
 import { directGenerateQuiz } from '../utils/geminiClient';
 import { balanceQuizAnswerDistribution } from '../utils/quizDistribution';
@@ -525,8 +527,8 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <Flame className="w-4 h-4 text-amber-300" />
-            <span>🏎️ Đua Xe Tri Thức</span>
+            <Swords className="w-4 h-4 text-amber-300" />
+            <span>⚔️ Đối Kháng Tri Thức</span>
           </button>
 
           <button
@@ -621,7 +623,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
 
           <button
             onClick={() => {
-              setSaveGameTitle(gameTopic || `${activeGame === 'race' ? 'Đua Xe' : activeGame === 'wheel' ? 'Vòng Quay' : activeGame === 'puzzle' ? 'Mảnh Ghép' : 'Triệu Phú'} - ${gameSubject}`);
+              setSaveGameTitle(gameTopic || `${activeGame === 'race' ? 'Đối Kháng' : activeGame === 'wheel' ? 'Vòng Quay' : activeGame === 'puzzle' ? 'Mảnh Ghép' : 'Triệu Phú'} - ${gameSubject}`);
               setShowSaveGameModal(true);
             }}
             className="px-3 py-2 min-h-[38px] rounded-2xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
@@ -694,7 +696,8 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
       {/* Main Game Arena */}
       <div className="flex-1 w-full h-full overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 md:p-6 pb-24 sm:pb-6 bg-radial from-slate-900 to-slate-950 flex flex-col custom-scrollbar">
         {activeGame === 'race' && (
-          <GrandPrixRacingGame
+          <KnowledgeFighterGame
+            classroom={activeClassroom}
             questions={activeQuestions}
             voiceEnabled={voiceEnabled}
             readingQId={readingQId}
@@ -1102,7 +1105,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
               </div>
 
               <div className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 flex items-center justify-between text-xs text-slate-300">
-                <span>Thể loại: <strong className="text-amber-400 capitalize">{activeGame === 'race' ? '🏎️ Đua xe tri thức' : activeGame === 'wheel' ? '🎡 Vòng quay may mắn' : activeGame === 'puzzle' ? '🧩 Mảnh ghép bí ẩn' : '👑 Ai là triệu phú'}</strong></span>
+                <span>Thể loại: <strong className="text-amber-400 capitalize">{activeGame === 'race' ? '⚔️ Đối kháng tri thức' : activeGame === 'wheel' ? '🎡 Vòng quay may mắn' : activeGame === 'puzzle' ? '🧩 Mảnh ghép bí ẩn' : '👑 Ai là triệu phú'}</strong></span>
                 <span>Số lượng: <strong className="text-emerald-400">{activeQuestions.length} câu hỏi</strong></span>
               </div>
 
@@ -1204,7 +1207,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
                   .map((item) => {
                     const gameEmoji =
                       item.gameType === 'race'
-                        ? '🏎️'
+                        ? '⚔️'
                         : item.gameType === 'wheel'
                         ? '🎡'
                         : item.gameType === 'puzzle'
@@ -1212,7 +1215,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
                         : '👑';
                     const gameLabel =
                       item.gameType === 'race'
-                        ? 'Đua Xe Tri Thức'
+                        ? 'Đối Kháng Tri Thức'
                         : item.gameType === 'wheel'
                         ? 'Vòng Quay May Mắn'
                         : item.gameType === 'puzzle'
@@ -1373,365 +1376,7 @@ const QuickPointAdjuster: React.FC<QuickPointAdjusterProps> = ({ onAdjust, title
   );
 };
 
-/* ========================================================================= */
-/* GAME 1: ĐUA XE TRI THỨC (KNOWLEDGE GRAND PRIX TURBO)                      */
-/* ========================================================================= */
-interface GrandPrixRacingGameProps {
-  questions: QuizQuestion[];
-  voiceEnabled?: boolean;
-  readingQId?: string | null;
-  onSpeakQuestion?: (q: QuizQuestion) => void;
-  onCheerAnswer?: (isCorrect: boolean) => void;
-  onAnnounceWinner?: (winnerName?: string) => void;
-}
-
-const TEAMS = [
-  { id: 'team_red', name: 'Đội Đỏ (Rồng Lửa)', color: '#ef4444', emoji: '🏎️' },
-  { id: 'team_blue', name: 'Đội Lam (Tia Chớp)', color: '#3b82f6', emoji: '🚙' },
-  { id: 'team_yellow', name: 'Đội Vàng (Chiến Binh)', color: '#eab308', emoji: '🚖' },
-  { id: 'team_green', name: 'Đội Lục (Ngựa Thần)', color: '#10b981', emoji: '🚗' },
-];
-
-const GrandPrixRacingGame: React.FC<GrandPrixRacingGameProps> = ({
-  questions,
-  voiceEnabled = true,
-  readingQId,
-  onSpeakQuestion,
-  onCheerAnswer,
-  onAnnounceWinner,
-}) => {
-  const [teamScores, setTeamScores] = useState<Record<string, number>>({
-    team_red: 0,
-    team_blue: 0,
-    team_yellow: 0,
-    team_green: 0,
-  });
-
-  const [currentQIndex, setCurrentQIndex] = useState<number>(0);
-  const [selectedTeam, setSelectedTeam] = useState<string>('team_red');
-  const [revealed, setRevealed] = useState<boolean>(false);
-  const [winnerTeam, setWinnerTeam] = useState<string | null>(null);
-  const [targetGoal, setTargetGoal] = useState<number>(10); // Default 10 laps for longer engaging race
-
-  const safeQuestions = normalizeGameQuestions(questions);
-  const currentQ = safeQuestions[currentQIndex % safeQuestions.length];
-
-  const handleAdjustTeamScore = (teamId: string, delta: number) => {
-    setTeamScores((prev) => {
-      const current = prev[teamId] || 0;
-      const next = Math.max(0, current + delta);
-      if (delta > 0) {
-        gameSounds.playNitroBoost();
-      }
-      if (next >= targetGoal && !winnerTeam) {
-        setWinnerTeam(teamId);
-        gameSounds.playVictoryFanfare();
-        const teamName = TEAMS.find((t) => t.id === teamId)?.name || 'Quán quân';
-        onAnnounceWinner?.(teamName);
-        confetti({
-          particleCount: 180,
-          spread: 110,
-          origin: { y: 0.6 },
-        });
-      }
-      return { ...prev, [teamId]: next };
-    });
-  };
-
-  const handleAnswerOption = (optKey: string) => {
-    if (revealed || winnerTeam) return;
-    setRevealed(true);
-
-    const isCorrect = optKey === currentQ.correctAnswer;
-    if (isCorrect) {
-      gameSounds.playCorrectChime();
-      onCheerAnswer?.(true);
-      handleAdjustTeamScore(selectedTeam, 1);
-    } else {
-      gameSounds.playWrongBuzz();
-      onCheerAnswer?.(false);
-    }
-  };
-
-  const handleNextQuestion = () => {
-    setRevealed(false);
-    gameSounds.playEngineRev();
-    setCurrentQIndex((prev) => (prev + 1) % questions.length);
-    // Cycle team turn
-    const teamKeys = TEAMS.map((t) => t.id);
-    const currIdx = teamKeys.indexOf(selectedTeam);
-    setSelectedTeam(teamKeys[(currIdx + 1) % teamKeys.length]);
-  };
-
-  const handleResetGame = () => {
-    setTeamScores({
-      team_red: 0,
-      team_blue: 0,
-      team_yellow: 0,
-      team_green: 0,
-    });
-    setWinnerTeam(null);
-    setRevealed(false);
-    setCurrentQIndex(0);
-  };
-
-  return (
-    <div className="w-full max-w-6xl mx-auto flex flex-col gap-6 animate-fade-in">
-      {/* Race Track Arena */}
-      <div className="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 shadow-2xl relative overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2">
-            <Flame className="w-5 h-5 text-rose-500 animate-pulse" />
-            <span className="font-extrabold text-sm uppercase tracking-wider text-rose-400">
-              Đường Đua Siêu Tốc • Đích {targetGoal} Điểm
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {/* Laps / Target Selector */}
-            <div className="flex items-center bg-slate-950/80 rounded-xl p-0.5 border border-slate-800 text-xs">
-              <span className="px-2 py-1 text-slate-400 font-bold text-[11px]">Độ dài:</span>
-              {[5, 10, 15].map((laps) => (
-                <button
-                  key={laps}
-                  type="button"
-                  onClick={() => setTargetGoal(laps)}
-                  className={`px-2.5 py-1 rounded-lg font-bold text-xs transition-all ${
-                    targetGoal === laps
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {laps} chặng
-                </button>
-              ))}
-            </div>
-
-            <button
-              onClick={handleResetGame}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Đua Lại Từ Đầu</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 4 Lanes Track */}
-        <div className="space-y-3.5">
-          {TEAMS.map((t) => {
-            const progress = Math.min(100, ((teamScores[t.id] || 0) / targetGoal) * 100);
-            const isTurn = selectedTeam === t.id && !winnerTeam;
-
-            return (
-              <div
-                key={t.id}
-                onClick={() => setSelectedTeam(t.id)}
-                className={`p-3 rounded-2xl border transition-all cursor-pointer ${
-                  isTurn
-                    ? 'bg-white/10 border-amber-400/80 ring-2 ring-amber-400/40'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <span style={{ color: t.color }}>{t.name}</span>
-                    {isTurn && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 font-black animate-pulse">
-                        LƯỢT TRẢ LỜI
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-mono text-slate-400">
-                    {teamScores[t.id] || 0}/{targetGoal} chặng
-                  </span>
-                </div>
-
-                {/* Track lane */}
-                <div className="w-full h-8 bg-slate-900 rounded-xl relative border border-slate-800 overflow-hidden flex items-center px-2">
-                  {/* Road markings */}
-                  <div className="absolute inset-0 flex items-center justify-around opacity-20 pointer-events-none">
-                    <div className="w-4 h-1 bg-white" />
-                    <div className="w-4 h-1 bg-white" />
-                    <div className="w-4 h-1 bg-white" />
-                    <div className="w-4 h-1 bg-white" />
-                  </div>
-
-                  {/* Finish Line Checkered Pattern */}
-                  <div className="absolute right-0 top-0 bottom-0 w-8 bg-repeat flex items-center justify-center font-black text-xs text-amber-300 border-l border-dashed border-amber-400/80">
-                    🏁
-                  </div>
-
-                  {/* Car */}
-                  <div
-                    className="absolute text-2xl transition-all duration-700 ease-out z-10 flex items-center"
-                    style={{
-                      left: `calc(${progress}% * 0.88)`,
-                    }}
-                  >
-                    <span>{t.emoji}</span>
-                    {progress > 0 && <span className="text-xs text-amber-400 animate-pulse">🔥</span>}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Interactive Power-Ups & Point Adjuster */}
-        <div className="mt-4 pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
-            <span className="text-[10px] text-amber-400 font-bold px-2 uppercase">Vật Phẩm Đường Đua:</span>
-            <button
-              type="button"
-              onClick={() => handleAdjustTeamScore(selectedTeam, 2)}
-              className="px-2.5 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600 border border-rose-500/50 text-[11px] font-bold text-rose-300 hover:text-white flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-              title="Kích hoạt Turbo Nitro +2 chặng"
-            >
-              <Zap className="w-3 h-3 text-amber-300" />
-              <span>🚀 Turbo Nitro (+2)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAdjustTeamScore(selectedTeam, 1)}
-              className="px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600 border border-amber-500/50 text-[11px] font-bold text-amber-300 hover:text-white flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-              title="Tăng tốc siêu nhanh +1 chặng"
-            >
-              <span>⚡ Tăng Tốc (+1)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAdjustTeamScore(selectedTeam, -1)}
-              className="px-2.5 py-1 rounded-lg bg-yellow-600/30 hover:bg-yellow-600 border border-yellow-500/50 text-[11px] font-bold text-yellow-300 hover:text-white flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-              title="Vỏ chuối trượt lùi 1 chặng"
-            >
-              <span>🍌 Trượt Chuối (-1)</span>
-            </button>
-          </div>
-
-          <QuickPointAdjuster
-            title={`Chấm Điểm Thi Đua Cho Đội Đang Chọn`}
-            targetName={TEAMS.find((t) => t.id === selectedTeam)?.name}
-            onAdjust={(delta) => handleAdjustTeamScore(selectedTeam, delta)}
-          />
-        </div>
-      </div>
-
-      {/* Winner Banner */}
-      {winnerTeam && (
-        <div className="p-6 rounded-3xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600 text-slate-950 text-center font-black shadow-2xl animate-bounce">
-          <Trophy className="w-12 h-12 mx-auto mb-2 text-slate-950" />
-          <h3 className="text-2xl md:text-3xl font-black uppercase tracking-tight">
-            🎉 {TEAMS.find((t) => t.id === winnerTeam)?.name} VỀ ĐÍCH ĐẦU TIÊN!
-          </h3>
-          <p className="text-sm font-bold opacity-90 mt-1">
-            Xuất sắc hoàn thành chặng đua tri thức! Thưởng điểm cộng cho cả đội!
-          </p>
-          <button
-            onClick={handleResetGame}
-            className="mt-4 px-6 py-2.5 rounded-2xl bg-slate-950 text-white font-bold text-sm shadow-xl cursor-pointer hover:bg-slate-900"
-          >
-            Chơi Lại Vòng Mới
-          </button>
-        </div>
-      )}
-
-      {/* Current Question Challenge */}
-      {!winnerTeam && (
-        <div className="p-6 rounded-3xl bg-slate-900 border-2 border-indigo-500/50 shadow-xl space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="px-3 py-1 rounded-xl bg-indigo-600 text-white font-mono font-bold text-xs">
-                CÂU {currentQIndex + 1}/{questions.length}
-              </span>
-              <span className="text-xs font-bold text-amber-300">
-                Lượt của: {TEAMS.find((t) => t.id === selectedTeam)?.name}
-              </span>
-
-              {/* AI Voice Read Question Button */}
-              {onSpeakQuestion && (
-                <button
-                  type="button"
-                  onClick={() => onSpeakQuestion(currentQ)}
-                  className={`px-2.5 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    readingQId === currentQ.id
-                      ? 'bg-rose-600 text-white animate-pulse shadow-md'
-                      : 'bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-400/30'
-                  }`}
-                  title="Nghe giọng AI đọc câu hỏi và các phương án"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span className="text-[11px] font-bold">
-                    {readingQId === currentQ.id ? 'Dừng đọc' : 'Đọc câu hỏi'}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {revealed && (
-              <button
-                onClick={handleNextQuestion}
-                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer animate-pulse"
-              >
-                <span>Câu Tiếp Theo</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="text-base md:text-lg font-bold text-white leading-relaxed">
-            <QuizRichContentRenderer
-              content={currentQ.question}
-              diagramType={currentQ.diagramType}
-              diagramData={currentQ.diagramData}
-              textClassName="text-white"
-            />
-          </div>
-
-          {/* 4 Options */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-            {currentQ.options.map((opt) => {
-              const isCorrect = opt.key === currentQ.correctAnswer;
-              return (
-                <button
-                  key={opt.key}
-                  disabled={revealed}
-                  onClick={() => handleAnswerOption(opt.key)}
-                  className={`p-4 rounded-2xl border text-left font-bold text-sm flex items-center gap-3 transition-all cursor-pointer ${
-                    revealed
-                      ? isCorrect
-                        ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200'
-                        : 'bg-slate-950/40 border-slate-800 text-slate-500'
-                      : 'bg-slate-800 hover:bg-indigo-600/30 border-slate-700 hover:border-indigo-400 text-slate-100 active:scale-95'
-                  }`}
-                >
-                  <span
-                    className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs font-mono shrink-0 ${
-                      revealed && isCorrect
-                        ? 'bg-emerald-500 text-white'
-                        : 'bg-slate-700 text-slate-300'
-                    }`}
-                  >
-                    {opt.key}
-                  </span>
-                  <span className="flex-1">
-                    <MathFormulaRenderer content={opt.text} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {revealed && currentQ.explanation && (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2">
-              <span className="font-bold shrink-0">Giải thích:</span>
-              <MathFormulaRenderer content={currentQ.explanation} />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
+/* Game 1 (Đối Kháng Tri Thức) is implemented in KnowledgeFighterGame.tsx */
 
 /* ========================================================================= */
 /* GAME 2: VÒNG QUAY MAY MẮN (LUCKY WHEEL OF FORTUNE & QUESTION CALLER)       */

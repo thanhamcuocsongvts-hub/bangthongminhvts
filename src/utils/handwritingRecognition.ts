@@ -370,12 +370,13 @@ export async function recognizeHandwritingOneClick(
  * Perform rapid OCR (< 300ms)
  */
 async function executeFastOCR(base64Image: string): Promise<string> {
-  const prompt = 'Đọc chính xác và ĐẦY ĐỦ TOÀN BỘ chữ viết tay tiếng Việt từ trái sang phải, TUYỆT ĐỐI KHÔNG ĐƯỢC BỎ SÓT từ nào hay âm tiết nào (ví dụ: "Tuấn Kiệt" thì bắt buộc phải đọc cả hai từ "Tuấn Kiệt", không đọc thiếu thành "Tuấn Ki"). Tự động khôi phục từ ngữ có nghĩa kể cả chữ viết xấu, viết ẩu hoặc dính nét. Chỉ trả về đúng văn bản kết quả, không giải thích.';
+  const prompt =
+    'Đọc chính xác và ĐẦY ĐỦ TOÀN BỘ chữ viết tay tiếng Việt, công thức toán và bảng biến thiên. BẢO TOÀN ĐÚNG SỐ DÒNG bằng ký tự xuống dòng \\n (không gộp nhiều dòng thành 1 dòng). Công thức bọc trong $...$, dấu hoặc dùng $\\left[ \\begin{array}{l} a \\\\ b \\end{array} \\right.$ (không dùng bmatrix). Nếu có Bảng biến thiên xuất [BBT]{...}[/BBT]. Chỉ trả về văn bản kết quả, không giải thích.';
 
   // Attempt 1: Server proxy route
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7000);
+    const timeout = setTimeout(() => controller.abort(), 13000);
 
     const res = await fetch('/api/ai/recognize-handwriting', {
       method: 'POST',
@@ -397,13 +398,17 @@ async function executeFastOCR(base64Image: string): Promise<string> {
     }
   } catch (_) {}
 
-  // Attempt 2: Client-side Gemini Flash direct
+  // Attempt 2: Client-side Gemini direct fallback if user saved a custom key
   const apiKey = getGeminiApiKey();
   if (apiKey) {
-    const clientModels = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite'];
+    const clientModels = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
     for (const model of clientModels) {
       try {
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const config = model.startsWith('gemini-4-') ? {} : { temperature: 0.1 };
         const resp = await ai.models.generateContent({
           model,
           contents: [
@@ -420,10 +425,7 @@ async function executeFastOCR(base64Image: string): Promise<string> {
               ],
             },
           ],
-          config: {
-            temperature: 0.1,
-            maxOutputTokens: 250,
-          },
+          config,
         });
 
         if (resp.text) {
@@ -438,8 +440,8 @@ async function executeFastOCR(base64Image: string): Promise<string> {
 
 function cleanHandwritingText(raw: string): string {
   if (!raw) return '';
-  let s = raw.trim();
-  s = s.replace(/^```[a-z]*\s*/i, '').replace(/```$/g, '');
+  let s = raw.replace(/\r\n/g, '\n').trim();
+  s = s.replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/i, '').trim();
   s = s.replace(/^["'“”«»]/, '').replace(/["'“”«»]$/, '');
   // Clean 'Ảnh 1:', 'Hình 1:', 'Image 1:', 'Trong ảnh 1:' prefixes
   s = s.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, '');
@@ -449,8 +451,11 @@ function cleanHandwritingText(raw: string): string {
     s = '1';
   }
   s = s.replace(/^["'“”«»]/, '').replace(/["'“”«»]$/, '');
-  s = s.replace(/\s+/g, ' ').trim();
-  return s;
+  return s
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
 }
 
 function buildRecognitionResult(

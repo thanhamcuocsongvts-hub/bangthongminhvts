@@ -76,10 +76,23 @@ export const StudentMobilePortal: React.FC<StudentMobilePortalProps> = ({
     }
   }, [isJoined, pin]);
 
+  const answersMapRef = useRef<Record<string, string>>({});
+  const submittedQuestionsRef = useRef<Record<string, boolean>>({});
+  const hasFlushedOnTimeoutRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    answersMapRef.current = answersMap;
+  }, [answersMap]);
+
+  useEffect(() => {
+    submittedQuestionsRef.current = submittedQuestions;
+  }, [submittedQuestions]);
+
   // Overall Exam Countdown Timer
   useEffect(() => {
     if (!roomState?.examSettings?.endsAtTimestamp || !roomState?.examSettings?.isExamMode) {
       setOverallTimeLeft(null);
+      hasFlushedOnTimeoutRef.current = false;
       return;
     }
 
@@ -87,12 +100,46 @@ export const StudentMobilePortal: React.FC<StudentMobilePortalProps> = ({
       const now = Date.now();
       const diff = Math.max(0, Math.floor((roomState.examSettings!.endsAtTimestamp! - now) / 1000));
       setOverallTimeLeft(diff);
+
+      // On timeout, automatically submit any selected answers that haven't been confirmed on server
+      if (diff === 0 && !hasFlushedOnTimeoutRef.current && isJoined && pin) {
+        hasFlushedOnTimeoutRef.current = true;
+        const qs = roomState?.questions || [];
+        const pendingEntries = Object.entries(answersMapRef.current).filter(
+          ([qId, optKey]) => Boolean(optKey) && !submittedQuestionsRef.current[qId]
+        );
+        pendingEntries.forEach(([qId, optKey]) => {
+          const matchedQ = qs.find((item) => item.id === qId);
+          const rawCorr = matchedQ ? (matchedQ.correctAnswer || (matchedQ as any).answer || '') : '';
+          const corrMatch = String(rawCorr).match(/^[A-Da-d]/);
+          const corrKey = corrMatch ? corrMatch[0].toUpperCase() : String(rawCorr).trim().toUpperCase();
+          const isCorrect = optKey.toUpperCase() === corrKey;
+          fetch(`/api/rooms/${pin}/submit`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              questionId: qId,
+              studentId,
+              studentName,
+              selectedOption: optKey,
+              isCorrect,
+              timeSpentSeconds: Math.max(1, Math.round((Date.now() - startTime) / 1000)),
+            }),
+          })
+            .then((res) => {
+              if (res.ok) {
+                setSubmittedQuestions((prev) => ({ ...prev, [qId]: true }));
+              }
+            })
+            .catch(() => {});
+        });
+      }
     };
 
     updateTimer();
     const timer = setInterval(updateTimer, 1000);
     return () => clearInterval(timer);
-  }, [roomState?.examSettings?.endsAtTimestamp, roomState?.examSettings?.isExamMode]);
+  }, [roomState?.examSettings?.endsAtTimestamp, roomState?.examSettings?.isExamMode, isJoined, pin]);
 
   // Screen Lock & Anti-Cheat Handlers (Fullscreen & Visibility Change)
   const reportStatus = async (locked: boolean, violationType?: string) => {

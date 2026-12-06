@@ -56,6 +56,12 @@ import {
   SlideTransitionMode,
   SlideTransitionSpeed,
 } from '../utils/slideTransitions';
+import {
+  PRESENTATION_FONT_CHOICES,
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  getSavedStringPref,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 interface PresentationViewProps {
   lesson: LessonDoc;
@@ -111,12 +117,16 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
   const [slideFontSize, setSlideFontSize] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('smartboard_doc_slide_size'));
-      if (Number.isFinite(saved) && saved >= 16 && saved <= 36) return saved;
+      if (Number.isFinite(saved) && saved >= 16 && saved <= 44) return saved;
       return 22;
     } catch {
       return 22;
     }
   });
+  const [slideTextColor, setSlideTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_doc_slide_text_color', '')
+  );
+  const [showSlideColorMenu, setShowSlideColorMenu] = useState<boolean>(false);
   const [slideThemeId, setSlideThemeId] = useState<string>(() => {
     try {
       return localStorage.getItem('smartboard_doc_slide_theme') || 'swiss_white';
@@ -135,13 +145,11 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
   );
   const [slideDirection, setSlideDirection] = useState<SlideDirection>('next');
 
-  const DOC_SLIDE_FONTS = [
-    { id: 'be_vietnam', name: 'Be Vietnam Pro', family: "'Be Vietnam Pro', sans-serif" },
-    { id: 'lexend', name: 'Lexend (75" TV)', family: "'Lexend', sans-serif" },
-    { id: 'montserrat', name: 'Montserrat', family: "'Montserrat', sans-serif" },
-    { id: 'lora', name: 'Lora (Có chân)', family: "'Lora', Georgia, serif" },
-    { id: 'times', name: 'Times New Roman', family: "'Times New Roman', Times, serif" },
-  ];
+  const DOC_SLIDE_FONTS = PRESENTATION_FONT_CHOICES.filter((f) => f.id !== 'default').map((f) => ({
+    id: f.id,
+    name: f.label,
+    family: f.css,
+  }));
 
   const DOC_SLIDE_THEMES: Record<string, {
     name: string;
@@ -243,17 +251,25 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
     },
   };
 
-  const activeSlideFont = DOC_SLIDE_FONTS.find((f) => f.id === slideFontId) || DOC_SLIDE_FONTS[0];
+  const activeSlideFont =
+    DOC_SLIDE_FONTS.find((f) => f.id === slideFontId) ||
+    DOC_SLIDE_FONTS.find((f) => f.id === 'be_vietnam') ||
+    DOC_SLIDE_FONTS[0];
   const activeSlideTheme = DOC_SLIDE_THEMES[slideThemeId] || DOC_SLIDE_THEMES.swiss_white;
+  const hasCustomSlideTextColor = Boolean(slideTextColor && slideTextColor.trim().length > 0);
 
   const updateSlideFont = (id: string) => {
     setSlideFontId(id);
     try { localStorage.setItem('smartboard_doc_slide_font', id); } catch (_) {}
   };
   const updateSlideSize = (px: number) => {
-    const clamped = Math.min(36, Math.max(16, Math.round(px)));
+    const clamped = Math.min(44, Math.max(16, Math.round(px)));
     setSlideFontSize(clamped);
     try { localStorage.setItem('smartboard_doc_slide_size', String(clamped)); } catch (_) {}
+  };
+  const updateSlideTextColor = (color: string) => {
+    setSlideTextColor(color);
+    saveStringPref('smartboard_doc_slide_text_color', color);
   };
   const updateSlideTheme = (id: string) => {
     setSlideThemeId(id);
@@ -991,11 +1007,15 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
             ) : (
               /* STRUCTURED SLIDE PRESENTATION MODE (POWERPOINT STYLE) */
               <div
-                className="relative w-full h-full overflow-y-auto flex flex-col justify-between transition-colors duration-300"
+                className={`relative w-full h-full overflow-y-auto flex flex-col justify-between transition-colors duration-300 presentation-font-scope ${
+                  hasCustomSlideTextColor ? 'presentation-color-scope' : ''
+                }`}
                 style={{
                   ...activeSlideTheme.canvasStyle,
                   fontFamily: activeSlideFont.family,
-                }}
+                  '--presentation-font-family': activeSlideFont.family,
+                  ...(hasCustomSlideTextColor ? { '--presentation-text-color': slideTextColor } : {}),
+                } as React.CSSProperties}
               >
                 {/* PowerPoint Master Top Ribbon */}
                 <div
@@ -1007,7 +1027,10 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                   {/* Slide Header + Quick Slide Style Bar */}
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border font-mono text-xs md:text-sm font-bold tabular-nums ${activeSlideTheme.badgeClass}`}>
+                      <div
+                        data-preserve-color="true"
+                        className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border font-mono text-xs md:text-sm font-bold tabular-nums ${activeSlideTheme.badgeClass}`}
+                      >
                         <span>{lesson.subject}</span>
                         <span aria-hidden="true">·</span>
                         <span>{lesson.grade}</span>
@@ -1015,12 +1038,15 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                         <span>Slide {currentSlideIndex + 1}/{slides.length || 1}</span>
                       </div>
 
-                      {/* Inline Font / Size / Theme Bar for Structured Slides */}
-                      <div className={`flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-2xl border text-xs ${
-                        activeSlideTheme.isDark
-                          ? 'bg-black/25 border-white/15 text-white'
-                          : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
-                      }`}>
+                      {/* Inline Font / Size / Color / Theme Bar for Structured Slides */}
+                      <div
+                        data-preserve-color="true"
+                        className={`flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-2xl border text-xs ${
+                          activeSlideTheme.isDark
+                            ? 'bg-black/25 border-white/15 text-white'
+                            : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
+                        }`}
+                      >
                         <div className="flex items-center gap-1.5">
                           <Type className="w-3.5 h-3.5 opacity-75" />
                           <select
@@ -1053,7 +1079,7 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                           <button
                             type="button"
                             onClick={() => updateSlideSize(slideFontSize + 2)}
-                            disabled={slideFontSize >= 36}
+                            disabled={slideFontSize >= 44}
                             className="p-1 rounded-lg hover:bg-current/10 disabled:opacity-35 cursor-pointer"
                             title="Tăng cỡ chữ"
                           >
@@ -1128,6 +1154,109 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                               </button>
                             );
                           })}
+                        </div>
+
+                        <div className="h-4 w-px bg-current opacity-20" />
+
+                        {/* Text Color Picker */}
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setShowSlideColorMenu((v) => !v)}
+                            className={`px-2 py-1 rounded-lg border font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                              hasCustomSlideTextColor
+                                ? 'border-amber-400 bg-amber-400/20'
+                                : 'border-current/20 hover:bg-current/10'
+                            }`}
+                            title="Chọn màu chữ trình chiếu"
+                          >
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white/60 shadow-xs shrink-0"
+                              style={{
+                                background: hasCustomSlideTextColor
+                                  ? slideTextColor
+                                  : 'linear-gradient(135deg, #0f172a 50%, #f8fafc 50%)',
+                              }}
+                            />
+                            <span>Màu chữ</span>
+                          </button>
+
+                          {showSlideColorMenu && (
+                            <div
+                              data-preserve-color="true"
+                              className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white p-3 shadow-2xl z-50 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800">
+                                <span className="text-[11px] font-black uppercase tracking-wider text-indigo-600 dark:text-amber-300">
+                                  Màu Chữ Slide
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowSlideColorMenu(false)}
+                                  className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {PRESENTATION_TEXT_COLOR_CHOICES.map((preset) => {
+                                  const isSelected = slideTextColor === preset.value;
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() => updateSlideTextColor(preset.value)}
+                                      title={preset.label}
+                                      className={`w-7 h-7 rounded-full border flex items-center justify-center transition-transform cursor-pointer ${
+                                        isSelected
+                                          ? 'ring-2 ring-amber-400 scale-110 border-slate-900 dark:border-white'
+                                          : 'border-slate-300 dark:border-slate-600 hover:scale-105'
+                                      }`}
+                                      style={{ background: preset.swatch }}
+                                    >
+                                      {isSelected && (
+                                        <Check
+                                          className={`w-3.5 h-3.5 ${
+                                            preset.value === '#ffffff' || preset.value === '#fde047'
+                                              ? 'text-slate-900'
+                                              : 'text-white drop-shadow'
+                                          }`}
+                                        />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+
+                                <label
+                                  className="w-7 h-7 rounded-full border border-dashed border-slate-400 flex items-center justify-center cursor-pointer overflow-hidden bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500"
+                                  title="Tự chọn bảng màu tùy ý"
+                                >
+                                  <input
+                                    type="color"
+                                    value={hasCustomSlideTextColor ? slideTextColor : '#0f172a'}
+                                    onChange={(e) => updateSlideTextColor(e.target.value)}
+                                    className="opacity-0 w-full h-full cursor-pointer"
+                                  />
+                                </label>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-800 text-[11px]">
+                                <span className="font-mono opacity-75">
+                                  {hasCustomSlideTextColor ? slideTextColor : 'Mặc định theo mẫu'}
+                                </span>
+                                {hasCustomSlideTextColor && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateSlideTextColor('')}
+                                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold cursor-pointer"
+                                  >
+                                    Mặc định
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

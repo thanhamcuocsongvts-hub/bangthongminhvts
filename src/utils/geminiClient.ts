@@ -9,6 +9,11 @@ import {
   stripLeadingChoicePrefix,
 } from './quizDistribution';
 import { normalizeAllMathInText } from './mathNormalization';
+import {
+  analyzePromptTableConstraints,
+  buildSlotTopicWithDiversity,
+  normalizeAndFilterDataTable,
+} from './quizPromptHelper';
 
 /**
  * Retrieve Gemini API Key from multiple sources:
@@ -66,6 +71,23 @@ export function createDirectGeminiClient(customKey?: string): GoogleGenAI | null
 }
 
 const PRIMARY_CLIENT_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+let clientHydrogenCooldownUntil = 0;
+
+function getOrderedClientModels(): Array<'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'> {
+  return Date.now() < clientHydrogenCooldownUntil
+    ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
+    : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+}
+
+function isTransientClientCapacityError(msg: string): boolean {
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED')
+  );
+}
 
 function buildSafeModelConfig(model: string, baseConfig: Record<string, any> = {}): Record<string, any> {
   const cfg = { ...baseConfig };
@@ -221,26 +243,27 @@ export async function directRecognizeHandwriting(
   const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
   const prompt = `[VAI TRÒ]:
-Bạn là một GIÁO VIÊN VIỆT NAM GIÀU KINH NGHIỆM ĐỌC VÀ CHẤM CHỮ VIẾT TAY TRÊN BẢNG LỚP HỌC.
-Người bình thường có thể đọc và đoán được từ ngữ dù chữ viết xấu, viết ẩu, viết vội, nét nghệch ngoạc, nét đứt, thiếu dấu hoặc dính nét. Là một giáo viên tâm huyết, bạn luôn suy luận ngữ cảnh tiếng Việt và đọc ĐÚNG 100% từ ngữ mà người viết định thể hiện!
-
+Bạn là GIÁO VIÊN TOÁN & CHUYÊN GIA ĐỌC CHỮ VIẾT TAY TRÊN BẢNG LỚP HỌC VIỆT NAM (GDPT 2018).
 [NGỮ CẢNH BÀI GIẢNG / LỚP HỌC]: ${contextHint || 'lớp học, giáo viên giảng bài tiếng Việt, toán học'}
 
-[HƯỚNG DẪN ĐỌC & ĐOÁN CHỮ VIẾT TAY XẤU]:
-1. ĐỌC VÀ SUY LUẬN TỪ NGỮ TIẾNG VIỆT & TÊN RIÊNG:
-   - Hãy liên tưởng ngay tới các tên riêng phổ biến của người Việt (ví dụ: Kiệt, Tuấn Kiệt, Minh, An, Linh, Nam, Hùng, Long, Dũng, Hoa, Lan, Thảo, Trang, Phúc, Đức, Quân, Hoàng, Khoa...).
-   - Nếu thấy các nét ký tự trông giống 'K', 'i', 'e', 't' (kể cả nét nguệch ngoạc, nét đứt, dấu chấm chữ i hay dấu nặng mờ) -> Đọc ngay là "Kiệt" (hoặc "Tuấn Kiệt" nếu có 2 từ).
-   - Hãy liên tưởng tới các từ vựng học tập thường ngày (ví dụ: "Bài học", "Hôm nay", "Hình học", "Toán", "Văn", "Đại số", "Thứ hai", "Định lý", "Công thức", "Tập viết"...).
-   - Tự động hoàn thiện dấu tiếng Việt chuẩn xác (dấu sắc, huyền, hỏi, ngã, nặng, mũ â ê ô, móc ư ơ, đ).
-   - Nếu nét chữ trải dài trên một hàng ngang, giữ trên 1 dòng. Nếu rõ ràng nhiều dòng, dùng ký tự xuống dòng \\n.
-2. ĐỐI VỚI CÔNG THỨC TOÁN HỌC / BIỂU THỨC / PHÉP TÍNH:
-   - Nhận diện đúng số 0-9, phân số \\frac{a}{b}, căn thức \\sqrt{x}, số mũ x^2, chỉ số dưới x_1, dấu phép tính (+, -, \\times, :, =)... và bao quanh bằng cặp dấu $ (ví dụ: $x^2 - 4x + 3 = 0$, $15 + 28 = 43$).
-3. QUY TẮC BẮT BUỘC:
-   - Tuyệt đối KHÔNG từ chối. Luôn đưa ra phỏng đoán tốt nhất có nghĩa trong tiếng Việt.
-   - CHỈ TRẢ VỀ DUY NHẤT VĂN BẢN ĐÃ NHẬN DIỆN. KHÔNG giải thích, KHÔNG thêm lời chào, KHÔNG bọc trong dấu ngoặc kép thừa.
-   - TUYỆT ĐỐI KHÔNG mở đầu bằng 'Ảnh 1:', 'Hình 1:', 'Ảnh 1', 'Image 1:', 'Trong ảnh:' hay bất kỳ tiền tố nào.`;
+[HƯỚNG DẪN BẮT BUỘC]:
+1. BẢO TOÀN ĐÚNG SỐ DÒNG (XUỐNG DÒNG CHÍNH XÁC):
+   - Quan sát vị trí theo chiều dọc. Giáo viên viết trên bao nhiêu dòng tách biệt thì BẮT BUỘC phải dùng \\n để xuống dòng đúng bấy nhiêu dòng. Tuyệt đối KHÔNG gộp nhiều dòng thành 1 dòng!
+2. ĐỌC ĐỦ TỪ TIẾNG VIỆT & TÊN RIÊNG:
+   - Đọc đầy đủ mọi từ, chữ viết tắt phổ biến (TXĐ, ĐKXĐ, BBT, GTNN, GTLN...), dấu tiếng Việt, tên riêng (Tuấn Kiệt, Bảo Nam...).
+3. CÔNG THỨC & KÝ HIỆU TOÁN CHUẨN SGK VIỆT NAM:
+   - Bọc công thức toán bằng dấu $ đơn ($...$), KHÔNG dùng $$...$$.
+   - Tập hợp $\\mathbb{R}$, $\\in$, $\\infty$, $+\\infty$, $-\\infty$, phân số $\\frac{a}{b}$, căn $\\sqrt{x}$, đạo hàm $y'$, $\\Leftrightarrow$, $\\Rightarrow$.
+   - Dấu ngoặc vuông "HOẶC" (chỉ có ngoặc bên trái): BẮT BUỘC viết $\\left[ \\begin{array}{l} dong\\_1 \\\\ dong\\_2 \\end{array} \\right.$ (KHÔNG dùng \\begin{bmatrix}). Hệ điều kiện "VÀ" dùng $\\begin{cases} dong\\_1 \\\\ dong\\_2 \\end{cases}$.
+4. BẢNG BIẾN THIÊN (BBT) & BẢNG XÉT DẤU (BXD):
+   - Nếu ảnh có Bảng biến thiên (x, y'/f'(x), y/f(x), dấu +,-,0,|| và mũi tên lên xuống), xuất phần bảng thành thẻ trên 1 dòng:
+     [BBT]{"x":["-\\\\infty","0","\\\\frac{1}{3}","+\\\\infty"],"yPrime":["+","0","-","0","+"],"yArrows":[{"start":"-\\\\infty","end":"1","dir":"up"},{"start":"1","end":"\\\\frac{26}{27}","dir":"down"},{"start":"\\\\frac{26}{27}","end":"+\\\\infty","dir":"up"}]}[/BBT]
+   - Nếu là Bảng xét dấu:
+     [BXD]{"x":["-\\\\infty","-2","3","+\\\\infty"],"rows":[{"label":"f'(x)","signs":["+","0","-","0","+"]}]}[/BXD]
+   - Các dòng chữ/công thức phía trên hoặc dưới bảng vẫn giữ nguyên từng dòng kèm thẻ [BBT]/[BXD].
+5. CHỈ trả về kết quả, không giải thích, không mở đầu bằng 'Ảnh 1:', 'Hình 1:'.`;
 
-  for (const model of PRIMARY_CLIENT_MODELS) {
+  for (const model of getOrderedClientModels()) {
     try {
       const response = await ai.models.generateContent({
         model,
@@ -265,8 +288,8 @@ Người bình thường có thể đọc và đoán được từ ngữ dù ch�
         }),
       });
 
-      let text = (response.text || '').trim();
-      text = text.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '');
+      let text = (response.text || '').replace(/\r\n/g, '\n').trim();
+      text = text.replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/i, '').trim();
       text = text.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, '');
       text = text.replace(/^trong\s+(ảnh|hình|bức ảnh)\s*\d*\s*(là|hiển thị|chứa)?\s*[:\-–—]?\s*/i, '');
       text = text.replace(/^(đây là|nội dung trong ảnh là|văn bản trong ảnh là|chữ trong ảnh là)\s*[:\-–—]?\s*/i, '');
@@ -279,7 +302,9 @@ Người bình thường có thể đọc và đoán được từ ngữ dù ch�
       if (text) return text;
     } catch (e: any) {
       const msg = e?.message || String(e);
-      console.warn(`Direct Gemini handwriting error with ${model}:`, msg);
+      if (model === 'gemini-4-hydrogen' && isTransientClientCapacityError(msg)) {
+        clientHydrogenCooldownUntil = Date.now() + 90_000;
+      }
       if (isFatalAuthError(msg)) break;
     }
   }
@@ -382,7 +407,7 @@ QUY TRÌNH GIẢI TRƯỚC - XUẤT ĐÁP ÁN SAU (BẮT BUỘC):
   }
 ]`;
 
-  for (const model of PRIMARY_CLIENT_MODELS) {
+  for (const model of getOrderedClientModels()) {
     try {
       const response = await ai.models.generateContent({
         model,
@@ -424,7 +449,9 @@ QUY TRÌNH GIẢI TRƯỚC - XUẤT ĐÁP ÁN SAU (BẮT BUỘC):
       }
     } catch (e: any) {
       const msg = e?.message || String(e);
-      console.warn(`Direct Gemini generateQuiz error with ${model}:`, msg);
+      if (model === 'gemini-4-hydrogen' && isTransientClientCapacityError(msg)) {
+        clientHydrogenCooldownUntil = Date.now() + 90_000;
+      }
       if (isFatalAuthError(msg)) break;
     }
   }
@@ -623,6 +650,8 @@ export async function directFastMatrixQuiz(params: {
     return list;
   };
 
+  const promptConstraints = analyzePromptTableConstraints(userPrompt || `${subject} ${grade}`, numQuestions);
+
   // Phase 1: Ultra-fast matrix blueprint extraction using gemini-3.1-flash-lite
   if (hasUploadedFile) {
     const planParts: any[] = [];
@@ -695,7 +724,7 @@ Quy tắc:
         n: i + 1,
         partType: 'part_1_choice',
         level: difficulty,
-        topic: `${userPrompt || `${subject} ${grade}`} (câu ${i + 1})`,
+        topic: buildSlotTopicWithDiversity(userPrompt || `${subject} ${grade}`, i, promptConstraints),
       });
     }
   }
@@ -719,7 +748,8 @@ QUY TRÌNH GIẢI TRƯỚC - XUẤT ĐÁP ÁN SAU (BẮT BUỘC ĐỂ ĐẢM B�
 3. VỚI CÂU PHẦN I (part_1_choice): Sau khi có đáp số ở "explanation", đặt ĐÚNG đáp số đó vào một trong 4 phương án A/B/C/D của "options", tạo 3 phương án nhiễu hợp lý gần giống kết quả thật (không trùng lặp), rồi ĐỐI CHIẾU LẠI để ghi "correctAnswer" CHÍNH XÁC TUYỆT ĐỐI khớp với chữ cái chứa đáp số đúng (KHÔNG viết cứng tên chữ cái trong lời giải; KHÔNG ghi "A. ", "B. " vào "text").
 4. VỚI CÂU PHẦN II (part_2_true_false): Đủ 4 ý a, b, c, d với kết luận Đúng/Sai chuẩn xác; đặt "correctAnswer" khớp đúng từng ý (ví dụ "a:Đ, b:S, c:Đ, d:S").
 5. VỚI CÂU PHẦN III (part_3_short_answer - Chuẩn phiếu trả lời ngắn BGD 2025): Kết quả cuối cùng PHẢI là 1 giá trị số duy nhất (tối đa 4-5 ký tự gồm dấu trừ/dấu phẩy, ví dụ "12", "-4", "2,5", "0,87"). Nếu kết quả ra phân số thập phân vô hạn (1/3, 7/6...), chứa căn thức (\\\\sqrt{2}, \\\\sqrt{3}...), $\\\\pi$, $e$, $\\\\ln$... BẮT BUỘC ghi rõ yêu cầu làm tròn ngay cuối đề bài "question" (ví dụ: "(kết quả làm tròn đến hàng phần trăm)" hoặc "(kết quả làm tròn đến hàng phần mười)"); đồng thời "shortAnswerKey" và "correctAnswer" CHỈ ĐƯỢC chứa số thập phân đã làm tròn bằng dấu phẩy (ví dụ "0,87" hoặc "-1,33"), TUYỆT ĐỐI KHÔNG để ký hiệu LaTeX ($...$, \\\\frac, \\\\sqrt) hay phân số trong "shortAnswerKey".
-6. TOÀN BỘ CÔNG THỨC TOÁN/LÝ/HÓA DÙNG LATEX CHUẨN BỌC 100% TRONG $...$ (escape \\\\ trong JSON): phân số \\\\frac{a}{b}, căn thức \\\\sqrt{x}, mũ/chỉ số bọc ngoặc x^{n+1}, C_n^k, tích phân \\\\int_a^b, giới hạn \\\\lim_{x \\to +\\\\infty}, tập hợp \\\\mathbb{R} \\\\setminus \\\\{1\\\\}, góc \\\\widehat{ABC}, độ ^{\\\\circ}, véctơ \\\\overrightarrow{AB}, \\\\overrightarrow{a}, \\\\overrightarrow{i}, \\\\overrightarrow{j}, \\\\overrightarrow{k}. TUYỆT ĐỐI KHÔNG viết ASCII như vec(AB), frac(a,b), sqrt(x), (a+b)/(c+d), <=, >=, oo.`;
+6. TOÀN BỘ CÔNG THỨC TOÁN/LÝ/HÓA DÙNG LATEX CHUẨN BỌC 100% TRONG $...$ (escape \\\\ trong JSON): phân số \\\\frac{a}{b}, căn thức \\\\sqrt{x}, mũ/chỉ số bọc ngoặc x^{n+1}, C_n^k, tích phân \\\\int_a^b, giới hạn \\\\lim_{x \\to +\\\\infty}, tập hợp \\\\mathbb{R} \\\\setminus \\\\{1\\\\}, góc \\\\widehat{ABC}, độ ^{\\\\circ}, véctơ \\\\overrightarrow{AB}, \\\\overrightarrow{a}, \\\\overrightarrow{i}, \\\\overrightarrow{j}, \\\\overrightarrow{k}. TUYỆT ĐỐI KHÔNG viết ASCII như vec(AB), frac(a,b), sqrt(x), (a+b)/(c+d), <=, >=, oo.
+7. Nếu có bảng biến thiên / đồ thị / bảng số liệu thống kê: BẮT BUỘC gắn field "diagramType" ("variation_table" | "sign_table" | "function_graph" | "data_table") và "diagramData" chuẩn JSON.${promptConstraints.extraSystemInstruction ? `\n\n${promptConstraints.extraSystemInstruction}` : ''}`;
 
   const parseBatch = (raw: string): any[] => {
     let parsed = safeParseClientJsonWithLatex(raw);
@@ -854,8 +884,13 @@ Chỉ trả về mảng JSON thuần túy gồm đúng ${batchSlots.length} ph�
       }
 
       const enriched = autoEnrichClientDiagram(q);
-      const diagramType = q.diagramType || enriched.diagramType || undefined;
-      const diagramData = q.diagramData || enriched.diagramData || undefined;
+      const rawDiagramType = q.diagramType || enriched.diagramType || undefined;
+      const rawDiagramData = q.diagramData || enriched.diagramData || undefined;
+      const { diagramType, diagramData } = normalizeAndFilterDataTable(
+        rawDiagramType,
+        rawDiagramData,
+        userPrompt
+      );
 
       const cleanCorrectAnswer = isTrueFalse
         ? subStatements
@@ -975,7 +1010,7 @@ Trả về ĐÚNG 1 mảng JSON thuần túy gồm ${batch.length} phần tử, 
   }
 }`;
 
-    for (const model of PRIMARY_CLIENT_MODELS) {
+    for (const model of getOrderedClientModels()) {
       try {
         const res = await generateClientWithTimeout(
           ai.models.generateContent({
@@ -992,7 +1027,11 @@ Trả về ĐÚNG 1 mảng JSON thuần túy gồm ${batch.length} phần tử, 
         const items = parseArr((res.text || '').trim());
         if (items.length > 0) return items;
       } catch (err: any) {
-        if (isFatalAuthError(err?.message || String(err))) throw err;
+        const msg = err?.message || String(err);
+        if (model === 'gemini-4-hydrogen' && isTransientClientCapacityError(msg)) {
+          clientHydrogenCooldownUntil = Date.now() + 90_000;
+        }
+        if (isFatalAuthError(msg)) throw err;
       }
     }
     return [];

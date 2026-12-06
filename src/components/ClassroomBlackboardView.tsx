@@ -94,17 +94,19 @@ import {
   drawSmoothSpline,
   beautifyStroke,
 } from '../utils/strokeSmoothing';
-import { WhiteboardStroke, WhiteboardTool, StrokePoint, StrokeVertex, ClassRoom, LessonDoc, TeacherProfile, BlackboardBackground } from '../types';
+import { WhiteboardStroke, WhiteboardTool, StrokePoint, StrokeVertex, ClassRoom, LessonDoc, TeacherProfile, BlackboardBackground, GraphFunctionSeries, CalculusGraphConfig } from '../types';
 import { parseUploadedFileToLesson, cleanDocumentText } from '../utils/fileParser';
 import { computeDefaultVertices, updateVertexWithConstraints, drawShapeWithVertices } from '../utils/geometryVertices';
-import { isFunctionGraphTool, drawFunctionGraph, getGraphBounds } from '../utils/mathGraphRenderer';
-import { compileMathExpression } from '../utils/mathExpressionParser';
+import { isFunctionGraphTool, drawFunctionGraph, getGraphBounds, TEMPLATE_TOOL_EQUATIONS } from '../utils/mathGraphRenderer';
+import { compileMathExpression, extractGraphEquationFromOcrText } from '../utils/mathExpressionParser';
 import katex from 'katex';
 import { MathFormulaRenderer } from './MathFormulaRenderer';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import { BlackboardWordTextBox, BlackboardTextBox } from './BlackboardWordTextBox';
 import { useDeviceDetection } from '../hooks/useDeviceDetection';
 import { VirtualMathKeyboard } from './VirtualMathKeyboard';
+import { CalculusGraphModal } from './CalculusGraphModal';
+import { CALCULUS_PRESETS } from '../utils/calculusUtils';
 
 // Hàm tối ưu hóa Pixel Ratio phần cứng theo nguyên tắc 4:
 // Giới hạn devicePixelRatio ở mức 1.5 để giảm tải khối lượng tính toán nội suy pixel trên màn hình 4K của Tivi 75 inch
@@ -205,6 +207,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
   // Chuyển đổi công cụ vẽ: Bắt buộc tất cả các công cụ khác tự động về 2p, riêng Khăn Lau là 50p
   const handleToolChange = (tool: WhiteboardTool) => {
     setActiveTool(tool);
+    setShowToolsMenuPopover(false);
     if (tool === 'eraser') {
       setStrokeSize(50);
     } else {
@@ -225,6 +228,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
   const [calligraphyFont, setCalligraphyFont] = useState<'calligraphy' | 'handwriting' | 'primary' | 'cursive' | 'tapviet' | 'luyenchu' | 'tieuhoc_chuan' | 'tieuhoc_oly'>('tieuhoc_chuan');
   const [showCalligraphyPopover, setShowCalligraphyPopover] = useState<boolean>(false);
   const [isConvertingCalligraphy, setIsConvertingCalligraphy] = useState<boolean>(false);
+  const [isPlottingGraphFromSweep, setIsPlottingGraphFromSweep] = useState<boolean>(false);
   const [calligraphyStatusBanner, setCalligraphyStatusBanner] = useState<string | null>(null);
   const [lastConvertedInfo, setLastConvertedInfo] = useState<{
     textBoxId: string;
@@ -296,6 +300,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
   // Modals & Shape Popovers
   const [showShapePicker, setShowShapePicker] = useState<boolean>(false);
   const [showFunctionPicker, setShowFunctionPicker] = useState<boolean>(false);
+  const [showToolsMenuPopover, setShowToolsMenuPopover] = useState<boolean>(false);
   const [showClearBoardModal, setShowClearBoardModal] = useState<boolean>(false);
   const [docToDelete, setDocToDelete] = useState<LessonDoc | null>(null);
 
@@ -343,6 +348,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
   const [isStrokeToolbarExpanded, setIsStrokeToolbarExpanded] = useState<boolean>(false);
   const [showRotateDropdown, setShowRotateDropdown] = useState<boolean>(false);
   const [showColorPickerDropdown, setShowColorPickerDropdown] = useState<boolean>(false);
+  const [selectedCurveTargetIdx, setSelectedCurveTargetIdx] = useState<number>(0);
   const [isDraggingStroke, setIsDraggingStroke] = useState<boolean>(false);
   const [isResizingStroke, setIsResizingStroke] = useState<boolean>(false);
   const resizeStrokeStartRef = useRef<{
@@ -418,10 +424,22 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     currentPageIndexRef.current = currentPageIndex;
   }, [currentPageIndex]);
 
-  // Custom Equation Dialog state (Hàm số toán học & vật lý do giáo viên tự nhập)
+  // Custom Equation Dialog state (Hàm số toán học & vật lý do giáo viên tự nhập - Hỗ trợ nhiều đồ thị)
   const [showEquationModal, setShowEquationModal] = useState<boolean>(false);
   const [equationInput, setEquationInput] = useState<string>('y = 2x^3-3x+1');
   const [editingEquationStrokeId, setEditingEquationStrokeId] = useState<string | null>(null);
+  const [equationModalInitColor, setEquationModalInitColor] = useState<string>('#38bdf8');
+  const [equationModalInitExtras, setEquationModalInitExtras] = useState<GraphFunctionSeries[]>([]);
+  const [equationModalInitActiveIdx, setEquationModalInitActiveIdx] = useState<number>(0);
+
+  // Calculus Area & Volume Studio Modal state (Diện tích hình phẳng, Thể tích thiết diện & Tròn xoay)
+  const [showCalculusModal, setShowCalculusModal] = useState<boolean>(false);
+  const [editingCalculusStrokeId, setEditingCalculusStrokeId] = useState<string | null>(null);
+  const [calculusInitialConfig, setCalculusInitialConfig] = useState<CalculusGraphConfig | undefined>(undefined);
+
+  useEffect(() => {
+    setSelectedCurveTargetIdx(0);
+  }, [selectedStrokeId]);
 
   // Helper to adjust graph scale (Zoom in / out)
   const handleZoomGraph = (strokeId: string, delta: number) => {
@@ -490,17 +508,96 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       const newStrokes = curr.strokes.map((s) => {
         if (s.id !== strokeId) return s;
         const curHatch = s.hatchPattern ?? true;
-        return { ...s, hatchPattern: !curHatch };
+        const nextHatch = !curHatch;
+        return {
+          ...s,
+          hatchPattern: nextHatch,
+          calculusConfig: s.calculusConfig ? { ...s.calculusConfig, hatchPattern: nextHatch } : undefined,
+        };
       });
       up[currentPageIndex] = { ...curr, strokes: newStrokes };
       return up;
     });
   };
 
-  // Helper to insert or update custom equation graph
-  const handleApplyEquationGraph = (eqFormula: string) => {
-    const trimmed = eqFormula.trim();
+  const openNewEquationModal = (initialEq = 'y = 2x^3-3x+1') => {
+    setEditingEquationStrokeId(null);
+    setEquationInput(initialEq);
+    setEquationModalInitColor(activeColor && activeColor !== '#ffffff' ? activeColor : '#38bdf8');
+    setEquationModalInitExtras([]);
+    setEquationModalInitActiveIdx(0);
+    setShowEquationModal(true);
+  };
+
+  const openCalculusStudioForStroke = (stroke?: WhiteboardStroke, presetOverride?: CalculusGraphConfig) => {
+    if (stroke) {
+      setEditingCalculusStrokeId(stroke.id);
+      if (stroke.calculusConfig) {
+        setCalculusInitialConfig(stroke.calculusConfig);
+      } else {
+        const defaultPreset =
+          stroke.tool === 'shape_solid_revolution_volume'
+            ? CALCULUS_PRESETS.find((p) => p.config.mode === 'solid_revolution')?.config || CALCULUS_PRESETS[0].config
+            : CALCULUS_PRESETS[0].config;
+        setCalculusInitialConfig({
+          ...defaultPreset,
+          curve1Color: stroke.color || defaultPreset.curve1Color || '#38bdf8',
+          fillColor: stroke.fillColor || defaultPreset.fillColor,
+          hatchPattern: stroke.hatchPattern ?? true,
+        });
+      }
+    } else {
+      setEditingCalculusStrokeId(null);
+      setCalculusInitialConfig(presetOverride ? { ...presetOverride } : undefined);
+    }
+    setShowCalculusModal(true);
+  };
+
+  const openEditGraphEquations = (stroke: WhiteboardStroke, addNewCurve: boolean) => {
+    if (
+      stroke.tool === 'shape_curved_trapezoid_area' ||
+      stroke.tool === 'shape_solid_revolution_volume' ||
+      stroke.calculusConfig
+    ) {
+      openCalculusStudioForStroke(stroke);
+      return;
+    }
+
+    const baseEq = stroke.customEquation || TEMPLATE_TOOL_EQUATIONS[stroke.tool] || 'y = 2x^3-3x+1';
+    const baseColor = stroke.color || '#38bdf8';
+    const existingExtras = stroke.extraEquations ? [...stroke.extraEquations] : [];
+    const palettePool = ['#facc15', '#fb7185', '#4ade80', '#c084fc', '#fb923c', '#38bdf8'];
+
+    let nextActiveIdx = 0;
+    if (addNewCurve) {
+      const usedColors = new Set([baseColor.toLowerCase(), ...existingExtras.map((e) => e.color.toLowerCase())]);
+      const pickColor = palettePool.find((c) => !usedColors.has(c.toLowerCase())) || palettePool[existingExtras.length % palettePool.length];
+      existingExtras.push({
+        id: `series_${Date.now()}_${existingExtras.length + 2}`,
+        equation: existingExtras.length === 0 ? 'y = x + 1' : 'y = -x + 2',
+        color: pickColor,
+      });
+      nextActiveIdx = existingExtras.length; // index in [primary, ...extras]
+    }
+
+    setEditingEquationStrokeId(stroke.id);
+    setEquationInput(baseEq);
+    setEquationModalInitColor(baseColor);
+    setEquationModalInitExtras(existingExtras);
+    setEquationModalInitActiveIdx(nextActiveIdx);
+    setShowEquationModal(true);
+  };
+
+  // Helper to insert or update custom equation graph (supports single & multi-curve)
+  const handleApplyMultiEquationGraph = (
+    primaryEq: string,
+    primaryColor: string,
+    extraEquations: GraphFunctionSeries[]
+  ) => {
+    const trimmed = primaryEq.trim();
     if (!trimmed) return;
+
+    const cleanExtras = (extraEquations || []).filter((ex) => ex.equation.trim().length > 0);
 
     if (editingEquationStrokeId) {
       setPages((prev) => {
@@ -508,7 +605,15 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         const curr = up[currentPageIndex];
         if (!curr) return prev;
         const newStrokes = curr.strokes.map((s) =>
-          s.id === editingEquationStrokeId ? { ...s, customEquation: trimmed } : s
+          s.id === editingEquationStrokeId
+            ? {
+                ...s,
+                tool: 'func_custom_equation' as WhiteboardTool,
+                customEquation: trimmed,
+                color: primaryColor || s.color,
+                extraEquations: cleanExtras.length > 0 ? cleanExtras : undefined,
+              }
+            : s
         );
         up[currentPageIndex] = { ...curr, strokes: newStrokes };
         return up;
@@ -524,8 +629,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     const viewH = canvas?.clientHeight || 600;
     const cx = boardScrollX + viewW / 2;
     const cy = boardScrollY + viewH / 2;
-    const gw = 400;
-    const gh = 300;
+    const gw = 430;
+    const gh = 320;
     const p1: StrokePoint = { x: cx - gw / 2, y: cy - gh / 2, pressure: 0.5 };
     const p2: StrokePoint = { x: cx + gw / 2, y: cy + gh / 2, pressure: 0.5 };
 
@@ -533,7 +638,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       id: `stroke_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
       tool: 'func_custom_equation',
       points: [p1, p2],
-      color: activeColor || '#38bdf8',
+      color: primaryColor || activeColor || '#38bdf8',
       size: strokeSize || 2.5,
       timestamp: Date.now(),
       rotation: 0,
@@ -544,6 +649,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       graphOffsetX: 0,
       graphOffsetY: 0,
       customEquation: trimmed,
+      extraEquations: cleanExtras.length > 0 ? cleanExtras : undefined,
     };
 
     setPages((prev) => {
@@ -563,6 +669,95 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     setShowRotateDropdown(false);
     setShowColorPickerDropdown(false);
     setShowEquationModal(false);
+  };
+
+  const handleApplyEquationGraph = (eqFormula: string) => {
+    handleApplyMultiEquationGraph(
+      eqFormula,
+      equationModalInitColor || activeColor || '#38bdf8',
+      equationModalInitExtras
+    );
+  };
+
+  // Insert or update Calculus Area / Solid Volume / Revolution graph
+  const handleApplyCalculusGraph = (config: CalculusGraphConfig, overrideStrokeId?: string | null) => {
+    const targetId = overrideStrokeId !== undefined ? overrideStrokeId : editingCalculusStrokeId;
+    const targetTool: WhiteboardTool =
+      config.mode === 'area' ? 'shape_curved_trapezoid_area' : 'shape_solid_revolution_volume';
+    const curveCol = config.curve1Color || '#38bdf8';
+
+    if (targetId) {
+      setPages((prev) => {
+        const up = [...prev];
+        const curr = up[currentPageIndex];
+        if (!curr) return prev;
+        const newStrokes = curr.strokes.map((s) =>
+          s.id === targetId
+            ? {
+                ...s,
+                tool: targetTool,
+                color: curveCol,
+                hatchPattern: config.hatchPattern ?? true,
+                fillColor: config.fillColor || s.fillColor,
+                calculusConfig: config,
+              }
+            : s
+        );
+        up[currentPageIndex] = { ...curr, strokes: newStrokes };
+        return up;
+      });
+      setEditingCalculusStrokeId(null);
+      setShowCalculusModal(false);
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    const viewW = canvas?.clientWidth || 1000;
+    const viewH = canvas?.clientHeight || 600;
+    const cx = boardScrollX + viewW / 2;
+    const cy = boardScrollY + viewH / 2;
+    const gw = 460;
+    const gh = 330;
+    const p1: StrokePoint = { x: cx - gw / 2, y: cy - gh / 2, pressure: 0.5 };
+    const p2: StrokePoint = { x: cx + gw / 2, y: cy + gh / 2, pressure: 0.5 };
+
+    const newStroke: WhiteboardStroke = {
+      id: `stroke_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      tool: targetTool,
+      points: [p1, p2],
+      color: curveCol,
+      size: strokeSize || 2.5,
+      timestamp: Date.now(),
+      rotation: 0,
+      centerX: cx,
+      centerY: cy,
+      scale: 1,
+      graphScale: 1,
+      graphOffsetX: 0,
+      graphOffsetY: 0,
+      hatchPattern: config.hatchPattern ?? true,
+      fillColor: config.fillColor || 'rgba(56, 189, 248, 0.28)',
+      calculusConfig: config,
+    };
+
+    setPages((prev) => {
+      const up = [...prev];
+      const curr = up[currentPageIndex];
+      if (!curr) return prev;
+      up[currentPageIndex] = {
+        ...curr,
+        strokes: [...curr.strokes, newStroke],
+        redoStack: [],
+      };
+      return up;
+    });
+
+    setSelectedStrokeId(newStroke.id);
+    setActiveTool('select');
+    setIsStrokeToolbarExpanded(false);
+    setShowRotateDropdown(false);
+    setShowColorPickerDropdown(false);
+    setShowCalculusModal(false);
   };
 
   const currentPage = pages[currentPageIndex] || pages[0];
@@ -828,6 +1023,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       graphOffsetY?: number;
       graphScale?: number;
       customEquation?: string;
+      extraEquations?: GraphFunctionSeries[];
+      calculusConfig?: CalculusGraphConfig;
+      axisColor?: string;
       hatchPattern?: boolean;
       fillColor?: string;
     }
@@ -912,6 +1110,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         graphOffsetY: graphOptions?.graphOffsetY,
         graphScale: graphOptions?.graphScale,
         customEquation: graphOptions?.customEquation,
+        extraEquations: graphOptions?.extraEquations,
+        calculusConfig: graphOptions?.calculusConfig,
+        axisColor: graphOptions?.axisColor || (bgTheme === 'white' ? '#1e293b' : '#e2e8f0'),
         hatchPattern: graphOptions?.hatchPattern,
         fillColor: graphOptions?.fillColor,
       });
@@ -1238,6 +1439,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               graphOffsetY: stroke.graphOffsetY,
               graphScale: stroke.graphScale,
               customEquation: stroke.customEquation,
+              extraEquations: stroke.extraEquations,
+              calculusConfig: stroke.calculusConfig,
+              axisColor: bgTheme === 'white' ? '#1e293b' : '#e2e8f0',
               hatchPattern: stroke.hatchPattern,
               fillColor: stroke.fillColor,
             }
@@ -1251,7 +1455,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
 
       ctx.restore();
     },
-    [strokes, texts, selectedTextId, boardScrollX, boardScrollY]
+    [strokes, texts, selectedTextId, boardScrollX, boardScrollY, bgTheme]
   );
 
   // Automatically refresh canvas whenever strokes, texts, or selection state change
@@ -1553,50 +1757,50 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         text = localEqual;
       }
 
-      // 2. Nhận diện chữ viết tay toàn diện: Không bao giờ tin tưởng preview nếu preview bị thiếu chữ/nuốt chữ
+      // 2. Nhận diện chữ viết tay toàn diện: Bảo toàn chính xác số dòng, ký hiệu toán & bảng biến thiên
       if (!text) {
-        const teacherName = activeTeacher?.name || '';
-        const contextHint = `Lớp học Việt Nam, tên riêng tiếng Việt (ví dụ: Tuấn Kiệt, Nguyễn Văn A, Bảo Nam...), từ ngữ bài giảng. Bắt buộc đọc đầy đủ tất cả các từ, không được bỏ sót bất kỳ từ nào hay âm tiết nào.`;
+        // Ước lượng số dòng viết thực tế theo trục Y của các nét phấn
+        const yIntervals = targetStrokes
+          .map((s) => {
+            if (!s.points || s.points.length === 0) return null;
+            let sy0 = Infinity;
+            let sy1 = -Infinity;
+            for (const p of s.points) {
+              if (p.y < sy0) sy0 = p.y;
+              if (p.y > sy1) sy1 = p.y;
+            }
+            return { minY: sy0, maxY: sy1 };
+          })
+          .filter((b): b is { minY: number; maxY: number } => b !== null)
+          .sort((a, b) => a.minY - b.minY);
 
-        // Khởi động nhận diện độ phân giải cao ngay lập tức trên ảnh trích xuất đầy đủ nét (crop.dataUrl)
+        const rowBands: Array<{ minY: number; maxY: number }> = [];
+        for (const iv of yIntervals) {
+          const last = rowBands[rowBands.length - 1];
+          if (!last || iv.minY > last.maxY + 8) {
+            rowBands.push({ ...iv });
+          } else {
+            last.maxY = Math.max(last.maxY, iv.maxY);
+          }
+        }
+        const estimatedVisualLines = Math.max(1, rowBands.length);
+
+        const contextHint = `Bài giảng lớp học Việt Nam (ước lượng khoảng ${estimatedVisualLines} dòng theo chiều dọc). BẮT BUỘC giữ nguyên đúng số dòng viết trên bảng bằng ký tự xuống dòng \\n (KHÔNG gộp nhiều dòng thành 1 dòng). Công thức toán dùng $...$ (không dùng $$), dấu "hoặc" dùng \\left[\\begin{array}{l} ... \\end{array}\\right. (chỉ có ngoặc trái, không dùng bmatrix), nếu có Bảng biến thiên xuất thẻ [BBT]{...}[/BBT].`;
+
+        // Khởi động nhận diện độ phân giải cao trên ảnh trích xuất đầy đủ nét (crop.dataUrl)
         const fullRecognitionPromise = recognizeVietnameseHandwriting(crop.dataUrl, contextHint);
 
         const preview = (recognizedTextPreview || '').trim();
-        const previewWords = preview ? preview.split(/\s+/).filter(Boolean) : [];
-        const strokeW = crop.actualBounds?.width || crop.bounds.width;
+        const fullResultPromiseWithTimeout = Promise.race([
+          fullRecognitionPromise,
+          new Promise<string>((resolve) => setTimeout(() => resolve(''), 13000)),
+        ]);
+        const fullResult = (await fullResultPromiseWithTimeout).trim();
 
-        // Nếu preview quá ngắn so với kích thước nét vẽ thực tế, không dùng preview vội
-        const isPreviewSuspiciouslyShort = preview.length > 0 && (
-          (strokeW > 140 && previewWords.length < 2) ||
-          (targetStrokes.length >= 6 && previewWords.length < 2) ||
-          preview.endsWith(' Ki') || preview.endsWith(' Tu') || preview.endsWith(' Ng') || preview.endsWith(' Th') ||
-          preview.length < 4
-        );
-
-        if (preview && !isPreviewSuspiciouslyShort && preview !== '=') {
-          // Preview đã có và đầy đủ (ít nhất 2 từ hoặc hợp lệ), chờ full tối đa 600ms
-          const fullResult = await Promise.race([
-            fullRecognitionPromise,
-            new Promise<string>((resolve) => setTimeout(() => resolve(preview), 600)),
-          ]);
-          text = (fullResult && fullResult.trim().length >= preview.length) ? fullResult.trim() : preview;
-        } else {
-          // Chờ nhận diện chính xác từ máy chủ / Gemini Vision (tối đa 3.5s)
-          const fullResultPromiseWithTimeout = Promise.race([
-            fullRecognitionPromise,
-            new Promise<string>((resolve) => setTimeout(() => resolve(''), 3500)),
-          ]);
-          const fullResult = (await fullResultPromiseWithTimeout).trim();
-
-          if (fullResult && fullResult.length > 0) {
-            if (preview && preview.length > fullResult.length && previewWords.length >= fullResult.split(/\s+/).length) {
-              text = preview;
-            } else {
-              text = fullResult;
-            }
-          } else if (preview && preview !== '=') {
-            text = preview;
-          }
+        if (fullResult && fullResult.length > 0) {
+          text = fullResult;
+        } else if (preview && preview !== '=') {
+          text = preview;
         }
       }
 
@@ -1637,38 +1841,45 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         const origX = sMinX < Infinity ? sMinX : crop.bounds.minX;
         const origY = sMinY < Infinity ? sMinY : crop.bounds.minY;
 
-        // Phân tích tỷ lệ nét chữ viết tay thật của giáo viên để định hình dòng
-        let processedText = text;
-        const rawLines = processedText.split('\n').map((l) => l.trim()).filter(Boolean);
-        const strokeAspectRatio = actualStrokeWidth / Math.max(1, actualStrokeHeight);
-
-        // Nếu nét vẽ trải ngang rộng (tỷ lệ ngang/dọc >= 2.0), giáo viên viết trên 1 hàng ngang -> không ngắt dòng
-        if (strokeAspectRatio >= 2.0 && rawLines.length > 1) {
-          processedText = rawLines.join(' ');
-        }
-
-        const lines = processedText.split('\n').map((l) => l.trim()).filter(Boolean);
+        // Bảo toàn 100% các dòng xuống dòng (\n) mà giáo viên đã viết trên bảng
+        const processedText = text.replace(/\r\n/g, '\n').trim();
+        const hasTableTag = /\[(BBT|BXD)\]/i.test(processedText);
+        const textWithoutTables = processedText.replace(/\[(BBT|BXD)\][\s\S]*?\[\/\1\]/gi, '').trim();
+        const lines = textWithoutTables
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
         const lineCount = Math.max(1, lines.length);
-        const maxCharsInLine = Math.max(...lines.map((l) => l.length), 1);
 
-        // Chuẩn hóa kích thước font chữ tương đồng chuẩn xác với nét phấn vẽ thật (khắc phục lỗi chữ khổng lồ 126px):
-        // 1. Theo chiều cao nét vẽ thực tế:
-        const sizeFromHeight = (actualStrokeHeight / lineCount) * 0.68;
-        // 2. Theo chiều ngang nét vẽ thực tế:
-        const sizeFromWidth = actualStrokeWidth / (maxCharsInLine * 0.55);
+        // Ước lượng độ dài hiển thị thực của mỗi dòng (loại bỏ cú pháp LaTeX thừa khi đo bề rộng chữ)
+        const estimateVisualChars = (s: string) =>
+          s
+            .replace(/\$/g, '')
+            .replace(/\\(?:left|right|begin\{[^}]+\}|end\{[^}]+\}|frac|sqrt|mathbb|Leftrightarrow|Rightarrow|infty|cdot|times)/g, 'x')
+            .replace(/[{}]/g, '')
+            .trim().length;
+        const maxCharsInLine = Math.max(...lines.map(estimateVisualChars), 1);
 
-        // Cân bằng hài hòa giữa chiều ngang và chiều dọc để vừa khít nét vẽ ban đầu:
-        let balancedSize = maxCharsInLine > 3
-          ? Math.min(sizeFromHeight, sizeFromWidth * 1.1)
+        const textRegionHeight = hasTableTag ? Math.max(48, actualStrokeHeight - 160) : actualStrokeHeight;
+        const sizeFromHeight = (textRegionHeight / lineCount) * 0.68;
+        const sizeFromWidth = actualStrokeWidth / Math.max(1, maxCharsInLine * 0.54);
+
+        const balancedSize = maxCharsInLine > 3
+          ? Math.min(sizeFromHeight, sizeFromWidth * 1.15)
           : sizeFromHeight;
 
-        // Giới hạn trong khoảng hợp lý (20px - 64px, đảm bảo size chữ đẹp luôn tương đồng với nét vẽ thật)
-        let calculatedSize = Math.round(Math.max(20, Math.min(64, balancedSize)));
+        const calculatedSize = Math.round(Math.max(22, Math.min(58, balancedSize)));
 
-        // Độ rộng hộp đủ rộng để chứa trọn vẹn văn bản, ngăn chặn triệt để tình trạng tự động rớt dòng
-        const neededTextWidth = Math.round(maxCharsInLine * calculatedSize * 0.68) + 40;
-        const boxWidth = Math.max(Math.round(actualStrokeWidth + 40), neededTextWidth);
-        const boxHeight = Math.max(Math.round(actualStrokeHeight + 14), Math.round(calculatedSize * lineCount * 1.3) + 16);
+        const neededTextWidth = Math.round(maxCharsInLine * calculatedSize * 0.64) + 56;
+        const boxWidth = Math.max(
+          hasTableTag ? 540 : 200,
+          Math.round(actualStrokeWidth + 40),
+          neededTextWidth
+        );
+        const boxHeight = Math.max(
+          Math.round(actualStrokeHeight + 20),
+          Math.round(calculatedSize * lineCount * 1.38) + (hasTableTag ? 220 : 20)
+        );
 
         const newTextBox: BlackboardTextBox = {
           id: `calligraphy_txt_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -1730,6 +1941,204 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       setIsConvertingCalligraphy(false);
     }
   }, [boardScrollX, boardScrollY, activeColor, calligraphyFont, selectedStrokeId, sweptSelection]);
+
+  // Quét công thức hàm số viết tay hoặc khối chữ trên bảng xanh -> Nhận diện và vẽ đồ thị tức thì lên bảng
+  const handlePlotGraphFromSweptSelection = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const currPages = pagesRef.current;
+    const currIdx = currentPageIndexRef.current;
+    const currPage = currPages[currIdx];
+    if (!currPage) return;
+
+    const strokeIds = sweptSelection?.strokeIds ? [...sweptSelection.strokeIds] : [];
+    const textIds = sweptSelection?.textIds ? [...sweptSelection.textIds] : [];
+
+    if (strokeIds.length === 0 && textIds.length === 0) {
+      setCalligraphyStatusBanner('💡 Thầy cô hãy viết công thức hàm số (vd: y = x³ - 3x) và quét chọn rồi bấm Vẽ Đồ Thị nhé!');
+      setTimeout(() => setCalligraphyStatusBanner(null), 3500);
+      return;
+    }
+
+    setIsPlottingGraphFromSweep(true);
+    setCalligraphyStatusBanner('📈 Đang nhận diện công thức hàm số và vẽ đồ thị...');
+
+    try {
+      let rawRecognized = '';
+
+      // 1. Nếu vùng quét là hộp chữ sẵn có trên bảng, lấy thẳng nội dung văn bản (0ms)
+      if (textIds.length > 0) {
+        const textObjects = (currPage.texts || []).filter((t) => textIds.includes(t.id));
+        rawRecognized = textObjects.map((t) => t.text).join('\n').trim();
+      }
+
+      // 2. Nếu có nét viết tay phấn trắng/màu trong vùng quét
+      let candidateExtracted = rawRecognized ? extractGraphEquationFromOcrText(rawRecognized) : null;
+
+      if ((!candidateExtracted || !candidateExtracted.isValid) && strokeIds.length > 0) {
+        const matchedStrokes = currPage.strokes.filter((s) => strokeIds.includes(s.id));
+        const freehandStrokes = matchedStrokes.filter((s) => isFreehandStrokeTool(s.tool));
+        const targetStrokes = freehandStrokes.length > 0 ? freehandStrokes : matchedStrokes;
+
+        // Thử dùng ngay bản xem trước OCR nếu đã là công thức hàm số chuẩn
+        if (recognizedTextPreview && recognizedTextPreview.trim().length > 0) {
+          const previewTry = extractGraphEquationFromOcrText(recognizedTextPreview);
+          if (previewTry.isValid) {
+            rawRecognized = recognizedTextPreview;
+            candidateExtracted = previewTry;
+          }
+        }
+
+        // Nếu chưa có công thức hợp lệ từ preview -> gọi OCR chuyên dụng cho công thức hàm số
+        if ((!candidateExtracted || !candidateExtracted.isValid) && targetStrokes.length > 0) {
+          const crop =
+            cropStrokesToImage(
+              canvas,
+              targetStrokes,
+              boardScrollX,
+              boardScrollY,
+              22,
+              sweptSelection?.box
+            ) ||
+            cropCanvasRegion(
+              canvas,
+              sweptSelection?.box || { minX: 0, minY: 0, maxX: 400, maxY: 200 },
+              targetStrokes,
+              boardScrollX,
+              boardScrollY,
+              16
+            );
+
+          if (crop) {
+            const formulaHint =
+              'Đây là công thức hàm số toán học hoặc vật lý viết tay trên bảng (ví dụ: y = x^3 - 3x, y = (2x+1)/(x-1), y = \\sqrt{4-x^2}, y = |x^2-4|, x = 4\\cos(2\\pi t)). Hãy đọc CHÍNH XÁC công thức hàm số đó dưới dạng LaTeX chuẩn (ví dụ $y = 2x^3 - 3x + 1$), KHÔNG thêm lời giải thích.';
+
+            const ocrResult = await Promise.race([
+              recognizeVietnameseHandwriting(crop.dataUrl, formulaHint),
+              new Promise<string>((resolve) => setTimeout(() => resolve(''), 13000)),
+            ]);
+
+            if (ocrResult && ocrResult.trim()) {
+              rawRecognized = ocrResult.trim();
+              candidateExtracted = extractGraphEquationFromOcrText(rawRecognized);
+            }
+
+            if (!candidateExtracted || !candidateExtracted.isValid) {
+              try {
+                const oneClickRes = await recognizeHandwritingOneClick(targetStrokes, sweptSelection?.box);
+                if (oneClickRes?.text) {
+                  const oneClickTry = extractGraphEquationFromOcrText(oneClickRes.text);
+                  if (oneClickTry.isValid || !rawRecognized) {
+                    rawRecognized = oneClickRes.text;
+                    candidateExtracted = oneClickTry;
+                  }
+                }
+              } catch (_) {}
+            }
+
+            if (!candidateExtracted || !candidateExtracted.isValid) {
+              try {
+                const directRes = await directRecognizeHandwriting(crop.dataUrl, formulaHint);
+                if (directRes && directRes.trim()) {
+                  const directTry = extractGraphEquationFromOcrText(directRes);
+                  if (directTry.isValid || !rawRecognized) {
+                    rawRecognized = directRes.trim();
+                    candidateExtracted = directTry;
+                  }
+                }
+              } catch (_) {}
+            }
+          }
+        }
+      }
+
+      if (candidateExtracted && candidateExtracted.isValid && candidateExtracted.equation) {
+        const compiled = compileMathExpression(candidateExtracted.equation);
+        const viewW = canvas.clientWidth || 1000;
+        const viewH = canvas.clientHeight || 600;
+        const gw = 420;
+        const gh = 320;
+        const box = sweptSelection?.box || {
+          minX: boardScrollX + 60,
+          minY: boardScrollY + 60,
+          maxX: boardScrollX + 280,
+          maxY: boardScrollY + 140,
+        };
+
+        // Đặt đồ thị ngay bên phải công thức vừa viết (nếu tràn màn hình thì đặt ngay bên dưới) để không che mất công thức gốc
+        let gLeft = box.maxX + 36;
+        let gTop = Math.max(boardScrollY + 24, box.minY - 40);
+        if (gLeft + gw > boardScrollX + viewW - 20) {
+          gLeft = Math.max(boardScrollX + 20, Math.min(boardScrollX + viewW - gw - 20, (box.minX + box.maxX) / 2 - gw / 2));
+          gTop = box.maxY + 28;
+        }
+        gLeft = Math.max(boardScrollX + 16, Math.min(boardScrollX + viewW - gw - 16, gLeft));
+        gTop = Math.max(boardScrollY + 16, Math.min(boardScrollY + viewH - gh - 16, gTop));
+
+        const p1: StrokePoint = { x: gLeft, y: gTop, pressure: 0.5 };
+        const p2: StrokePoint = { x: gLeft + gw, y: gTop + gh, pressure: 0.5 };
+        const cx = gLeft + gw / 2;
+        const cy = gTop + gh / 2;
+
+        const newGraphStroke: WhiteboardStroke = {
+          id: `stroke_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          tool: 'func_custom_equation',
+          points: [p1, p2],
+          color: '#38bdf8',
+          size: strokeSize || 2.5,
+          timestamp: Date.now(),
+          rotation: 0,
+          centerX: cx,
+          centerY: cy,
+          scale: 1,
+          graphScale: 1,
+          graphOffsetX: 0,
+          graphOffsetY: 0,
+          customEquation: candidateExtracted.equation,
+        };
+
+        setPages((prev) => {
+          const updated = [...prev];
+          const curr = updated[currIdx];
+          if (!curr) return prev;
+          const newPages = [
+            ...updated.slice(0, currIdx),
+            {
+              ...curr,
+              strokes: [...curr.strokes, newGraphStroke],
+              redoStack: [],
+            },
+            ...updated.slice(currIdx + 1),
+          ];
+          pagesRef.current = newPages;
+          return newPages;
+        });
+
+        setEquationInput(candidateExtracted.equation);
+        setSelectedStrokeId(newGraphStroke.id);
+        setSelectedTextId(null);
+        setIsStrokeToolbarExpanded(false);
+        setActiveTool('select');
+        setSweptSelection(null);
+        setRecognizedTextPreview(null);
+        setCalligraphyStatusBanner(`📈 Đã vẽ đồ thị ${compiled.displayFormula} ngay trên bảng xanh!`);
+        setTimeout(() => setCalligraphyStatusBanner(null), 5000);
+      } else {
+        // Mở sẵn bảng MathType với chuỗi nhận diện gần đúng nhất để giáo viên chỉnh nhanh 1 chạm
+        const fallbackFormula = candidateExtracted?.equation || 'y = ';
+        openNewEquationModal(fallbackFormula);
+        setCalligraphyStatusBanner('💡 Chưa đọc trọn vẹn công thức — thầy cô kiểm tra nhanh trên bảng MathType và bấm Vẽ nhé!');
+        setTimeout(() => setCalligraphyStatusBanner(null), 4500);
+      }
+    } catch (err) {
+      console.warn('Plot graph from sweep error:', err);
+      setCalligraphyStatusBanner('⚠️ Không thể nhận diện công thức để vẽ đồ thị lúc này. Thầy cô thử quét lại rõ hơn nhé.');
+      setTimeout(() => setCalligraphyStatusBanner(null), 4000);
+    } finally {
+      setIsPlottingGraphFromSweep(false);
+    }
+  }, [boardScrollX, boardScrollY, isFreehandStrokeTool, recognizedTextPreview, strokeSize, sweptSelection]);
 
   // Text-To-Speech (TTS): Phát âm văn bản hoặc chữ viết tay trên bảng xanh với bộ lọc giọng tự nhiên & tiền xử lý toán học
   const speakTextWithWebSpeech = useCallback((text: string, preset: VoiceTonePreset) => {
@@ -2445,6 +2854,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
           ctx.translate(-boardScrollX, -boardScrollY);
           renderSingleStroke(ctx, activeTool, pts, activeColor, strokeSize, 0, undefined, undefined, 1, undefined, {
             customEquation: activeTool === 'func_custom_equation' ? equationInput : undefined,
+            axisColor: bgTheme === 'white' ? '#1e293b' : '#e2e8f0',
             hatchPattern: activeTool === 'shape_curved_trapezoid_area' ? true : undefined,
             fillColor: (activeTool === 'shape_curved_trapezoid_area' || activeTool === 'shape_solid_revolution_volume') ? 'rgba(56, 189, 248, 0.25)' : undefined,
           });
@@ -4264,6 +4674,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             setCalligraphyFont={setCalligraphyFont}
             isConvertingCalligraphy={isConvertingCalligraphy}
             onConvert={() => handleConvertHandwritingToCalligraphy()}
+            isPlottingGraph={isPlottingGraphFromSweep}
+            onPlotGraph={() => handlePlotGraphFromSweptSelection()}
             isSpeakingTTS={isSpeakingTTS}
             ttsVoicePreset={ttsVoicePreset}
             setTtsVoicePreset={setTtsVoicePreset}
@@ -4487,81 +4899,150 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             </div>
           );
 
-          // Render Condensed Color Picker Button & Popover
-          const renderColorPickerControl = () => (
-            <div className="relative">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowColorPickerDropdown((prev) => !prev);
-                  setShowRotateDropdown(false);
-                }}
-                className={`px-2 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                  showColorPickerDropdown
-                    ? 'bg-white text-slate-950 shadow-md'
-                    : 'bg-white/10 hover:bg-white/20 text-slate-200'
-                }`}
-                title="Bấm để chọn màu sắc nét vẽ (Mặc định: Màu Trắng)"
-              >
-                <div
-                  className="w-3.5 h-3.5 rounded-full border border-white/80 shadow-xs shrink-0"
-                  style={{ backgroundColor: selectedStroke.color || '#ffffff' }}
-                />
-                <span className="text-[11px]">Màu</span>
-                <ChevronDown className={`w-3 h-3 transition-transform ${showColorPickerDropdown ? 'rotate-180' : ''}`} />
-              </button>
+          // Render Condensed Color Picker Button & Popover (for graphs, changes ONLY curve colors)
+          const renderColorPickerControl = () => {
+            const isGraphSelected = isFunctionGraphTool(selectedStroke.tool);
+            const extraCurves = selectedStroke.extraEquations || [];
+            const hasMultiCurves = isGraphSelected && extraCurves.length > 0;
+            const safeTargetIdx = hasMultiCurves && selectedCurveTargetIdx <= extraCurves.length ? selectedCurveTargetIdx : 0;
+            const currentCurveColor =
+              safeTargetIdx === 0
+                ? selectedStroke.color || '#ffffff'
+                : extraCurves[safeTargetIdx - 1]?.color || '#facc15';
 
-              {/* Color palette popover */}
-              {showColorPickerDropdown && (
-                <div
-                  className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-950/98 backdrop-blur-md p-2.5 rounded-2xl border-2 border-cyan-400/90 shadow-2xl z-50 flex flex-col gap-2 min-w-[210px]"
-                  onPointerDown={(e) => e.stopPropagation()}
+            return (
+              <div className="relative">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowColorPickerDropdown((prev) => !prev);
+                    setShowRotateDropdown(false);
+                  }}
+                  className={`px-2 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    showColorPickerDropdown
+                      ? 'bg-white text-slate-950 shadow-md'
+                      : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                  }`}
+                  title={isGraphSelected ? 'Đổi màu riêng đường đồ thị (giữ nguyên trục Ox/Oy)' : 'Bấm để chọn màu sắc nét vẽ'}
                 >
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-200 pb-1 border-b border-white/10">
-                    <span>Bảng màu phấn:</span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowColorPickerDropdown(false);
-                      }}
-                      className="text-[10px] text-slate-400 hover:text-white px-1"
-                    >
-                      ✕
-                    </button>
-                  </div>
+                  <div
+                    className="w-3.5 h-3.5 rounded-full border border-white/80 shadow-xs shrink-0"
+                    style={{ backgroundColor: currentCurveColor }}
+                  />
+                  <span className="text-[11px]">{isGraphSelected ? 'Màu đồ thị' : 'Màu'}</span>
+                  <ChevronDown className={`w-3 h-3 transition-transform ${showColorPickerDropdown ? 'rotate-180' : ''}`} />
+                </button>
 
-                  <div className="grid grid-cols-5 gap-1.5 py-1">
-                    {chalkPalette.map((cp) => (
+                {/* Color palette popover */}
+                {showColorPickerDropdown && (
+                  <div
+                    className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-950/98 backdrop-blur-md p-2.5 rounded-2xl border-2 border-cyan-400/90 shadow-2xl z-50 flex flex-col gap-2 min-w-[225px]"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-200 pb-1 border-b border-white/10">
+                      <span>{isGraphSelected ? 'Màu đường cong đồ thị:' : 'Bảng màu phấn:'}</span>
                       <button
-                        key={cp.value}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setPages((prev) => {
-                            const updated = [...prev];
-                            const curr = updated[currentPageIndex];
-                            if (!curr) return prev;
-                            const newStrokes = curr.strokes.map((s) =>
-                              s.id === selectedStroke.id ? { ...s, color: cp.value } : s
-                            );
-                            updated[currentPageIndex] = { ...curr, strokes: newStrokes };
-                            return updated;
-                          });
                           setShowColorPickerDropdown(false);
                         }}
-                        className={`w-6 h-6 rounded-full border transition-transform flex items-center justify-center ${
-                          (selectedStroke.color || '#ffffff') === cp.value
-                            ? 'border-white scale-115 ring-2 ring-cyan-400'
-                            : 'border-transparent hover:scale-110'
-                        }`}
-                        style={{ backgroundColor: cp.value }}
-                        title={cp.label}
-                      />
-                    ))}
+                        className="text-[10px] text-slate-400 hover:text-white px-1"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {/* Multi-curve target selector */}
+                    {hasMultiCurves && (
+                      <div className="flex flex-wrap items-center gap-1 pb-1 border-b border-white/10">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedCurveTargetIdx(0);
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+                            safeTargetIdx === 0
+                              ? 'bg-cyan-500 text-slate-950'
+                              : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full border border-white/60"
+                            style={{ backgroundColor: selectedStroke.color || '#38bdf8' }}
+                          />
+                          (C₁)
+                        </button>
+                        {extraCurves.map((ec, idx) => (
+                          <button
+                            key={ec.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedCurveTargetIdx(idx + 1);
+                            }}
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+                              safeTargetIdx === idx + 1
+                                ? 'bg-cyan-500 text-slate-950'
+                                : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                            }`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full border border-white/60"
+                              style={{ backgroundColor: ec.color }}
+                            />
+                            (C{idx + 2})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-5 gap-1.5 py-1">
+                      {chalkPalette.map((cp) => (
+                        <button
+                          key={cp.value}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPages((prev) => {
+                              const updated = [...prev];
+                              const curr = updated[currentPageIndex];
+                              if (!curr) return prev;
+                              const newStrokes = curr.strokes.map((s) => {
+                                if (s.id !== selectedStroke.id) return s;
+                                if (hasMultiCurves && safeTargetIdx > 0 && s.extraEquations) {
+                                  const nextExtras = s.extraEquations.map((ex, i) =>
+                                    i === safeTargetIdx - 1 ? { ...ex, color: cp.value } : ex
+                                  );
+                                  return { ...s, extraEquations: nextExtras };
+                                }
+                                return {
+                                  ...s,
+                                  color: cp.value,
+                                  calculusConfig: s.calculusConfig
+                                    ? { ...s.calculusConfig, curve1Color: cp.value }
+                                    : undefined,
+                                };
+                              });
+                              updated[currentPageIndex] = { ...curr, strokes: newStrokes };
+                              return updated;
+                            });
+                            if (!hasMultiCurves) {
+                              setShowColorPickerDropdown(false);
+                            }
+                          }}
+                          className={`w-6 h-6 rounded-full border transition-transform flex items-center justify-center ${
+                            currentCurveColor === cp.value
+                              ? 'border-white scale-115 ring-2 ring-cyan-400'
+                              : 'border-transparent hover:scale-110'
+                          }`}
+                          style={{ backgroundColor: cp.value }}
+                          title={cp.label}
+                        />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          );
+                )}
+              </div>
+            );
+          };
 
           return (
             <div
@@ -5376,19 +5857,46 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       </button>
                     )}
 
-                    {/* Edit Custom Equation Button */}
+                    {/* Add Extra Function Curve Button (+ Thêm hàm trên cùng hệ trục) */}
+                    {selectedStroke.tool !== 'shape_curved_trapezoid_area' &&
+                      selectedStroke.tool !== 'shape_solid_revolution_volume' &&
+                      !selectedStroke.calculusConfig && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditGraphEquations(selectedStroke, true);
+                          }}
+                          className="px-2 py-1 bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 rounded-xl text-sky-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Vẽ thêm hàm số thứ 2, 3... trên cùng hệ trục tọa độ"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-sky-300" />
+                          <span>Thêm hàm</span>
+                        </button>
+                      )}
+
+                    {/* Edit Custom Equation or Calculus Bounds Button */}
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setEditingEquationStrokeId(selectedStroke.id);
-                        setEquationInput(selectedStroke.customEquation || 'y = 2x^3-3x+1');
-                        setShowEquationModal(true);
+                        openEditGraphEquations(selectedStroke, false);
                       }}
                       className="px-2.5 py-1 bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 rounded-xl text-amber-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
-                      title="Sửa công thức toán học hoặc phương trình dao động vật lý"
+                      title={
+                        selectedStroke.tool === 'shape_curved_trapezoid_area' ||
+                        selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                        selectedStroke.calculusConfig
+                          ? 'Sửa hàm số, cận [a, b] và kiểu hình tích phân / tròn xoay'
+                          : 'Sửa công thức toán học hoặc quản lý nhiều hàm'
+                      }
                     >
                       <Pencil className="w-3.5 h-3.5 text-amber-300" />
-                      <span>Sửa Công Thức</span>
+                      <span>
+                        {selectedStroke.tool === 'shape_curved_trapezoid_area' ||
+                        selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                        selectedStroke.calculusConfig
+                          ? 'Hàm & Cận'
+                          : 'Sửa Công Thức'}
+                      </span>
                     </button>
                   </>
                 )}
@@ -5558,17 +6066,31 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               {/* Custom Equation Formula Input Button */}
               <button
                 onClick={() => {
-                  setEditingEquationStrokeId(null);
-                  setShowEquationModal(true);
+                  openNewEquationModal();
                   setShowFunctionPicker(false);
                 }}
                 className="w-full p-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black shadow-md flex items-center justify-between transition-transform active:scale-98 cursor-pointer shrink-0"
               >
                 <div className="flex items-center gap-2">
                   <Calculator className="w-4 h-4 text-slate-950" />
-                  <span className="text-xs font-black">TỰ NHẬP CÔNG THỨC y = f(x) / x(t)</span>
+                  <span className="text-xs font-black">TỰ NHẬP CÔNG THỨC (1 HOẶC NHIỀU HÀM)</span>
                 </div>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-950/20 font-bold">Mở Bảng →</span>
+              </button>
+
+              {/* Calculus Area & Solid Volume Studio Button */}
+              <button
+                onClick={() => {
+                  openCalculusStudioForStroke();
+                  setShowFunctionPicker(false);
+                }}
+                className="w-full p-2.5 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-black shadow-md flex items-center justify-between transition-transform active:scale-98 cursor-pointer shrink-0"
+              >
+                <div className="flex items-center gap-2">
+                  <Sigma className="w-4 h-4 text-slate-950" />
+                  <span className="text-xs font-black">DIỆN TÍCH (S) & THỂ TÍCH (V) TÍCH PHÂN</span>
+                </div>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-950/20 font-bold">Mẫu SGK →</span>
               </button>
 
               {/* 1. Hàm Bậc Nhất & Bậc Hai */}
@@ -6324,14 +6846,14 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         </button>
       ) : (
         /* AUTHENTIC BOTTOM CHALK & TOOL DOCK (75 INCH TOUCH OPTIMIZED - ALWAYS VISIBLE) */
-        <div className="absolute bottom-2.5 sm:bottom-3 md:bottom-4 left-1/2 -translate-x-1/2 z-40 pointer-events-auto max-w-[98vw] flex justify-center">
-        <div className="bg-slate-950/95 backdrop-blur-2xl px-3.5 py-2 rounded-2xl md:rounded-3xl border-2 border-white/25 shadow-2xl flex items-center gap-1 sm:gap-2 text-white shrink-0">
+        <div className="absolute bottom-2.5 sm:bottom-3 md:bottom-4 left-1/2 -translate-x-1/2 z-40 pointer-events-auto max-w-[97vw] flex justify-center">
+        <div className="bg-slate-950/95 backdrop-blur-2xl px-2.5 py-1.5 rounded-2xl md:rounded-3xl border-2 border-white/25 shadow-2xl flex items-center gap-1 sm:gap-1.5 text-white shrink-0">
           {/* Main Drawing Tools */}
           <div className="flex items-center gap-1 shrink-0">
             {/* 1. Chọn (Select) - Always visible label */}
             <button
               onClick={() => handleToolChange('select')}
-              className={`p-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all shrink-0 ${
+              className={`px-2 py-1.5 rounded-xl flex items-center gap-1 text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTool === 'select'
                   ? 'bg-blue-600 text-white shadow-md ring-2 ring-blue-400'
                   : 'hover:bg-white/10 text-slate-300'
@@ -6345,7 +6867,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             {/* 2. Phấn (Chalk) - Biểu tượng bàn tay viết */}
             <button
               onClick={() => handleToolChange('pen')}
-              className={`p-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all shrink-0 ${
+              className={`px-2 py-1.5 rounded-xl flex items-center gap-1 text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTool === 'pen'
                   ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400'
                   : 'hover:bg-white/10 text-slate-300'
@@ -6374,11 +6896,12 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                     setShowFunctionPicker(false);
                     setShowColorPopover(false);
                     setShowSizePopover(false);
+                    setShowToolsMenuPopover(false);
                     setCalligraphyStatusBanner('✨ Chế độ Quét Chữ Đẹp: Kéo quét bao quanh vùng chữ trên bảng để chọn. Kiểu chữ chọn trên thanh công cụ phía trên!');
                     setTimeout(() => setCalligraphyStatusBanner(''), 4500);
                   }
                 }}
-                className={`p-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                className={`px-2 py-1.5 rounded-xl flex items-center gap-1 text-xs font-bold transition-all shrink-0 cursor-pointer ${
                   activeTool === 'calligraphy'
                     ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md ring-2 ring-purple-400'
                     : 'hover:bg-white/10 text-slate-300'
@@ -6389,7 +6912,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   <Feather className="w-3.5 h-3.5 text-purple-200" />
                   <Sparkles className="w-2.5 h-2.5 absolute -top-1 -right-1 text-amber-300 animate-pulse" />
                 </div>
-                <span className="text-[11px] font-bold">Chữ Đẹp</span>
+                <span className="text-[11px] font-bold whitespace-nowrap">Chữ Đẹp</span>
                 <span className="text-[8px] px-1 py-0.5 bg-amber-400 text-slate-950 font-black rounded-full leading-none">AI</span>
               </button>
 
@@ -6401,8 +6924,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   setShowFunctionPicker(false);
                   setShowColorPopover(false);
                   setShowSizePopover(false);
+                  setShowToolsMenuPopover(false);
                 }}
-                className={`p-1 -ml-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-all ${
+                className={`p-1 -ml-0.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-all ${
                   showCalligraphyPopover ? 'text-purple-300 bg-white/15' : ''
                 }`}
                 title="Tùy chọn phông chữ đẹp & bật/tắt làm mượt chữ viết"
@@ -6552,7 +7076,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             {/* 2c. Giọng Đọc AI (TTS) với Menu Popover chọn 4 sắc thái giọng ngay cạnh */}
             <div className="relative flex items-center shrink-0">
               <div className="flex items-center rounded-xl overflow-hidden border border-emerald-500/40 bg-emerald-950/70 shadow-lg">
-                <button
+                  <button
                   onClick={() => {
                     if (isSpeakingTTS) {
                       handleStopTTS();
@@ -6566,7 +7090,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       setTimeout(() => setCalligraphyStatusBanner(null), 4500);
                     }
                   }}
-                  className={`px-2.5 py-2 flex items-center gap-1.5 text-xs font-black transition-all cursor-pointer ${
+                  className={`px-2 py-1.5 flex items-center gap-1 text-xs font-black transition-all cursor-pointer ${
                     isSpeakingTTS
                       ? 'bg-emerald-600 text-white animate-pulse shadow-md'
                       : 'hover:bg-emerald-800/80 text-emerald-300'
@@ -6575,14 +7099,14 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 >
                   <Volume2 className={`w-4 h-4 ${isSpeakingTTS ? 'animate-bounce text-white' : 'text-emerald-400'}`} />
                   <span className="text-[11px] font-black whitespace-nowrap">
-                    {isSpeakingTTS ? 'Đang Đọc' : '🔊 Đọc AI'}
+                    {isSpeakingTTS ? 'Đang Đọc' : 'Đọc AI'}
                   </span>
                 </button>
 
                 {/* Nút Popover chọn nhanh sắc thái giọng đọc AI */}
                 <button
                   onClick={() => setShowBottomTTSMenu((prev) => !prev)}
-                  className="px-1.5 py-2 hover:bg-emerald-800/80 text-emerald-300 border-l border-emerald-500/30 flex items-center gap-0.5 cursor-pointer"
+                  className="px-1.5 py-1.5 hover:bg-emerald-800/80 text-emerald-300 border-l border-emerald-500/30 flex items-center gap-0.5 cursor-pointer"
                   title="Chọn sắc thái giọng đọc AI (4 giọng chuẩn)"
                 >
                   <span className="text-xs">{ttsVoicePreset.icon || '🎙️'}</span>
@@ -6637,51 +7161,124 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               )}
             </div>
 
-            {/* 3. Khăn Lau Bảng (Towel icon & 50p fast erase) */}
-            <button
-              onClick={() => handleToolChange('eraser')}
-              className={`p-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all shrink-0 ${
-                activeTool === 'eraser'
-                  ? 'bg-rose-600 text-white shadow-md ring-2 ring-rose-400'
-                  : 'hover:bg-white/10 text-slate-300'
-              }`}
-              title="Khăn lau bảng (Tự động chuyển nét 50p để lau sạch cực nhanh)"
-            >
-              {/* Biểu tượng chiếc khăn lau bảng */}
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
-                <path d="M5 10v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9" />
-                <path d="M9 14h6" />
-                <path d="M9 17h4" />
-              </svg>
-              <span className="text-[11px] font-bold">Khăn Lau</span>
-            </button>
+            {/* 3. Gom Khăn Lau, Laser, T Chữ vào menu "Công Cụ" để thanh công cụ gọn gàng, không che nút Chọn */}
+            <div className="relative shrink-0">
+              <button
+                onClick={() => {
+                  setShowToolsMenuPopover((prev) => !prev);
+                  setShowCalligraphyPopover(false);
+                  setShowBottomTTSMenu(false);
+                  setShowShapePicker(false);
+                  setShowFunctionPicker(false);
+                  setShowColorPopover(false);
+                  setShowSizePopover(false);
+                }}
+                className={`px-2 py-1.5 rounded-xl flex items-center gap-1 text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  activeTool === 'eraser'
+                    ? 'bg-rose-600 text-white shadow-md ring-2 ring-rose-400'
+                    : activeTool === 'laser'
+                    ? 'bg-red-600 text-white shadow-md ring-2 ring-red-400'
+                    : activeTool === 'text'
+                    ? 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-400'
+                    : showToolsMenuPopover
+                    ? 'bg-white/20 text-white ring-1 ring-white/40'
+                    : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                }`}
+                title="Mở công cụ phụ: Khăn Lau, Laser, Chèn Chữ (T)"
+              >
+                {activeTool === 'eraser' ? (
+                  <Eraser className="w-4 h-4" />
+                ) : activeTool === 'laser' ? (
+                  <Sparkles className="w-4 h-4" />
+                ) : activeTool === 'text' ? (
+                  <Type className="w-4 h-4" />
+                ) : (
+                  <Sliders className="w-4 h-4 text-sky-300" />
+                )}
+                <span className="text-[11px] font-bold whitespace-nowrap">
+                  {activeTool === 'eraser'
+                    ? 'Khăn Lau'
+                    : activeTool === 'laser'
+                    ? 'Laser'
+                    : activeTool === 'text'
+                    ? 'T Chữ'
+                    : 'Công Cụ'}
+                </span>
+                <ChevronUp className={`w-3 h-3 transition-transform ${showToolsMenuPopover ? 'rotate-180' : ''}`} />
+              </button>
 
-            <button
-              onClick={() => handleToolChange('laser')}
-              className={`p-2 rounded-xl flex items-center gap-1 text-xs font-bold transition-all shrink-0 ${
-                activeTool === 'laser'
-                  ? 'bg-red-600 text-white shadow-md ring-2 ring-red-400'
-                  : 'hover:bg-white/10 text-slate-300'
-              }`}
-              title="Bút laser chỉ điểm"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span className="hidden xl:inline text-[11px]">Laser</span>
-            </button>
+              {showToolsMenuPopover && (
+                <div
+                  className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-56 bg-slate-950/98 backdrop-blur-2xl border-2 border-sky-400/50 rounded-2xl shadow-2xl p-2 z-50 text-white space-y-1 animate-fade-in"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between px-2 py-1 border-b border-white/10 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-sky-300">
+                      CÔNG CỤ BẢNG
+                    </span>
+                    <button
+                      onClick={() => setShowToolsMenuPopover(false)}
+                      className="p-0.5 rounded hover:bg-white/10 text-slate-400 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
-            <button
-              onClick={() => handleToolChange('text')}
-              className={`p-2 rounded-xl flex items-center gap-1 text-xs font-bold transition-all shrink-0 ${
-                activeTool === 'text'
-                  ? 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-400'
-                  : 'hover:bg-white/10 text-slate-300'
-              }`}
-              title="Chèn chữ / Công thức lên bảng"
-            >
-              <Type className="w-4 h-4" />
-              <span className="hidden xl:inline text-[11px]">Chữ</span>
-            </button>
+                  {/* Khăn Lau */}
+                  <button
+                    onClick={() => handleToolChange('eraser')}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
+                      activeTool === 'eraser'
+                        ? 'bg-rose-600 text-white shadow'
+                        : 'hover:bg-white/10 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+                        <path d="M5 10v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9" />
+                        <path d="M9 14h6" />
+                        <path d="M9 17h4" />
+                      </svg>
+                      <span>Khăn Lau Bảng (50p)</span>
+                    </div>
+                    {activeTool === 'eraser' && <Check className="w-3.5 h-3.5 text-amber-300" />}
+                  </button>
+
+                  {/* Bút Laser */}
+                  <button
+                    onClick={() => handleToolChange('laser')}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
+                      activeTool === 'laser'
+                        ? 'bg-red-600 text-white shadow'
+                        : 'hover:bg-white/10 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>Bút Laser Chỉ Điểm</span>
+                    </div>
+                    {activeTool === 'laser' && <Check className="w-3.5 h-3.5 text-amber-300" />}
+                  </button>
+
+                  {/* Chèn Chữ / Công Thức */}
+                  <button
+                    onClick={() => handleToolChange('text')}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
+                      activeTool === 'text'
+                        ? 'bg-indigo-600 text-white shadow'
+                        : 'hover:bg-white/10 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Type className="w-4 h-4 text-indigo-400 shrink-0" />
+                      <span>T Chữ / Công Thức</span>
+                    </div>
+                    {activeTool === 'text' && <Check className="w-3.5 h-3.5 text-amber-300" />}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="h-5 w-px bg-white/20 mx-0.5 shrink-0" />
@@ -6695,8 +7292,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 setShowFunctionPicker(false);
                 setShowColorPopover(false);
                 setShowSizePopover(false);
+                setShowToolsMenuPopover(false);
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shrink-0 ${
+              className={`px-2 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shrink-0 cursor-pointer ${
                 [
                   'line',
                   'dashed_line',
@@ -6717,7 +7315,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               title="Mở thư viện Hình học 2D & Hình học Không gian 3D"
             >
               <Shapes className="w-4 h-4 text-purple-300" />
-              <span className="text-[11px]">Hình Học</span>
+              <span className="text-[11px] whitespace-nowrap">Hình Học</span>
               <ChevronUp className={`w-3 h-3 transition-transform ${showShapePicker ? 'rotate-180' : ''}`} />
             </button>
 
@@ -6728,8 +7326,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 setShowShapePicker(false);
                 setShowColorPopover(false);
                 setShowSizePopover(false);
+                setShowToolsMenuPopover(false);
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shrink-0 ${
+              className={`px-2 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shrink-0 cursor-pointer ${
                 isFunctionGraphTool(activeTool) || showFunctionPicker
                   ? 'bg-amber-500 text-slate-950 font-black shadow-md ring-2 ring-amber-300'
                   : 'bg-white/10 hover:bg-white/20 text-amber-300'
@@ -6737,7 +7336,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               title="Vẽ đồ thị hàm số chuẩn SGK Toán (Bậc 1, Bậc 2, Bậc 3, Nhất biến, Bậc 2/1, Mũ, Logarit)"
             >
               <TrendingUp className="w-4 h-4 text-amber-400" />
-              <span className="text-[11px]">Đồ Thị</span>
+              <span className="text-[11px] whitespace-nowrap">Đồ Thị</span>
               <ChevronUp className={`w-3 h-3 transition-transform ${showFunctionPicker ? 'rotate-180' : ''}`} />
             </button>
 
@@ -6962,11 +7561,54 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   </div>
                 </div>
 
-                {/* 3. Calculus: Curved Trapezoid Area & Solid of Revolution */}
+                {/* 3. Calculus: Curved Trapezoid Area & Solid of Revolution + Custom Studio */}
                 <div>
                   <span className="text-[10px] font-bold uppercase text-emerald-300 mb-1.5 block">
                     3. Ứng Dụng Tích Phân & Tròn Xoay (Chuẩn SGK 12)
                   </span>
+
+                  <button
+                    onClick={() => {
+                      openCalculusStudioForStroke();
+                      setShowShapePicker(false);
+                    }}
+                    className="w-full mb-2 p-2.5 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-black shadow-lg flex items-center justify-between cursor-pointer transition-transform active:scale-98"
+                  >
+                    <div className="flex items-center gap-2 text-left">
+                      <Sigma className="w-4 h-4 text-slate-950 shrink-0" />
+                      <div>
+                        <div className="text-[11px] font-black">NHẬP HÀM & CẬN TÍCH PHÂN (S, V)</div>
+                        <div className="text-[9px] font-semibold opacity-85">Hình phẳng, Thiết diện S(x), Vật tròn xoay + Mẫu SGK</div>
+                      </div>
+                    </div>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-950/20 font-bold shrink-0">Mở →</span>
+                  </button>
+
+                  {/* Quick 1-tap SGK Illustrative Presets */}
+                  <div className="grid grid-cols-2 gap-1.5 mb-2">
+                    {[
+                      CALCULUS_PRESETS.find((p) => p.id === 'area_parabol_ox'),
+                      CALCULUS_PRESETS.find((p) => p.id === 'area_two_curves'),
+                      CALCULUS_PRESETS.find((p) => p.id === 'solid_square_section'),
+                      CALCULUS_PRESETS.find((p) => p.id === 'rev_paraboloid'),
+                    ]
+                      .filter(Boolean)
+                      .map((preset) => (
+                        <button
+                          key={preset!.id}
+                          onClick={() => {
+                            handleApplyCalculusGraph(preset!.config, null);
+                            setShowShapePicker(false);
+                          }}
+                          className="px-2 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/35 text-left transition-all cursor-pointer"
+                          title={`Vẽ nhanh mẫu: ${preset!.title} (${preset!.subtitle})`}
+                        >
+                          <div className="text-[10px] font-bold text-emerald-200 truncate">{preset!.title}</div>
+                          <div className="text-[9px] text-slate-300 truncate">{preset!.subtitle}</div>
+                        </button>
+                      ))}
+                  </div>
+
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       onClick={() => {
@@ -6976,11 +7618,11 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
                         activeTool === 'shape_curved_trapezoid_area' ? 'bg-emerald-600 text-white ring-2 ring-emerald-300' : 'bg-white/5 hover:bg-white/15 text-slate-200'
                       }`}
-                      title="Diện tích hình thang cong giới hạn bởi y=f(x), trục hoành và hai đường thẳng x=a, x=b (có tô sọc chéo / tô màu)"
+                      title="Kéo thả vẽ nhanh hình thang cong mẫu (sau đó bấm Hàm & Cận để sửa công thức)"
                     >
                       <Sigma className="w-4 h-4 text-emerald-300" />
-                      <span className="text-[10px] font-bold">Hình Thang Cong (S)</span>
-                      <span className="text-[8.5px] text-emerald-200/80">Tô sọc chéo / Tô màu</span>
+                      <span className="text-[10px] font-bold">Vẽ Tay Hình Phẳng (S)</span>
+                      <span className="text-[8.5px] text-emerald-200/80">Kéo khung trên bảng</span>
                     </button>
 
                     <button
@@ -6991,10 +7633,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
                         activeTool === 'shape_solid_revolution_volume' ? 'bg-emerald-600 text-white ring-2 ring-emerald-300' : 'bg-white/5 hover:bg-white/15 text-slate-200'
                       }`}
-                      title="Thể tích khối tròn xoay tạo thành khi quay hình phẳng quanh trục Ox"
+                      title="Kéo thả vẽ nhanh vật tròn xoay mẫu (sau đó bấm Hàm & Cận để sửa công thức)"
                     >
                       <Box className="w-4 h-4 text-emerald-300" />
-                      <span className="text-[10px] font-bold">Vật Thể Tròn Xoay (V)</span>
+                      <span className="text-[10px] font-bold">Vẽ Tay Tròn Xoay (V)</span>
                       <span className="text-[8.5px] text-emerald-200/80">Quay quanh trục Ox</span>
                     </button>
                   </div>
@@ -7018,11 +7660,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   </button>
                 </div>
 
-                {/* Custom Equation Formula Input Banner */}
+                {/* Custom Equation Formula Input Banner (Supports Multi-Curve) */}
                 <button
                   onClick={() => {
-                    setEditingEquationStrokeId(null);
-                    setShowEquationModal(true);
+                    openNewEquationModal();
                     setShowFunctionPicker(false);
                   }}
                   className="w-full p-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black shadow-lg flex items-center justify-between transition-transform active:scale-98 cursor-pointer"
@@ -7032,11 +7673,31 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       <Calculator className="w-4 h-4 text-slate-950" />
                     </div>
                     <div className="text-left">
-                      <div className="text-xs font-black tracking-wide">NHẬP CÔNG THỨC HÀM SỐ (TOÁN & VẬT LÝ)</div>
-                      <div className="text-[10px] font-medium opacity-90">Tự do nhập hàm y = f(x), ly độ x(t), vận tốc, gia tốc</div>
+                      <div className="text-xs font-black tracking-wide">NHẬP CÔNG THỨC HÀM SỐ (1 HOẶC NHIỀU HÀM)</div>
+                      <div className="text-[10px] font-medium opacity-90">Vẽ 1 hàm hoặc nhiều đồ thị y₁, y₂... trên cùng 1 hệ trục</div>
                     </div>
                   </div>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-950/25 font-bold">Mở Bảng Nhập →</span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-950/25 font-bold">Mở Bảng →</span>
+                </button>
+
+                {/* Calculus Integral Area & Volume Studio Banner */}
+                <button
+                  onClick={() => {
+                    openCalculusStudioForStroke();
+                    setShowFunctionPicker(false);
+                  }}
+                  className="w-full p-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-black shadow-lg flex items-center justify-between transition-transform active:scale-98 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-xl bg-slate-950/20 flex items-center justify-center">
+                      <Sigma className="w-4 h-4 text-slate-950" />
+                    </div>
+                    <div className="text-left">
+                      <div className="text-xs font-black tracking-wide">DIỆN TÍCH HÌNH PHẲNG & THỂ TÍCH (TÍCH PHÂN)</div>
+                      <div className="text-[10px] font-medium opacity-90">Nhập f(x), g(x), cận [a, b] + Vật thể thiết diện & Tròn xoay SGK</div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-950/25 font-bold">Mở Studio →</span>
                 </button>
 
                 {/* 1. Linear & Quadratic */}
@@ -7607,8 +8268,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 setShowSizePopover(false);
                 setShowShapePicker(false);
                 setShowFunctionPicker(false);
+                setShowToolsMenuPopover(false);
               }}
-              className={`p-1.5 sm:p-2 rounded-xl border flex items-center justify-center gap-1 transition-all shrink-0 cursor-pointer ${
+              className={`p-1.5 rounded-xl border flex items-center justify-center gap-1 transition-all shrink-0 cursor-pointer ${
                 showColorPopover
                   ? 'bg-white/25 border-white ring-2 ring-white/50 shadow-lg'
                   : 'bg-white/10 hover:bg-white/20 border-white/20'
@@ -7735,8 +8397,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 setShowColorPopover(false);
                 setShowShapePicker(false);
                 setShowFunctionPicker(false);
+                setShowToolsMenuPopover(false);
               }}
-              className={`px-2.5 py-1.5 rounded-xl border flex items-center gap-1 text-xs font-mono font-bold transition-all shrink-0 cursor-pointer ${
+              className={`px-2 py-1.5 rounded-xl border flex items-center gap-1 text-xs font-mono font-bold transition-all shrink-0 cursor-pointer ${
                 showSizePopover
                   ? 'bg-white text-slate-900 border-white ring-2 ring-white/50 shadow-md font-black'
                   : 'bg-white/10 hover:bg-white/20 border-white/20 text-white'
@@ -7798,14 +8461,14 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             )}
           </div>
 
-          <div className="h-6 w-px bg-white/20 mx-1" />
+          <div className="h-5 w-px bg-white/20 mx-0.5 shrink-0" />
 
           {/* Undo / Redo / Clear / Random Picker / Export */}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={handleUndo}
               disabled={strokes.length === 0}
-              className={`p-2.5 rounded-xl flex items-center gap-1 font-bold text-xs transition-all ${
+              className={`p-2 rounded-xl flex items-center gap-1 font-bold text-xs transition-all shrink-0 ${
                 strokes.length > 0
                   ? 'bg-white/15 hover:bg-white/25 text-amber-300 hover:scale-105 active:scale-95'
                   : 'text-slate-500 opacity-40 cursor-not-allowed'
@@ -7813,12 +8476,12 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               title="Hoàn tác nét viết (Undo - Phím tắt: Ctrl+Z)"
             >
               <RotateCcw className="w-4 h-4" />
-              <span className="text-[10px] hidden lg:inline">Undo</span>
+              <span className="text-[10px] hidden 2xl:inline">Undo</span>
             </button>
             <button
               onClick={handleRedo}
               disabled={redoStack.length === 0}
-              className={`p-2.5 rounded-xl flex items-center gap-1 font-bold text-xs transition-all ${
+              className={`p-2 rounded-xl flex items-center gap-1 font-bold text-xs transition-all shrink-0 ${
                 redoStack.length > 0
                   ? 'bg-white/15 hover:bg-white/25 text-cyan-300 hover:scale-105 active:scale-95'
                   : 'text-slate-500 opacity-40 cursor-not-allowed'
@@ -7826,12 +8489,12 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               title="Làm lại nét viết (Redo - Phím tắt: Ctrl+Y hoặc Ctrl+Shift+Z)"
             >
               <RotateCw className="w-4 h-4" />
-              <span className="text-[10px] hidden lg:inline">Redo</span>
+              <span className="text-[10px] hidden 2xl:inline">Redo</span>
             </button>
             <button
               onClick={handleClearBoard}
               disabled={strokes.length === 0 && texts.length === 0}
-              className={`p-2.5 rounded-xl flex items-center gap-1 font-bold text-xs transition-all ${
+              className={`p-2 rounded-xl flex items-center gap-1 font-bold text-xs transition-all shrink-0 ${
                 strokes.length > 0 || texts.length > 0
                   ? 'bg-rose-500/20 hover:bg-rose-600 text-rose-300 hover:text-white'
                   : 'text-slate-500 opacity-40 cursor-not-allowed'
@@ -7839,12 +8502,12 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               title="Lau sạch toàn bộ bảng trang này"
             >
               <Trash2 className="w-4 h-4" />
-              <span className="text-[10px] hidden lg:inline">Xóa Bảng</span>
+              <span className="text-[10px] hidden 2xl:inline whitespace-nowrap">Xóa Bảng</span>
             </button>
             {onOpenRandomPicker && (
               <button
                 onClick={onOpenRandomPicker}
-                className="p-2 rounded-xl bg-amber-500/80 hover:bg-amber-500 text-white ml-1 cursor-pointer"
+                className="p-2 rounded-xl bg-amber-500/80 hover:bg-amber-500 text-white cursor-pointer shrink-0"
                 title="Vòng quay gọi học sinh ngẫu nhiên"
               >
                 <Dices className="w-4 h-4" />
@@ -7854,7 +8517,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             {/* Thu gọn thanh công cụ để ngắm trọn vẹn mặt bảng xanh như ảnh chụp */}
             <button
               onClick={() => setIsDockCollapsed(true)}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer ml-0.5"
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
               title="Thu gọn thanh công cụ để ngắm trọn vẹn mặt bảng"
             >
               <ChevronDown className="w-4 h-4" />
@@ -8029,6 +8692,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       <VirtualMathKeyboard
         isOpen={showEquationModal}
         initialFormula={equationInput}
+        initialPrimaryColor={equationModalInitColor}
+        initialExtraEquations={equationModalInitExtras}
+        initialActiveSeriesIndex={equationModalInitActiveIdx}
         isEditing={Boolean(editingEquationStrokeId)}
         onClose={() => {
           setShowEquationModal(false);
@@ -8039,6 +8705,26 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
           setShowEquationModal(false);
           setEditingEquationStrokeId(null);
           handleApplyEquationGraph(formula);
+        }}
+        onApplyMulti={(primaryEq, primaryColor, extraEquations) => {
+          setEquationInput(primaryEq);
+          setShowEquationModal(false);
+          setEditingEquationStrokeId(null);
+          handleApplyMultiEquationGraph(primaryEq, primaryColor, extraEquations);
+        }}
+      />
+
+      {/* CALCULUS AREA, SOLID CROSS-SECTION & REVOLUTION VOLUME STUDIO MODAL */}
+      <CalculusGraphModal
+        isOpen={showCalculusModal}
+        initialConfig={calculusInitialConfig}
+        isEditing={Boolean(editingCalculusStrokeId)}
+        onClose={() => {
+          setShowCalculusModal(false);
+          setEditingCalculusStrokeId(null);
+        }}
+        onApply={(config) => {
+          handleApplyCalculusGraph(config);
         }}
       />
 

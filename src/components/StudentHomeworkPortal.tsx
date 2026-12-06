@@ -88,19 +88,68 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const [showSubmitConfirm, setShowSubmitConfirm] = useState<boolean>(false);
   const [showOnlyUnanswered, setShowOnlyUnanswered] = useState<boolean>(false);
 
-  // Process telemetry refs
+  // Process telemetry refs & live submission refs (prevents stale-closure 0-point bug on timeout)
   const questionStatsRef = useRef<Record<string, QuestionProcessStat>>({});
   const activeQuestionStartMsRef = useRef<number>(Date.now());
   const activeFocusIdxRef = useRef<number>(0);
   const sessionStartMsRef = useRef<number>(Date.now());
   const activityLogRef = useRef<HomeworkActivityEvent[]>([]);
+  const answersMapRef = useRef<Record<string, any>>({});
+  const submittingLockRef = useRef<boolean>(false);
+  const pendingExpiredDraftSubmitRef = useRef<boolean>(false);
+  const executeFinalSubmitRef = useRef<(autoByTimeout?: boolean) => Promise<void>>(async () => {});
 
   // Result & per-student anti-cheat exam variant state
   const [submission, setSubmission] = useState<HomeworkSubmission | null>(null);
+  const [autoSubmittedByTimeout, setAutoSubmittedByTimeout] = useState<boolean>(false);
   const [resultFilter, setResultFilter] = useState<'all' | 'correct' | 'wrong'>('all');
   const [assignedVariantCode, setAssignedVariantCode] = useState<string>('');
   const [assignedVariantLabel, setAssignedVariantLabel] = useState<string>('');
   const [assignedShuffleSeed, setAssignedShuffleSeed] = useState<number>(0);
+
+  const getDraftStorageKey = (id: string) => `smartboard_hw_draft_${id}`;
+
+  const clearDraftStorage = (id?: string) => {
+    if (!id) return;
+    try {
+      localStorage.removeItem(getDraftStorageKey(id));
+    } catch {}
+  };
+
+  const persistDraftStorage = (
+    targetAssignment: HomeworkAssignment,
+    nextAnswers: Record<string, any>,
+    overrides?: {
+      studentName?: string;
+      studentClassName?: string;
+      studentRosterId?: string;
+      variantCode?: string;
+      variantLabel?: string;
+      shuffleSeed?: number;
+      startedAtIso?: string;
+    }
+  ) => {
+    if (isTeacherPreview) return;
+    try {
+      localStorage.setItem(
+        getDraftStorageKey(targetAssignment.id),
+        JSON.stringify({
+          assignmentId: targetAssignment.id,
+          studentName: overrides?.studentName ?? studentName,
+          studentClassName: overrides?.studentClassName ?? studentClassName,
+          studentRosterId: overrides?.studentRosterId ?? selectedRosterStudent?.id ?? '',
+          variantCode: overrides?.variantCode ?? assignedVariantCode,
+          variantLabel: overrides?.variantLabel ?? assignedVariantLabel,
+          shuffleSeed: overrides?.shuffleSeed ?? assignedShuffleSeed,
+          startedAtIso: overrides?.startedAtIso ?? startedAtIso,
+          sessionStartMs: sessionStartMsRef.current,
+          answersMap: nextAnswers,
+          questionStats: questionStatsRef.current,
+          activityLog: activityLogRef.current.slice(-200),
+        })
+      );
+    } catch {}
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -119,6 +168,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         if (data.mode === 'class' && data.className) {
           setStudentClassName(data.className);
         }
+
+        let restoredResult = false;
         // Check saved receipt if retake disallowed
         if (!data.allowRetake && !isTeacherPreview) {
           try {
@@ -134,10 +185,52 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                   setAssignedShuffleSeed(parsed.shuffleSeed);
                 }
                 setPhase('result');
+                restoredResult = true;
               }
             }
           } catch {}
         }
+
+        // Restore in-progress draft if student reloaded or timed out offline/closed tab
+        if (!restoredResult && !isTeacherPreview) {
+          try {
+            const rawDraft = localStorage.getItem(getDraftStorageKey(data.id));
+            if (rawDraft) {
+              const draft = JSON.parse(rawDraft);
+              if (draft && draft.assignmentId === data.id && draft.studentName && draft.sessionStartMs) {
+                const draftAnswers =
+                  draft.answersMap && typeof draft.answersMap === 'object' ? draft.answersMap : {};
+                setStudentName(draft.studentName);
+                if (draft.studentClassName) setStudentClassName(draft.studentClassName);
+                if (draft.studentRosterId && Array.isArray(data.classRoster)) {
+                  const foundSt = data.classRoster.find((st) => st.id === draft.studentRosterId);
+                  if (foundSt) setSelectedRosterStudent(foundSt);
+                }
+                if (draft.variantCode) setAssignedVariantCode(draft.variantCode);
+                if (draft.variantLabel) setAssignedVariantLabel(draft.variantLabel);
+                if (typeof draft.shuffleSeed === 'number') setAssignedShuffleSeed(draft.shuffleSeed);
+                if (draft.startedAtIso) setStartedAtIso(draft.startedAtIso);
+                sessionStartMsRef.current = Number(draft.sessionStartMs) || Date.now();
+                activeQuestionStartMsRef.current = Date.now();
+                answersMapRef.current = draftAnswers;
+                setAnswersMap(draftAnswers);
+                if (draft.questionStats && typeof draft.questionStats === 'object') {
+                  questionStatsRef.current = draft.questionStats;
+                }
+                if (Array.isArray(draft.activityLog)) {
+                  activityLogRef.current = draft.activityLog;
+                }
+                const elapsedMs = Date.now() - sessionStartMsRef.current;
+                setElapsedSeconds(Math.max(0, Math.floor(elapsedMs / 1000)));
+                if (data.durationMinutes > 0 && elapsedMs >= data.durationMinutes * 60 * 1000) {
+                  pendingExpiredDraftSubmitRef.current = true;
+                }
+                setPhase('taking');
+              }
+            }
+          } catch {}
+        }
+
         setLoading(false);
       })
       .catch((err) => {
@@ -226,18 +319,27 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     });
   };
 
-  // Timer tick during taking phase
+  // Timer tick during taking phase (uses live executeFinalSubmitRef so latest answersMapRef is always graded)
   useEffect(() => {
     if (phase !== 'taking' || !assignment) return;
-    const timer = setInterval(() => {
+
+    if (pendingExpiredDraftSubmitRef.current) {
+      pendingExpiredDraftSubmitRef.current = false;
+      executeFinalSubmitRef.current(true);
+      return;
+    }
+
+    const checkAndTick = () => {
       const secs = Math.max(0, Math.floor((Date.now() - sessionStartMsRef.current) / 1000));
       setElapsedSeconds(secs);
 
       if (assignment.durationMinutes > 0 && secs >= assignment.durationMinutes * 60) {
         clearInterval(timer);
-        executeFinalSubmit(true);
+        executeFinalSubmitRef.current(true);
       }
-    }, 1000);
+    };
+
+    const timer = setInterval(checkAndTick, 1000);
     return () => clearInterval(timer);
   }, [phase, assignment]);
 
@@ -281,18 +383,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       pickedVariant.shuffleSeed
     );
 
-    setStudentName(resolvedName);
     const nowIso = new Date().toISOString();
-    setStartedAtIso(nowIso);
-    sessionStartMsRef.current = Date.now();
-    activeQuestionStartMsRef.current = Date.now();
-    activeFocusIdxRef.current = 0;
-    setElapsedSeconds(0);
-    setCurrentIdx(0);
-    setShowOnlyUnanswered(false);
-    setAnswersMap({});
-    questionStatsRef.current = {};
-    activityLogRef.current = [
+    const initialLog: HomeworkActivityEvent[] = [
       {
         timestamp: nowIso,
         elapsedSeconds: 0,
@@ -304,13 +396,36 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         })`,
       },
     ];
+    setStudentName(resolvedName);
+    setStartedAtIso(nowIso);
+    sessionStartMsRef.current = Date.now();
+    activeQuestionStartMsRef.current = Date.now();
+    activeFocusIdxRef.current = 0;
+    setElapsedSeconds(0);
+    setCurrentIdx(0);
+    setShowOnlyUnanswered(false);
+    setAutoSubmittedByTimeout(false);
+    answersMapRef.current = {};
+    setAnswersMap({});
+    questionStatsRef.current = {};
+    activityLogRef.current = initialLog;
+    clearDraftStorage(assignment.id);
+    persistDraftStorage(assignment, {}, {
+      studentName: resolvedName,
+      studentClassName: studentClassName || assignment.className,
+      studentRosterId: selectedRosterStudent?.id || '',
+      variantCode: pickedVariant.variantCode,
+      variantLabel: pickedVariant.variantLabel,
+      shuffleSeed: pickedVariant.shuffleSeed,
+      startedAtIso: nowIso,
+    });
     setPhase('taking');
   };
 
   const handleSelectChoiceOption = (q: QuizQuestion, idx: number, optionKey: string) => {
     handleActivateQuestion(idx);
     const qId = q.id || `q_${idx + 1}`;
-    const prevVal = answersMap[qId];
+    const prevVal = answersMapRef.current[qId];
     const prevStat = questionStatsRef.current[qId] || { timeSpentSeconds: 0, changeCount: 0 };
 
     if (prevVal && prevVal !== optionKey) {
@@ -332,7 +447,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       appendActivity('answer', `Chọn đáp án Câu ${idx + 1}: ${optionKey}`, idx);
     }
 
-    setAnswersMap((prev) => ({ ...prev, [qId]: optionKey }));
+    const nextAnswers = { ...answersMapRef.current, [qId]: optionKey };
+    answersMapRef.current = nextAnswers;
+    setAnswersMap(nextAnswers);
+    if (assignment) persistDraftStorage(assignment, nextAnswers);
   };
 
   const handleSelectTrueFalse = (
@@ -343,7 +461,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   ) => {
     handleActivateQuestion(idx);
     const qId = q.id || `q_${idx + 1}`;
-    const prevObj = typeof answersMap[qId] === 'object' && answersMap[qId] !== null ? answersMap[qId] : {};
+    const currentAns = answersMapRef.current[qId];
+    const prevObj = typeof currentAns === 'object' && currentAns !== null ? currentAns : {};
     const prevChoice = prevObj[subLabel];
     const prevStat = questionStatsRef.current[qId] || { timeSpentSeconds: 0, changeCount: 0 };
 
@@ -370,31 +489,41 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       );
     }
 
-    setAnswersMap((prev) => ({
-      ...prev,
+    const nextAnswers = {
+      ...answersMapRef.current,
       [qId]: { ...prevObj, [subLabel]: choice },
-    }));
+    };
+    answersMapRef.current = nextAnswers;
+    setAnswersMap(nextAnswers);
+    if (assignment) persistDraftStorage(assignment, nextAnswers);
   };
 
   const handleTextAnswerChange = (q: QuizQuestion, idx: number, value: string) => {
     handleActivateQuestion(idx);
     const qId = q.id || `q_${idx + 1}`;
     const prevStat = questionStatsRef.current[qId] || { timeSpentSeconds: 0, changeCount: 0 };
-    if (!answersMap[qId] && value.trim()) {
+    if (!answersMapRef.current[qId] && value.trim()) {
       appendActivity('answer', `Nhập câu trả lời Câu ${idx + 1}`, idx);
     }
     questionStatsRef.current[qId] = {
       ...prevStat,
       answeredAt: new Date().toISOString(),
     };
-    setAnswersMap((prev) => ({ ...prev, [qId]: value }));
+    const nextAnswers = { ...answersMapRef.current, [qId]: value };
+    answersMapRef.current = nextAnswers;
+    setAnswersMap(nextAnswers);
+    if (assignment) persistDraftStorage(assignment, nextAnswers);
   };
 
   const executeFinalSubmit = async (autoByTimeout = false) => {
-    if (!assignment || isSubmitting) return;
+    if (!assignment || submittingLockRef.current) return;
+    submittingLockRef.current = true;
     setShowSubmitConfirm(false);
     setSubmitError('');
     setIsSubmitting(true);
+    if (autoByTimeout) {
+      setAutoSubmittedByTimeout(true);
+    }
 
     try {
       flushCurrentQuestionDwellTime(activeFocusIdxRef.current);
@@ -406,6 +535,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         Math.round((Date.now() - sessionStartMsRef.current) / 1000)
       );
 
+      const liveAnswersMap = answersMapRef.current;
+
       const savedSub = await submitHomeworkAttempt({
         assignment,
         studentName: studentName || 'Học sinh',
@@ -415,13 +546,14 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         variantCode: resolvedExam?.variantCode || assignedVariantCode,
         variantLabel: resolvedExam?.variantLabel || assignedVariantLabel,
         shuffleSeed: resolvedExam?.shuffleSeed ?? assignedShuffleSeed,
-        answersMap,
+        answersMap: liveAnswersMap,
         processStats: questionStatsRef.current,
         activityLog: activityLogRef.current,
         startedAt: startedAtIso || new Date().toISOString(),
         totalTimeSeconds: totalSecs,
       });
 
+      clearDraftStorage(assignment.id);
       setSubmission(savedSub);
       setPhase('result');
 
@@ -453,9 +585,12 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         );
       }
     } finally {
+      submittingLockRef.current = false;
       setIsSubmitting(false);
     }
   };
+
+  executeFinalSubmitRef.current = executeFinalSubmit;
 
   const handleViewLocalReceiptFallback = () => {
     if (!assignment) return;
@@ -464,6 +599,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       if (savedReceipt) {
         const parsed = JSON.parse(savedReceipt) as HomeworkSubmission;
         if (parsed && parsed.assignmentId === assignment.id) {
+          clearDraftStorage(assignment.id);
           setSubmitError('');
           setSubmission(parsed);
           setPhase('result');
@@ -474,8 +610,11 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
   const handleRetry = () => {
     if (!assignment?.allowRetake) return;
+    clearDraftStorage(assignment.id);
     setSubmission(null);
+    setAutoSubmittedByTimeout(false);
     setPhase('intro');
+    answersMapRef.current = {};
     setAnswersMap({});
     activeFocusIdxRef.current = 0;
     setCurrentIdx(0);
@@ -728,6 +867,11 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   /* PHASE 3: POST-SUBMISSION SCORE, RIGHT/WRONG BREAKDOWN & DETAILED EXPLANATIONS */
   if (phase === 'result' && submission) {
     const details = submission.questionDetails || [];
+    const wasAutoSubmittedByTimeout =
+      autoSubmittedByTimeout ||
+      (submission.activityLog || []).some(
+        (ev) => ev.type === 'submit' && String(ev.detail || '').toLowerCase().includes('hết thời gian')
+      );
     const displayedDetails = details.filter((d) => {
       if (resultFilter === 'correct') return d.isCorrect;
       if (resultFilter === 'wrong') return !d.isCorrect;
@@ -783,11 +927,16 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           {/* Sticky Summary & Result Quick-Jump Sidebar (Desktop Right / Mobile Top) */}
           <aside className="w-full lg:w-80 xl:w-96 lg:order-2 lg:sticky lg:top-[76px] shrink-0 space-y-4">
             <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-4">
-              <div className="p-5 rounded-2xl bg-slate-900 text-white text-center space-y-1">
+              <div className="p-5 rounded-2xl bg-slate-900 text-white text-center space-y-1.5">
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 text-[11px] font-black">
                   <Award className="w-3.5 h-3.5" />
-                  <span>ĐÃ HOÀN THÀNH</span>
+                  <span>{wasAutoSubmittedByTimeout ? 'HẾT GIỜ · TỰ ĐỘNG NỘP & CHẤM' : 'ĐÃ HOÀN THÀNH'}</span>
                 </div>
+                {wasAutoSubmittedByTimeout && (
+                  <p className="text-[11px] text-amber-200 leading-snug px-1">
+                    Hết thời gian làm bài — Hệ thống đã tự động nộp và chấm điểm toàn bộ câu em đã làm.
+                  </p>
+                )}
                 <div className="text-4xl font-black text-emerald-400 tabular-nums pt-1">
                   {submission.totalScore.toFixed(1)}
                   <span className="text-lg text-slate-400 font-bold"> / 10</span>
@@ -1203,6 +1352,18 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           );
         })}
       </div>
+
+      {/* Timeout Auto-Submit Banner */}
+      {timeRemaining === 0 && (
+        <div className="w-full px-4 sm:px-6 lg:px-8 pt-3">
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 flex items-center gap-2.5 text-xs sm:text-sm font-bold shadow-xs">
+            <Clock className="w-5 h-5 text-amber-600 shrink-0" />
+            <span>
+              Đã hết thời gian làm bài! Hệ thống đang tự động nộp và chấm điểm toàn bộ {answeredCount}/{questions.length} câu em đã làm...
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Inline Submission Retry Banner (replaces blocking browser alert) */}
       {submitError && (

@@ -182,8 +182,15 @@ export function normalizeEnglishTeachingPackage(raw: any): EnglishTeachingPackag
           type: ex?.type === 'short_answer' ? 'short_answer' : 'mcq',
           difficulty: String(ex?.difficulty || 'Core'),
           questionEn: norm(ex?.questionEn || ''),
+          questionVi: ex?.questionVi ? norm(ex.questionVi) : undefined,
           optionsEn: Array.isArray(ex?.optionsEn)
             ? ex.optionsEn.map((o: any, oi: number) => ({
+                key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                text: norm(o?.text || ''),
+              }))
+            : undefined,
+          optionsVi: Array.isArray(ex?.optionsVi)
+            ? ex.optionsVi.map((o: any, oi: number) => ({
                 key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
                 text: norm(o?.text || ''),
               }))
@@ -651,7 +658,15 @@ export function createSampleDispersionPackage(teacherName?: string): EnglishTeac
         difficulty: 'Foundation',
         questionEn:
           'Given a grouped frequency table starting at $[10; 20)$ (freq 5), $[20; 30)$ (freq 12), $[30; 40)$ (freq 8), and ending at $[40; 50)$ (freq 3). What is the Range ($R$) of this grouped data?',
+        questionVi:
+          'Cho bảng tần số ghép nhóm bắt đầu từ $[10; 20)$ (tần số 5), $[20; 30)$ (tần số 12), $[30; 40)$ (tần số 8) và kết thúc ở $[40; 50)$ (tần số 3). Khoảng biến thiên ($R$) của mẫu số liệu ghép nhóm này bằng bao nhiêu?',
         optionsEn: [
+          { key: 'A', text: '$R = 30$' },
+          { key: 'B', text: '$R = 40$' },
+          { key: 'C', text: '$R = 50$' },
+          { key: 'D', text: '$R = 10$' },
+        ],
+        optionsVi: [
           { key: 'A', text: '$R = 30$' },
           { key: 'B', text: '$R = 40$' },
           { key: 'C', text: '$R = 50$' },
@@ -668,7 +683,15 @@ export function createSampleDispersionPackage(teacherName?: string): EnglishTeac
         difficulty: 'Core',
         questionEn:
           'If the sample Variance of students’ heights (measured in cm) is $s^2 = 25\\text{ cm}^2$, what is the Standard Deviation ($s$)?',
+        questionVi:
+          'Nếu phương sai mẫu của chiều cao học sinh (đo bằng cm) là $s^2 = 25\\text{ cm}^2$, thì độ lệch chuẩn ($s$) bằng bao nhiêu?',
         optionsEn: [
+          { key: 'A', text: '$s = 5\\text{ cm}$' },
+          { key: 'B', text: '$s = 12.5\\text{ cm}$' },
+          { key: 'C', text: '$s = 50\\text{ cm}$' },
+          { key: 'D', text: '$s = 625\\text{ cm}$' },
+        ],
+        optionsVi: [
           { key: 'A', text: '$s = 5\\text{ cm}$' },
           { key: 'B', text: '$s = 12.5\\text{ cm}$' },
           { key: 'C', text: '$s = 50\\text{ cm}$' },
@@ -685,11 +708,19 @@ export function createSampleDispersionPackage(teacherName?: string): EnglishTeac
         difficulty: 'Core',
         questionEn:
           'Which measure of dispersion is LEAST affected when an unusually large outlier is added to the top interval?',
+        questionVi:
+          'Số đặc trưng đo mức độ phân tán nào ÍT bị ảnh hưởng nhất khi thêm một giá trị ngoại lai rất lớn vào nhóm cuối cùng?',
         optionsEn: [
           { key: 'A', text: 'Range ($R$)' },
           { key: 'B', text: 'Interquartile Range ($\\Delta_Q$)' },
           { key: 'C', text: 'Maximum value ($a_{k+1}$)' },
           { key: 'D', text: 'Variance ($s^2$)' },
+        ],
+        optionsVi: [
+          { key: 'A', text: 'Khoảng biến thiên ($R$)' },
+          { key: 'B', text: 'Khoảng tứ phân vị ($\\Delta_Q$)' },
+          { key: 'C', text: 'Giá trị lớn nhất ($a_{k+1}$)' },
+          { key: 'D', text: 'Phương sai ($s^2$)' },
         ],
         correctAnswer: 'B',
         explanationEn: 'The Interquartile Range ($\\Delta_Q = Q_3 - Q_1$) measures only the middle 50% of the data, making it resistant to extreme outliers.',
@@ -702,6 +733,8 @@ export function createSampleDispersionPackage(teacherName?: string): EnglishTeac
         difficulty: 'Extension',
         questionEn:
           'Find the midpoint ($c_2$) of the second interval $[14; 22)$ in a grouped frequency table.',
+        questionVi:
+          'Tìm giá trị đại diện ($c_2$) của nhóm thứ hai $[14; 22)$ trong bảng tần số ghép nhóm.',
         correctAnswer: '18',
         explanationEn: 'The midpoint is the average of the interval endpoints: $c_2 = \\frac{14 + 22}{2} = 18$.',
         explanationVi: 'Giá trị đại diện của nhóm $[14; 22)$ là trung bình cộng hai đầu mút: $c_2 = \\frac{14 + 22}{2} = 18$.',
@@ -1006,8 +1039,15 @@ export async function generateMoreEnglishExercisesAI(params: {
       type: ex?.type === 'short_answer' ? 'short_answer' : 'mcq',
       difficulty: String(ex?.difficulty || 'Core'),
       questionEn: normalizeAllMathInText(String(ex?.questionEn || '')),
+      questionVi: ex?.questionVi ? normalizeAllMathInText(String(ex.questionVi)) : undefined,
       optionsEn: Array.isArray(ex?.optionsEn)
         ? ex.optionsEn.map((o: any, oi: number) => ({
+            key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+            text: normalizeAllMathInText(String(o?.text || '')),
+          }))
+        : undefined,
+      optionsVi: Array.isArray(ex?.optionsVi)
+        ? ex.optionsVi.map((o: any, oi: number) => ({
             key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
             text: normalizeAllMathInText(String(o?.text || '')),
           }))
@@ -1038,6 +1078,25 @@ function fieldNeedsEnNormalization(enVal?: string, viVal?: string): boolean {
   return false;
 }
 
+const PURE_MATH_OR_NUMBER_RE = /^\s*(\$\$?[^$]+\$\$?|[-+]?\d+(?:[.,]\d+)?%?)\s*$/;
+
+export function packageNeedsExerciseViTranslation(pkg?: EnglishTeachingPackage | null): boolean {
+  if (!pkg || !Array.isArray(pkg.interactiveExercises)) return false;
+  return pkg.interactiveExercises.some((ex) => {
+    if (ex.questionEn && !String(ex.questionVi || '').trim()) return true;
+    if (ex.type === 'mcq' && Array.isArray(ex.optionsEn)) {
+      const hasTranslatableOptMissingVi = ex.optionsEn.some((o, oi) => {
+        const text = String(o?.text || '').trim();
+        if (!text || PURE_MATH_OR_NUMBER_RE.test(text)) return false;
+        const matchedVi = ex.optionsVi?.find((vo) => vo.key === o.key)?.text || ex.optionsVi?.[oi]?.text || '';
+        return !String(matchedVi).trim();
+      });
+      if (hasTranslatableOptMissingVi) return true;
+    }
+    return false;
+  });
+}
+
 export function packageNeedsSubtitleNormalization(pkg?: EnglishTeachingPackage | null): boolean {
   if (!pkg) return false;
   const hasMissingExampleVi = (pkg.vocabulary || []).some(
@@ -1061,6 +1120,7 @@ export function packageNeedsSubtitleNormalization(pkg?: EnglishTeachingPackage |
         return true;
       }
     }
+    if (packageNeedsExerciseViTranslation(pkg)) return true;
   }
   return hasMissingExampleVi;
 }

@@ -1,5 +1,11 @@
-import { WhiteboardTool, StrokePoint } from '../types';
+import { WhiteboardTool, StrokePoint, GraphFunctionSeries, CalculusGraphConfig } from '../types';
 import { compileMathExpression } from './mathExpressionParser';
+import {
+  computeCalculusMetrics,
+  findCurveIntersections,
+  formatBoundLabel,
+  parseBoundExpression,
+} from './calculusUtils';
 
 export interface GraphBounds {
   minX: number;
@@ -20,9 +26,40 @@ export interface GraphRenderOptions {
   graphOffsetY?: number;
   graphScale?: number;
   customEquation?: string;
+  extraEquations?: GraphFunctionSeries[];
+  calculusConfig?: CalculusGraphConfig;
   hatchPattern?: boolean;
   fillColor?: string;
+  axisColor?: string;
 }
+
+export const TEMPLATE_TOOL_EQUATIONS: Partial<Record<WhiteboardTool, string>> = {
+  func_linear: 'y = 0.5x + 1',
+  func_quadratic_up: 'y = x^2 - 2x - 1',
+  func_quadratic_down: 'y = -x^2 + 2x + 1',
+  func_cubic_2extrema_pos: 'y = x^3 - 3x',
+  func_cubic_2extrema_neg: 'y = -x^3 + 3x',
+  func_cubic_noextrema_pos: 'y = 0.4x^3 + 0.8x',
+  func_cubic_noextrema_neg: 'y = -0.4x^3 - 0.8x',
+  func_cubic_inflection_pos: 'y = 0.35x^3',
+  func_cubic_inflection_neg: 'y = -0.35x^3',
+  func_biquadratic_3extrema_pos: 'y = 0.5x^4 - 2x^2 + 1',
+  func_biquadratic_3extrema_neg: 'y = -0.5x^4 + 2x^2 - 1',
+  func_biquadratic_1extremum_pos: 'y = 0.35x^4 + 0.7x^2 + 0.5',
+  func_biquadratic_1extremum_neg: 'y = -0.35x^4 - 0.7x^2 - 0.5',
+  func_rational_pos: 'y = (x - 1)/(x + 1)',
+  func_rational_neg: 'y = (2x - 1)/(x - 1)',
+  func_rational_pos_right: 'y = (x - 2)/(x - 1)',
+  func_rational_neg_left: 'y = (-x + 1)/(x + 1)',
+  func_frac21: 'y = (x^2 - x + 1)/(x - 1)',
+  func_frac21_neg_slope: 'y = (-x^2 + 2x - 2)/(x - 1)',
+  func_frac21_noextrema_pos: 'y = (x^2 - x - 1)/(x - 1)',
+  func_frac21_noextrema_neg: 'y = (-x^2 - x + 1)/(x + 1)',
+  func_exp_pos: 'y = 2^x',
+  func_exp_neg: 'y = 0.5^x',
+  func_log_pos: 'y = log2(x)',
+  func_log_neg: 'y = -log2(x)',
+};
 
 export function isFunctionGraphTool(tool: WhiteboardTool): boolean {
   return [
@@ -733,8 +770,8 @@ function drawStandardMathBanner(
   if (fracMatch) {
     isFrac = true;
     bannerH = 40;
-    numStr = fracMatch[1].replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
-    denStr = fracMatch[2].replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
+    numStr = fracMatch[1].replace(/\babs\s*\(([^()]+)\)/gi, '|$1|').replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
+    denStr = fracMatch[2].replace(/\babs\s*\(([^()]+)\)/gi, '|$1|').replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
     ctx.font = 'bold 11.5px "Cambria", "Times New Roman", serif';
     wNum = ctx.measureText(numStr).width;
     wDen = ctx.measureText(denStr).width;
@@ -742,12 +779,12 @@ function drawStandardMathBanner(
     formulaW = wPrefix + wBar;
   } else if (sqrtMatch) {
     isSqrt = true;
-    rootStr = sqrtMatch[1].replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
+    rootStr = sqrtMatch[1].replace(/\babs\s*\(([^()]+)\)/gi, '|$1|').replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
     ctx.font = 'bold 12.5px "Cambria", "Times New Roman", serif';
     const wRoot = ctx.measureText(rootStr).width;
     formulaW = wPrefix + 14 + wRoot;
   } else {
-    standardStr = bodyStr.replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
+    standardStr = bodyStr.replace(/\babs\s*\(([^()]+)\)/gi, '|$1|').replace(/\^2/g, '²').replace(/\^3/g, '³').replace(/\^4/g, '⁴').trim();
     ctx.font = 'bold 12.5px "Cambria", "Times New Roman", serif';
     formulaW = wPrefix + ctx.measureText(standardStr).width;
   }
@@ -858,6 +895,7 @@ function plotAnalyticalFunction(
 
   ctx.beginPath();
   let isPenDown = false;
+  let prevPy: number | null = null;
 
   for (let px = xMinPx; px <= xMaxPx; px += stepPx) {
     const xMath = (px - originX) / uX;
@@ -892,6 +930,15 @@ function plotAnalyticalFunction(
 
     const py = originY - yMath * uY;
 
+    // Break across vertical asymptote jumps even if discontinuity wasn't explicitly listed
+    if (isPenDown && prevPy !== null && Math.abs(py - prevPy) > (clampBottom - clampTop) * 0.65) {
+      ctx.stroke();
+      ctx.beginPath();
+      isPenDown = false;
+      prevPy = py;
+      continue;
+    }
+
     // Clamp inside viewport
     if (py < clampTop - 10 || py > clampBottom + 10) {
       if (isPenDown) {
@@ -900,6 +947,7 @@ function plotAnalyticalFunction(
         ctx.beginPath();
         isPenDown = false;
       }
+      prevPy = null;
       continue;
     }
 
@@ -909,6 +957,7 @@ function plotAnalyticalFunction(
     } else {
       ctx.lineTo(px, py);
     }
+    prevPy = py;
   }
 
   if (isPenDown) {
@@ -916,6 +965,672 @@ function plotAnalyticalFunction(
   }
 
   ctx.restore();
+}
+
+function drawMultiFormulaLegendBanner(
+  ctx: CanvasRenderingContext2D,
+  items: Array<{ equation: string; color: string; prefix?: string }>,
+  cx: number,
+  bottom: number,
+  width: number,
+  left: number,
+  right: number
+) {
+  if (!items || items.length === 0) return;
+  ctx.save();
+  ctx.font = 'bold 12px "Cambria", "Times New Roman", serif';
+  const rowH = 19;
+  const paddingX = 12;
+  const paddingY = 6;
+  const formattedRows = items.map((it, idx) => {
+    const clean = (it.equation || '')
+      .trim()
+      .replace(/\babs\s*\(([^()]+)\)/gi, '|$1|')
+      .replace(/\^2/g, '²')
+      .replace(/\^3/g, '³')
+      .replace(/\^4/g, '⁴')
+      .replace(/\bsqrt\s*\(/gi, '√(');
+    const hasEq = clean.includes('=');
+    const labelPrefix = it.prefix || (items.length > 1 ? `(${idx + 1}) ` : '');
+    const text = hasEq ? `${labelPrefix}${clean}` : `${labelPrefix}y = ${clean}`;
+    return { text, color: it.color };
+  });
+
+  const maxTextW = formattedRows.reduce((m, r) => Math.max(m, ctx.measureText(r.text).width), 80);
+  const bannerW = Math.min(width - 16, Math.max(150, maxTextW + paddingX * 2 + 22));
+  const bannerH = paddingY * 2 + formattedRows.length * rowH;
+  const bannerY = bottom - bannerH + 4;
+  const bannerX = Math.max(left + 6, Math.min(right - bannerW - 6, cx - bannerW / 2));
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  formattedRows.forEach((row, idx) => {
+    const ry = bannerY + paddingY + idx * rowH + 13;
+    // Swatch line
+    ctx.strokeStyle = row.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(bannerX + 10, ry - 4);
+    ctx.lineTo(bannerX + 24, ry - 4);
+    ctx.stroke();
+
+    ctx.fillStyle = row.color;
+    ctx.font = 'bold 12px "Cambria", "Times New Roman", serif';
+    ctx.fillText(row.text, bannerX + 30, ry, bannerW - 40);
+  });
+
+  ctx.restore();
+}
+
+function drawCalculusResultBanner(
+  ctx: CanvasRenderingContext2D,
+  line1: string,
+  line2: string | null,
+  cx: number,
+  bottom: number,
+  width: number,
+  left: number,
+  right: number,
+  accentColor: string = '#38bdf8'
+) {
+  ctx.save();
+  ctx.font = 'bold 12px "Cambria", "Times New Roman", serif';
+  const w1 = ctx.measureText(line1).width;
+  const w2 = line2 ? ctx.measureText(line2).width : 0;
+  const bannerW = Math.min(width - 14, Math.max(150, Math.max(w1, w2) + 24));
+  const bannerH = line2 ? 40 : 26;
+  const bannerY = bottom - bannerH + 6;
+  const bannerX = Math.max(left + 6, Math.min(right - bannerW - 6, cx - bannerW / 2));
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#facc15';
+  ctx.textAlign = 'center';
+  ctx.fillText(line1, bannerX + bannerW / 2, bannerY + 16, bannerW - 14);
+  if (line2) {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 11.5px "Cambria", "Times New Roman", serif';
+    ctx.fillText(line2, bannerX + bannerW / 2, bannerY + 33, bannerW - 14);
+  }
+  ctx.restore();
+}
+
+function drawCalculusGraph(
+  ctx: CanvasRenderingContext2D,
+  config: CalculusGraphConfig,
+  bounds: GraphBounds,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+  color: string,
+  size: number,
+  gScale: number,
+  gOffsetX: number,
+  gOffsetY: number,
+  neutralAxisColor: string,
+  showGrid: boolean,
+  hatchFallback?: boolean,
+  fillFallback?: string
+) {
+  const { width, height, cx, cy } = bounds;
+  const metrics = computeCalculusMetrics(config);
+  const c1 = compileMathExpression(config.fn1 || 'x^2');
+  const hasSecond = Boolean(config.hasFn2 && config.fn2 && config.fn2.trim());
+  const c2 = hasSecond ? compileMathExpression(config.fn2 || '0') : null;
+
+  const aVal = parseBoundExpression(config.aExpr ?? config.a, config.a);
+  const bVal = parseBoundExpression(config.bExpr ?? config.b, config.b);
+  const lo = Math.min(aVal, bVal);
+  const hi = Math.max(aVal, bVal);
+  const spanX = Math.max(0.5, hi - lo);
+  const aLbl = formatBoundLabel(lo, config.aExpr);
+  const bLbl = formatBoundLabel(hi, config.bExpr);
+
+  const curve1Color = config.curve1Color || color || '#38bdf8';
+  const curve2Color = config.curve2Color || '#facc15';
+  const fillCol = config.fillColor || fillFallback || 'rgba(56, 189, 248, 0.28)';
+  const useHatch = config.hatchPattern ?? hatchFallback ?? true;
+
+  if (config.mode === 'area') {
+    // Auto-compute viewport around [lo, hi] and vertical extent
+    let yMin = 0;
+    let yMax = 1;
+    const sampleN = 60;
+    const padDomain = spanX * 0.35;
+    const dMin = Math.min(0, lo - padDomain);
+    const dMax = Math.max(0.5, hi + padDomain);
+    for (let i = 0; i <= sampleN; i++) {
+      const xv = lo + (i / sampleN) * spanX;
+      const y1 = c1.fn(xv);
+      if (Number.isFinite(y1) && Math.abs(y1) < 80) {
+        yMin = Math.min(yMin, y1);
+        yMax = Math.max(yMax, y1);
+      }
+      if (c2) {
+        const y2 = c2.fn(xv);
+        if (Number.isFinite(y2) && Math.abs(y2) < 80) {
+          yMin = Math.min(yMin, y2);
+          yMax = Math.max(yMax, y2);
+        }
+      }
+    }
+    const ySpan = Math.max(1.5, yMax - yMin);
+    const plotW = Math.max(120, right - left - 24);
+    const plotH = Math.max(100, bottom - top - 56);
+    const unitX = Math.min(80, Math.max(16, (plotW / Math.max(2, dMax - dMin)) * gScale));
+    const unitY = Math.min(80, Math.max(14, (plotH / (ySpan * 1.35)) * gScale));
+
+    const midDomainX = (dMin + dMax) / 2;
+    const midRangeY = (yMin + yMax) / 2;
+    const originX = cx - midDomainX * unitX + gOffsetX;
+    const originY = cy - 10 + midRangeY * unitY + gOffsetY;
+
+    drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.4, showGrid, 'x', 'y', unitY);
+
+    const xMinMath = (left - originX) / unitX;
+    const xMaxMath = (right - originX) / unitX;
+
+    // 1. Shaded & Hatched Bounded Region between f1 and f2 (or Ox) on [lo, hi]
+    if (!c1.error && (!c2 || !c2.error)) {
+      ctx.save();
+      ctx.beginPath();
+      const steps = 80;
+      for (let i = 0; i <= steps; i++) {
+        const xv = lo + (i / steps) * spanX;
+        const y1 = c1.fn(xv);
+        const safeY = Number.isFinite(y1) ? y1 : 0;
+        const px = originX + xv * unitX;
+        const py = Math.max(top, Math.min(bottom, originY - safeY * unitY));
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      for (let i = steps; i >= 0; i--) {
+        const xv = lo + (i / steps) * spanX;
+        const y2 = c2 ? c2.fn(xv) : 0;
+        const safeY = Number.isFinite(y2) ? y2 : 0;
+        const px = originX + xv * unitX;
+        const py = Math.max(top, Math.min(bottom, originY - safeY * unitY));
+        ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fillCol;
+      ctx.fill();
+
+      if (useHatch) {
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([]);
+        const aPx = originX + lo * unitX;
+        const bPx = originX + hi * unitX;
+        for (let hx = aPx - height; hx <= bPx + height; hx += 8) {
+          ctx.beginPath();
+          ctx.moveTo(hx, bottom + 10);
+          ctx.lineTo(hx + height + 20, top - 10);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. Plot Curves
+    if (!c1.error) {
+      plotAnalyticalFunction(ctx, c1.fn, xMinMath, xMaxMath, originX, originY, unitX, top, bottom, curve1Color, size, [], unitY);
+    }
+    if (c2 && !c2.error) {
+      plotAnalyticalFunction(ctx, c2.fn, xMinMath, xMaxMath, originX, originY, unitX, top, bottom, curve2Color, Math.max(2, size * 0.9), [], unitY);
+    }
+
+    // 3. Dashed boundary lines x = a, x = b + intersections
+    const aPx = originX + lo * unitX;
+    const bPx = originX + hi * unitX;
+    const y1A = Number.isFinite(c1.fn(lo)) ? c1.fn(lo) : 0;
+    const y2A = c2 && Number.isFinite(c2.fn(lo)) ? c2.fn(lo) : 0;
+    const y1B = Number.isFinite(c1.fn(hi)) ? c1.fn(hi) : 0;
+    const y2B = c2 && Number.isFinite(c2.fn(hi)) ? c2.fn(hi) : 0;
+
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(aPx, Math.max(top, Math.min(bottom, originY - Math.min(0, y1A, y2A) * unitY)));
+    ctx.lineTo(aPx, Math.max(top, Math.min(bottom, originY - Math.max(0, y1A, y2A) * unitY)));
+    ctx.moveTo(bPx, Math.max(top, Math.min(bottom, originY - Math.min(0, y1B, y2B) * unitY)));
+    ctx.lineTo(bPx, Math.max(top, Math.min(bottom, originY - Math.max(0, y1B, y2B) * unitY)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold italic 12px "Cambria", serif';
+    if (Math.abs(lo) > 0.05) ctx.fillText(aLbl, aPx - 6, originY + 15);
+    if (Math.abs(hi) > 0.05) ctx.fillText(bLbl, bPx - 6, originY + 15);
+
+    // Label S inside shaded region
+    const midX = (lo + hi) / 2;
+    const midYVal = ((Number.isFinite(c1.fn(midX)) ? c1.fn(midX) : 0) + (c2 && Number.isFinite(c2.fn(midX)) ? c2.fn(midX) : 0)) / 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px "Cambria", serif';
+    ctx.fillText('S', originX + midX * unitX - 5, Math.max(top + 18, Math.min(bottom - 48, originY - midYVal * unitY + 5)));
+
+    // Highlight intersection dots
+    if (metrics.valid && metrics.intersections.length > 0) {
+      metrics.intersections.slice(0, 6).forEach((rx) => {
+        const ry = c1.fn(rx);
+        if (!Number.isFinite(ry)) return;
+        const px = originX + rx * unitX;
+        const py = originY - ry * unitY;
+        if (px >= left && px <= right && py >= top && py <= bottom) {
+          ctx.fillStyle = '#f43f5e';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      });
+    }
+    ctx.restore();
+
+    const f1Label = c1.displayFormula.replace(/^(y|f\(x\))\s*=\s*/i, '');
+    const f2Label = c2 ? c2.displayFormula.replace(/^(y|f\(x\)|g\(x\))\s*=\s*/i, '') : null;
+    const line1 = f2Label
+      ? `S = ∫[${aLbl}→${bLbl}] |(${f1Label}) - (${f2Label})| dx`
+      : `S = ∫[${aLbl}→${bLbl}] |${f1Label}| dx`;
+    const line2 = metrics.valid ? `Kết quả: S = ${metrics.displayValue}` : (metrics.error || null);
+    drawCalculusResultBanner(ctx, line1, line2, cx, bottom, width, left, right, curve1Color);
+    return;
+  }
+
+  if (config.mode === 'solid_cross_section') {
+    // 3D Oblique Projection of General Solid with Cross-Section S(x) along [a, b]
+    const shape = config.crossSectionShape || 'square';
+    let maxH = 1;
+    for (let i = 0; i <= 50; i++) {
+      const xv = lo + (i / 50) * spanX;
+      const raw = Math.abs(c1.fn(xv));
+      const h = shape === 'custom_area' ? Math.sqrt(Math.max(0, raw)) : raw;
+      if (Number.isFinite(h) && h < 50) maxH = Math.max(maxH, h);
+    }
+
+    const availW = Math.max(140, width - 85);
+    const availH = Math.max(100, height - 95);
+    const uX = Math.min(72, Math.max(22, (availW * 0.56 / Math.max(1.2, spanX)) * gScale));
+    const uH = Math.min(68, Math.max(16, (availH * 0.45 / Math.max(1, maxH)) * gScale));
+
+    // Oblique depth unit vector (Oz going back-right-up)
+    const depthAngle = Math.PI / 5; // 36 deg
+    const zScale = 0.52;
+    const zx = Math.cos(depthAngle) * zScale;
+    const zy = -Math.sin(depthAngle) * zScale;
+
+    const originX = left + width * 0.14 - Math.min(0, lo) * uX + gOffsetX;
+    const originY = cy + height * 0.14 + gOffsetY;
+
+    const project3D = (x: number, y: number, z: number) => ({
+      px: originX + x * uX + z * uH * zx,
+      py: originY - y * uH + z * uH * zy,
+    });
+
+    // Draw 3D Axes Ox, Oy, Oz
+    ctx.save();
+    ctx.strokeStyle = neutralAxisColor;
+    ctx.fillStyle = neutralAxisColor;
+    ctx.lineWidth = 1.5;
+
+    // Ox
+    const oxStart = project3D(Math.min(-0.4, lo - 0.35 * spanX), 0, 0);
+    const oxEnd = project3D(hi + 0.45 * spanX, 0, 0);
+    ctx.beginPath();
+    ctx.moveTo(oxStart.px, oxStart.py);
+    ctx.lineTo(oxEnd.px, oxEnd.py);
+    ctx.stroke();
+
+    // Oy
+    const oyEnd = project3D(0, maxH * 1.25, 0);
+    ctx.beginPath();
+    ctx.moveTo(originX, originY + 14);
+    ctx.lineTo(oyEnd.px, oyEnd.py);
+    ctx.stroke();
+
+    // Oz
+    const ozEnd = project3D(0, 0, maxH * 1.35);
+    ctx.beginPath();
+    ctx.moveTo(originX - zx * 14, originY - zy * 14);
+    ctx.lineTo(ozEnd.px, ozEnd.py);
+    ctx.stroke();
+
+    ctx.font = 'italic 12px "Cambria", serif';
+    ctx.fillText('x', oxEnd.px - 10, oxEnd.py + 15);
+    ctx.fillText('y', oyEnd.px - 14, oyEnd.py + 6);
+    ctx.fillText('z', ozEnd.px + 4, ozEnd.py - 2);
+    ctx.fillText('O', originX - 14, originY + 14);
+
+    // Helper: cross-section ring points at coordinate x (centered or anchored cleanly on Ox)
+    const getSectionPoints = (x: number): Array<{ px: number; py: number }> => {
+      const raw = c1.fn(x);
+      const h = Number.isFinite(raw)
+        ? Math.min(maxH * 1.4, shape === 'custom_area' ? Math.sqrt(Math.max(0, raw)) : Math.abs(raw))
+        : 0;
+      if (shape === 'square' || shape === 'custom_area') {
+        // Square side h: base along z in [-h/2, h/2], height y in [0, h]
+        return [
+          project3D(x, 0, -h / 2),
+          project3D(x, 0, h / 2),
+          project3D(x, h, h / 2),
+          project3D(x, h, -h / 2),
+        ];
+      }
+      if (shape === 'equilateral_triangle') {
+        const triH = (Math.sqrt(3) / 2) * h;
+        return [
+          project3D(x, 0, -h / 2),
+          project3D(x, 0, h / 2),
+          project3D(x, triH, 0),
+        ];
+      }
+      // semicircle: diameter h along z in [-h/2, h/2], arc height r = h/2 along y
+      const r = h / 2;
+      const pts: Array<{ px: number; py: number }> = [];
+      const arcSegs = 12;
+      for (let k = 0; k <= arcSegs; k++) {
+        const ang = (k / arcSegs) * Math.PI;
+        pts.push(project3D(x, r * Math.sin(ang), -r * Math.cos(ang)));
+      }
+      return pts;
+    };
+
+    const slices = 26;
+    const rings: Array<Array<{ px: number; py: number }>> = [];
+    for (let i = 0; i <= slices; i++) {
+      const xv = lo + (i / slices) * spanX;
+      rings.push(getSectionPoints(xv));
+    }
+
+    // Fill extruded solid surface panels
+    const faceFill = fillCol;
+    for (let i = 0; i < slices; i++) {
+      const r0 = rings[i];
+      const r1 = rings[i + 1];
+      const m = r0.length;
+      for (let k = 0; k < m; k++) {
+        const kn = (k + 1) % m;
+        ctx.beginPath();
+        ctx.moveTo(r0[k].px, r0[k].py);
+        ctx.lineTo(r1[k].px, r1[k].py);
+        ctx.lineTo(r1[kn].px, r1[kn].py);
+        ctx.lineTo(r0[kn].px, r0[kn].py);
+        ctx.closePath();
+        ctx.fillStyle = faceFill;
+        ctx.fill();
+      }
+    }
+
+    // End cap a (back-left) & end cap b (front-right)
+    const drawPoly = (pts: Array<{ px: number; py: number }>, fillS: string, strokeS: string, lw = 1.4, dashed = false) => {
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.px, p.py) : ctx.lineTo(p.px, p.py)));
+      ctx.closePath();
+      ctx.fillStyle = fillS;
+      ctx.fill();
+      ctx.strokeStyle = strokeS;
+      ctx.lineWidth = lw;
+      ctx.setLineDash(dashed ? [4, 3] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+
+    drawPoly(rings[0], 'rgba(56, 189, 248, 0.18)', '#38bdf8', 1.3, true);
+    drawPoly(rings[rings.length - 1], 'rgba(56, 189, 248, 0.28)', curve1Color, 1.8, false);
+
+    // Silhouette longitudinal edges
+    const vertCount = rings[0].length;
+    const edgeIndices = shape === 'semicircle' ? [0, Math.floor(vertCount / 2), vertCount - 1] : Array.from({ length: vertCount }, (_, idx) => idx);
+    edgeIndices.forEach((vIdx, idx) => {
+      ctx.beginPath();
+      rings.forEach((ring, ri) => {
+        const p = ring[vIdx];
+        if (ri === 0) ctx.moveTo(p.px, p.py);
+        else ctx.lineTo(p.px, p.py);
+      });
+      const isBackEdge = vIdx === 1 && (shape === 'square' || shape === 'equilateral_triangle' || shape === 'custom_area');
+      ctx.strokeStyle = idx === 0 || !isBackEdge ? curve1Color : 'rgba(148, 163, 184, 0.6)';
+      ctx.lineWidth = isBackEdge ? 1.1 : Math.max(1.8, size * 0.85);
+      ctx.setLineDash(isBackEdge ? [4, 3] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    // Highlighted representative cross-section slice S(x0)
+    const sliceX = Math.max(lo, Math.min(hi, config.sliceX ?? (lo + hi) / 2));
+    const slicePts = getSectionPoints(sliceX);
+    drawPoly(slicePts, 'rgba(244, 63, 94, 0.45)', '#fb7185', 2.0, false);
+
+    const sliceLabelAnchor = project3D(sliceX, maxH * 0.65, 0);
+    ctx.fillStyle = '#fda4af';
+    ctx.font = 'bold italic 12px "Cambria", serif';
+    ctx.fillText('S(x)', sliceLabelAnchor.px + 6, sliceLabelAnchor.py - 4);
+
+    // Bound markers a, b on Ox
+    const pa = project3D(lo, 0, 0);
+    const pb = project3D(hi, 0, 0);
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold italic 12px "Cambria", serif';
+    ctx.fillText(`x=${aLbl}`, pa.px - 10, pa.py + 16);
+    ctx.fillText(`x=${bLbl}`, pb.px - 10, pb.py + 16);
+    ctx.restore();
+
+    const shapeLabel =
+      shape === 'equilateral_triangle'
+        ? 'Thiết diện Δ đều'
+        : shape === 'semicircle'
+        ? 'Thiết diện ½ tròn'
+        : shape === 'custom_area'
+        ? 'Thiết diện S(x)'
+        : 'Thiết diện hình vuông';
+    const line1 = `${shapeLabel} • V = ∫[${aLbl}→${bLbl}] S(x) dx`;
+    const line2 = metrics.valid ? `Thể tích: V = ${metrics.displayValue}` : (metrics.error || null);
+    drawCalculusResultBanner(ctx, line1, line2, cx, bottom, width, left, right, curve1Color);
+    return;
+  }
+
+  // mode === 'solid_revolution' (around Ox, optional inner washer curve g(x))
+  let maxR = 1;
+  for (let i = 0; i <= 60; i++) {
+    const xv = lo + (i / 60) * spanX;
+    const r1 = Math.abs(c1.fn(xv));
+    if (Number.isFinite(r1) && r1 < 50) maxR = Math.max(maxR, r1);
+    if (c2) {
+      const r2 = Math.abs(c2.fn(xv));
+      if (Number.isFinite(r2) && r2 < 50) maxR = Math.max(maxR, r2);
+    }
+  }
+
+  const dMin = Math.min(-0.4, lo - spanX * 0.25);
+  const dMax = Math.max(0.6, hi + spanX * 0.32);
+  const plotW = Math.max(120, right - left - 24);
+  const plotH = Math.max(100, bottom - top - 56);
+  const unitX = Math.min(80, Math.max(16, (plotW / Math.max(2, dMax - dMin)) * gScale));
+  const unitY = Math.min(72, Math.max(14, (plotH / (maxR * 2.45)) * gScale));
+
+  const midDom = (dMin + dMax) / 2;
+  const originX = cx - midDom * unitX + gOffsetX;
+  const originY = cy - 6 + gOffsetY;
+
+  drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.4, showGrid, 'x', 'y', unitY);
+
+  const aPx = originX + lo * unitX;
+  const bPx = originX + hi * unitX;
+  const getOuterR = (x: number) => {
+    const v1 = Math.abs(c1.fn(x));
+    const v2 = c2 ? Math.abs(c2.fn(x)) : 0;
+    const m = Math.max(Number.isFinite(v1) ? v1 : 0, Number.isFinite(v2) ? v2 : 0);
+    return Math.min(maxR * 1.4, m);
+  };
+  const getInnerR = (x: number) => {
+    if (!c2) return 0;
+    const v1 = Math.abs(c1.fn(x));
+    const v2 = Math.abs(c2.fn(x));
+    const m = Math.min(Number.isFinite(v1) ? v1 : 0, Number.isFinite(v2) ? v2 : 0);
+    return Math.min(maxR * 1.4, m);
+  };
+
+  const rOuterA = getOuterR(lo) * unitY;
+  const rOuterB = getOuterR(hi) * unitY;
+  const steps = 48;
+
+  ctx.save();
+  // 1. Shaded 3D Body of Revolution (outer envelope)
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const xv = lo + (i / steps) * spanX;
+    const px = originX + xv * unitX;
+    const py = originY - getOuterR(xv) * unitY;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.ellipse(bPx, originY, Math.max(2, rOuterB * 0.28), Math.max(1, rOuterB), 0, -Math.PI / 2, Math.PI / 2, false);
+  for (let i = steps; i >= 0; i--) {
+    const xv = lo + (i / steps) * spanX;
+    ctx.lineTo(originX + xv * unitX, originY + getOuterR(xv) * unitY);
+  }
+  ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), Math.max(1, rOuterA), 0, Math.PI / 2, -Math.PI / 2, false);
+  ctx.closePath();
+
+  const maxRPx = maxR * unitY;
+  const grad = ctx.createLinearGradient(aPx, originY - maxRPx, aPx, originY + maxRPx);
+  grad.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
+  grad.addColorStop(0.45, 'rgba(250, 204, 21, 0.18)');
+  grad.addColorStop(1, 'rgba(14, 165, 233, 0.44)');
+  ctx.fillStyle = config.fillColor || grad;
+  ctx.fill();
+
+  ctx.strokeStyle = curve1Color;
+  ctx.lineWidth = Math.max(2, size * 0.9);
+  ctx.stroke();
+
+  // Inner bore shading if hollow/washer (2 curves)
+  if (c2) {
+    const rInnerA = getInnerR(lo) * unitY;
+    const rInnerB = getInnerR(hi) * unitY;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const xv = lo + (i / steps) * spanX;
+      const px = originX + xv * unitX;
+      const py = originY - getInnerR(xv) * unitY;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.ellipse(bPx, originY, Math.max(1, rInnerB * 0.28), Math.max(1, rInnerB), 0, -Math.PI / 2, Math.PI / 2, false);
+    for (let i = steps; i >= 0; i--) {
+      const xv = lo + (i / steps) * spanX;
+      ctx.lineTo(originX + xv * unitX, originY + getInnerR(xv) * unitY);
+    }
+    ctx.ellipse(aPx, originY, Math.max(1, rInnerA * 0.28), Math.max(1, rInnerA), 0, Math.PI / 2, -Math.PI / 2, false);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.fill();
+    ctx.strokeStyle = curve2Color;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = curve2Color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(bPx, originY, Math.max(1, rInnerB * 0.28), Math.max(1, rInnerB), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 2. Representative disk/washer slice dx at sliceX
+  const sliceX = Math.max(lo, Math.min(hi, config.sliceX ?? lo + spanX * 0.55));
+  const slicePx = originX + sliceX * unitX;
+  const rSliceOuter = getOuterR(sliceX) * unitY;
+  const rSliceInner = getInnerR(sliceX) * unitY;
+
+  ctx.beginPath();
+  ctx.ellipse(slicePx, originY, Math.max(3, rSliceOuter * 0.26), Math.max(2, rSliceOuter), 0, 0, Math.PI * 2);
+  if (c2 && rSliceInner > 1) {
+    ctx.ellipse(slicePx, originY, Math.max(1.5, rSliceInner * 0.26), Math.max(1, rSliceInner), 0, 0, Math.PI * 2, true);
+  }
+  ctx.fillStyle = 'rgba(244, 63, 94, 0.42)';
+  ctx.fill('evenodd');
+  ctx.strokeStyle = '#fb7185';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Radius line on slice
+  ctx.setLineDash([3, 2]);
+  ctx.beginPath();
+  ctx.moveTo(slicePx, originY);
+  ctx.lineTo(slicePx, originY - rSliceOuter);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 3. End ellipses (a: dashed back + solid front, b: full solid)
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.3;
+  if (rOuterA > 2) {
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), rOuterA, 0, Math.PI / 2, -Math.PI / 2, false);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), rOuterA, 0, -Math.PI / 2, Math.PI / 2, false);
+    ctx.stroke();
+  }
+  if (rOuterB > 2) {
+    ctx.beginPath();
+    ctx.ellipse(bPx, originY, Math.max(2, rOuterB * 0.28), rOuterB, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 4. 360-degree rotation arrow near right end of Ox
+  const rotXPx = Math.min(right - 22, bPx + 26);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(rotXPx, originY, 12, -Math.PI * 0.75, Math.PI * 0.85);
+  ctx.stroke();
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.moveTo(rotXPx + 8, originY + 13);
+  ctx.lineTo(rotXPx + 1, originY + 6);
+  ctx.lineTo(rotXPx + 13, originY + 5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.font = 'bold 10px sans-serif';
+  ctx.fillText('360°', rotXPx - 12, originY - 15);
+
+  ctx.font = 'bold italic 12px "Cambria", serif';
+  if (Math.abs(lo) > 0.05) ctx.fillText(aLbl, aPx - 5, originY + 16);
+  if (Math.abs(hi) > 0.05) ctx.fillText(bLbl, bPx - 5, originY + 16);
+  ctx.restore();
+
+  const f1Label = c1.displayFormula.replace(/^(y|f\(x\))\s*=\s*/i, '');
+  const f2Label = c2 ? c2.displayFormula.replace(/^(y|f\(x\)|g\(x\))\s*=\s*/i, '') : null;
+  const line1 = f2Label
+    ? `V = π∫[${aLbl}→${bLbl}] |(${f1Label})² - (${f2Label})²| dx`
+    : `V = π∫[${aLbl}→${bLbl}] (${f1Label})² dx`;
+  const line2 = metrics.valid ? `Thể tích: V = ${metrics.displayValue}` : (metrics.error || null);
+  drawCalculusResultBanner(ctx, line1, line2, cx, bottom, width, left, right, curve1Color);
 }
 
 /**
@@ -936,6 +1651,8 @@ export function drawFunctionGraph(
   const gOffsetX = options?.graphOffsetX ?? 0;
   const gOffsetY = options?.graphOffsetY ?? 0;
   const gScale = options?.graphScale ?? 1;
+  const neutralAxisColor = options?.axisColor || '#e2e8f0';
+  const visibleExtraEquations = (options?.extraEquations || []).filter((e) => e.visible !== false && e.equation.trim().length > 0);
 
   const b = getGraphBounds(points, effectiveScale);
   const { minX, maxX, minY, maxY, width, height, cx, cy } = b;
@@ -961,12 +1678,43 @@ export function drawFunctionGraph(
   ctx.rect(minX, minY, width, height);
   ctx.clip(); // Clip everything to the bounding box so panned graphs don't bleed out
 
+  // If custom calculusConfig is attached, render directly via drawCalculusGraph
+  if (options?.calculusConfig) {
+    drawCalculusGraph(
+      ctx,
+      options.calculusConfig,
+      b,
+      left,
+      right,
+      top,
+      bottom,
+      color,
+      size,
+      gScale,
+      gOffsetX,
+      gOffsetY,
+      neutralAxisColor,
+      showGrid,
+      options.hatchPattern,
+      options.fillColor
+    );
+    ctx.restore();
+    return;
+  }
+
+  let sharedOriginX: number | null = null;
+  let sharedOriginY: number | null = null;
+  let sharedUnitX: number = unitPx;
+  let sharedUnitY: number = unitPx;
+  let primaryTemplateFn: ((x: number) => number) | null = null;
+  let singleBannerAlreadyDrawn = false;
+
   switch (tool) {
     case 'func_linear': {
       // 1. Hàm Bậc Nhất: y = 0.5x + 1
       const originX = graphOriginX - width * 0.08;
       const originY = graphOriginY + height * 0.1;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       // Function: y = 0.5x + 1
       const fn = (x: number) => 0.5 * x + 1;
@@ -1000,7 +1748,7 @@ export function drawFunctionGraph(
       // Đỉnh I(1, -2). Trục đối xứng x = 1
       const originX = graphOriginX - width * 0.05;
       const originY = graphOriginY - height * 0.05;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       // Trục đối xứng x = 1 (nét đứt)
       const axisX = originX + 1 * unitPx;
@@ -1046,7 +1794,7 @@ export function drawFunctionGraph(
       // Đỉnh I(1, 2). Trục đối xứng x = 1
       const originX = graphOriginX - width * 0.05;
       const originY = graphOriginY + height * 0.12;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       // Trục đối xứng x = 1 (nét đứt)
       const axisX = originX + 1 * unitPx;
@@ -1093,7 +1841,7 @@ export function drawFunctionGraph(
       // Cực đại: A(-1, 2). Cực tiểu: B(1, -2). Điểm uốn: U(0, 0)
       const originX = cx;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       // Function: y = x³ - 3x (dáng chữ N uốn lượn sắc sảo)
       const fn = (x: number) => x * x * x - 3 * x;
@@ -1136,7 +1884,7 @@ export function drawFunctionGraph(
       // Cực tiểu: (-1, -2). Cực đại: (1, 2). Điểm uốn: U(0, 0)
       const originX = cx;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => -x * x * x + 3 * x;
       plotAnalyticalFunction(
@@ -1176,7 +1924,7 @@ export function drawFunctionGraph(
       // y = 0.5x³ + x. Điểm uốn U(0, 0)
       const originX = cx;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => 0.4 * x * x * x + 0.8 * x;
       plotAnalyticalFunction(
@@ -1207,7 +1955,7 @@ export function drawFunctionGraph(
       // y = -0.4x³ - 0.8x
       const originX = cx;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => -0.4 * x * x * x - 0.8 * x;
       plotAnalyticalFunction(
@@ -1231,7 +1979,7 @@ export function drawFunctionGraph(
       // y = 0.3x³
       const originX = cx;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       // Tiếp tuyến ngang tại U(0, 0) (trùng Ox)
       drawAsymptote(ctx, originX - 2 * unitPx, originY, originX + 2 * unitPx, originY, "y' = 0", originX + 1.8 * unitPx, originY - 6, '#38bdf8');
@@ -1257,7 +2005,7 @@ export function drawFunctionGraph(
       // 9. Hàm Bậc 3 a < 0 có tiếp tuyến ngang tại điểm uốn
       const originX = cx;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       drawAsymptote(ctx, originX - 2 * unitPx, originY, originX + 2 * unitPx, originY, "y' = 0", originX + 1.8 * unitPx, originY - 6, '#38bdf8');
 
@@ -1283,7 +2031,7 @@ export function drawFunctionGraph(
       // Cực đại tại (0, 1). 2 Cực tiểu tại (-sqrt(2), -1) và (sqrt(2), -1)
       const originX = graphOriginX;
       const originY = graphOriginY;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => 0.5 * Math.pow(x, 4) - 2 * x * x + 1;
       plotAnalyticalFunction(
@@ -1322,7 +2070,7 @@ export function drawFunctionGraph(
       // Cực tiểu tại (0, -1). 2 Cực đại tại (-sqrt(2), 1) và (sqrt(2), 1)
       const originX = graphOriginX;
       const originY = graphOriginY;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => -0.5 * Math.pow(x, 4) + 2 * x * x - 1;
       plotAnalyticalFunction(
@@ -1360,7 +2108,7 @@ export function drawFunctionGraph(
       // Hàm trùng phương a > 0, b >= 0: y = 0.35x^4 + 0.7x^2 + 0.5 (1 cực tiểu duy nhất tại (0, 0.5))
       const originX = graphOriginX;
       const originY = graphOriginY + height * 0.1;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => 0.35 * Math.pow(x, 4) + 0.7 * x * x + 0.5;
       plotAnalyticalFunction(
@@ -1395,7 +2143,7 @@ export function drawFunctionGraph(
       // Hàm trùng phương a < 0, b <= 0: y = -0.35x^4 - 0.7x^2 - 0.5 (1 cực đại duy nhất tại (0, -0.5))
       const originX = graphOriginX;
       const originY = graphOriginY - height * 0.1;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => -0.35 * Math.pow(x, 4) - 0.7 * x * x - 0.5;
       plotAnalyticalFunction(
@@ -1433,7 +2181,7 @@ export function drawFunctionGraph(
       // Cân đối tâm đối xứng I(-1, 1) chính giữa khung hình để 2 nhánh đối xứng tuyệt đối
       const originX = graphOriginX + 1 * unitPx;
       const originY = graphOriginY + 1 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX - 1 * unitPx; // x = -1
       const tcNY = originY - 1 * unitPx; // y = 1
@@ -1486,7 +2234,7 @@ export function drawFunctionGraph(
       // Cân đối tâm đối xứng I(1, 2) chính giữa khung hình để 2 nhánh nhìn thấy trọn vẹn đối xứng nhau
       const originX = graphOriginX - 1 * unitPx;
       const originY = graphOriginY + 2 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX + 1 * unitPx; // x = 1
       const tcNY = originY - 2 * unitPx; // y = 2
@@ -1536,7 +2284,7 @@ export function drawFunctionGraph(
       // Tâm đối xứng I(1, 1)
       const originX = graphOriginX - 1 * unitPx;
       const originY = graphOriginY + 1 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX + 1 * unitPx; // x = 1
       const tcNY = originY - 1 * unitPx; // y = 1
@@ -1583,7 +2331,7 @@ export function drawFunctionGraph(
       // Tâm đối xứng I(-1, -1)
       const originX = graphOriginX + 1 * unitPx;
       const originY = graphOriginY - 1 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX - 1 * unitPx; // x = -1
       const tcNY = originY + 1 * unitPx; // y = -1
@@ -1630,7 +2378,7 @@ export function drawFunctionGraph(
       // Tâm đối xứng I(1, 1)
       const originX = graphOriginX - 1 * unitPx;
       const originY = graphOriginY + 1 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX + 1 * unitPx;
       // Tiệm cận đứng x = 1
@@ -1697,7 +2445,7 @@ export function drawFunctionGraph(
       // Tâm đối xứng I(1, 0)
       const originX = graphOriginX - 1 * unitPx;
       const originY = graphOriginY;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX + 1 * unitPx;
       drawAsymptote(ctx, tcDX, top + 5, tcDX, bottom - 5, 'x = 1', tcDX + 6, top + 18, '#38bdf8');
@@ -1763,7 +2511,7 @@ export function drawFunctionGraph(
       // Tâm đối xứng I(1, 1)
       const originX = graphOriginX - 1 * unitPx;
       const originY = graphOriginY + 1 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX + 1 * unitPx;
       drawAsymptote(ctx, tcDX, top + 5, tcDX, bottom - 5, 'x = 1', tcDX + 6, top + 18, '#38bdf8');
@@ -1821,7 +2569,7 @@ export function drawFunctionGraph(
       // Tâm đối xứng I(-1, 1)
       const originX = graphOriginX + 1 * unitPx;
       const originY = graphOriginY + 1 * unitPx;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const tcDX = originX - 1 * unitPx;
       drawAsymptote(ctx, tcDX, top + 5, tcDX, bottom - 5, 'x = -1', tcDX - 34, top + 18, '#38bdf8');
@@ -1879,7 +2627,7 @@ export function drawFunctionGraph(
       // Tiệm cận ngang: Ox (y = 0). Điểm đặc biệt: (0, 1) và (1, 2)
       const originX = graphOriginX - width * 0.12;
       const originY = graphOriginY + height * 0.18;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => Math.pow(2, x);
       plotAnalyticalFunction(
@@ -1913,7 +2661,7 @@ export function drawFunctionGraph(
       // 14. Hàm Số Mũ y = a^x (0 < a < 1, ví dụ y = (1/2)^x)
       const originX = graphOriginX + width * 0.12;
       const originY = graphOriginY + height * 0.18;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => Math.pow(0.5, x);
       plotAnalyticalFunction(
@@ -1944,7 +2692,7 @@ export function drawFunctionGraph(
       // Tiệm cận đứng: Oy (x = 0). Điểm đặc biệt: (1, 0) và (2, 1)
       const originX = graphOriginX - width * 0.2;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => (x > 0 ? Math.log2(x) : -Infinity);
       plotAnalyticalFunction(
@@ -1978,7 +2726,7 @@ export function drawFunctionGraph(
       // 16. Hàm Logarit y = log_a(x) (0 < a < 1, ví dụ y = log_0.5(x) = -log2(x))
       const originX = graphOriginX - width * 0.2;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid);
 
       const fn = (x: number) => (x > 0 ? -Math.log2(x) : Infinity);
       plotAnalyticalFunction(
@@ -2008,7 +2756,7 @@ export function drawFunctionGraph(
       // Dao động điều hoà: x = A cos(wt + phi) -> vẽ đồ thị x-t
       const originX = left + width * 0.1;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid, 't', 'x');
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 't', 'x');
       const fn = (t: number) => t >= 0 ? 3 * Math.cos(1.5 * t) : NaN;
       plotAnalyticalFunction(ctx, fn, 0, (right - originX) / unitPx, originX, originY, unitPx, top, bottom, color, size);
       
@@ -2025,7 +2773,7 @@ export function drawFunctionGraph(
       // Ném xiên: Quỹ đạo parabol y = xtan(alpha) - g x^2 / (2v0^2 cos^2 alpha)
       const originX = left + width * 0.1;
       const originY = bottom - height * 0.1;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid, 'x', 'y');
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 'x', 'y');
       
       // y = x - 0.2 x^2 (tầm xa x = 5)
       const fn = (x: number) => (x >= 0 && x <= 5) ? x - 0.2 * x * x : NaN;
@@ -2041,7 +2789,7 @@ export function drawFunctionGraph(
       // Sóng dừng (Standing Wave)
       const originX = left + width * 0.1;
       const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid, 'x', 'u');
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 'x', 'u');
       
       const k = Math.PI / 2; // lambda = 4
       const fn1 = (x: number) => x >= 0 ? 2 * Math.sin(k * x) : NaN;
@@ -2068,9 +2816,9 @@ export function drawFunctionGraph(
     case 'shape_curved_trapezoid_area': {
       // Diện tích hình thang cong giới hạn bởi y = f(x), Ox, x = a, x = b
       // Có tô sọc chéo hoặc tô màu diện tích chuẩn SGK Giải tích 12
-      const originX = left + width * 0.12;
-      const originY = bottom - height * 0.18;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid, 'x', 'y');
+      const originX = left + width * 0.12 + gOffsetX;
+      const originY = bottom - height * 0.18 + gOffsetY;
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 'x', 'y');
 
       const fn = (x: number) => -0.22 * (x - 2.2) * (x - 2.2) + 2.8;
       const a = 0.8;
@@ -2101,16 +2849,18 @@ export function drawFunctionGraph(
       ctx.fill();
 
       // Diagonal Hatch Lines (Tô sọc chéo 45 độ chuẩn SGK)
-      ctx.clip();
-      ctx.strokeStyle = options?.fillColor ? 'rgba(255, 255, 255, 0.4)' : 'rgba(56, 189, 248, 0.45)';
-      ctx.lineWidth = 1.0;
-      ctx.setLineDash([]);
-      const hatchSpacing = 8;
-      for (let hx = aPx - height; hx <= bPx + height; hx += hatchSpacing) {
-        ctx.beginPath();
-        ctx.moveTo(hx, originY + 10);
-        ctx.lineTo(hx + height + 20, originY - height - 10);
-        ctx.stroke();
+      if (options?.hatchPattern !== false) {
+        ctx.clip();
+        ctx.strokeStyle = options?.fillColor ? 'rgba(255, 255, 255, 0.4)' : 'rgba(56, 189, 248, 0.45)';
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([]);
+        const hatchSpacing = 8;
+        for (let hx = aPx - height; hx <= bPx + height; hx += hatchSpacing) {
+          ctx.beginPath();
+          ctx.moveTo(hx, originY + 10);
+          ctx.lineTo(hx + height + 20, originY - height - 10);
+          ctx.stroke();
+        }
       }
       ctx.restore();
 
@@ -2154,9 +2904,9 @@ export function drawFunctionGraph(
 
     case 'shape_solid_revolution_volume': {
       // Thể tích vật thể tròn xoay quanh trục Ox: V = π ∫[a→b] f(x)^2 dx
-      const originX = left + width * 0.12;
-      const originY = cy;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid, 'x', 'y');
+      const originX = left + width * 0.12 + gOffsetX;
+      const originY = cy + gOffsetY;
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 'x', 'y');
 
       const fn = (x: number) => 0.8 + 0.45 * Math.sin(0.85 * (x - 0.5));
       const a = 0.8;
@@ -2196,7 +2946,7 @@ export function drawFunctionGraph(
       grad.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
       grad.addColorStop(0.5, 'rgba(250, 204, 21, 0.2)');
       grad.addColorStop(1, 'rgba(14, 165, 233, 0.45)');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = options?.fillColor || grad;
       ctx.fill();
 
       // 2. Profile curves stroke
@@ -2306,7 +3056,7 @@ export function drawFunctionGraph(
         { val: -A, label: '-A' },
       ];
 
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, color, 0.35, showGrid, 't (s)', 'x (cm)', unitY, customTicksX, customTicksY);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.35, showGrid, 't (s)', 'x (cm)', unitY, customTicksX, customTicksY);
 
       const fn = (t: number) => (t >= 0 ? A * Math.cos(omega * t) : NaN);
       plotAnalyticalFunction(ctx, fn, 0, tMax, originX, originY, unitX, top, bottom, color, size, [], unitY);
@@ -2355,7 +3105,7 @@ export function drawFunctionGraph(
         { val: -vmax, label: '-v_max' },
       ];
 
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, color, 0.35, showGrid, 't (s)', 'v (cm/s)', unitY, customTicksX, customTicksY);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.35, showGrid, 't (s)', 'v (cm/s)', unitY, customTicksX, customTicksY);
 
       const fn = (t: number) => (t >= 0 ? -vmax * Math.sin(omega * t) : NaN);
       plotAnalyticalFunction(ctx, fn, 0, tMax, originX, originY, unitX, top, bottom, color, size, [], unitY);
@@ -2401,7 +3151,7 @@ export function drawFunctionGraph(
         { val: -amax, label: '-a_max' },
       ];
 
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, color, 0.35, showGrid, 't (s)', 'a (cm/s²)', unitY, customTicksX, customTicksY);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.35, showGrid, 't (s)', 'a (cm/s²)', unitY, customTicksX, customTicksY);
 
       const fn = (t: number) => (t >= 0 ? -amax * Math.cos(omega * t) : NaN);
       plotAnalyticalFunction(ctx, fn, 0, tMax, originX, originY, unitX, top, bottom, color, size, [], unitY);
@@ -2446,7 +3196,7 @@ export function drawFunctionGraph(
         { val: Wmax, label: 'W' },
       ];
 
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, color, 0.35, showGrid, 't (s)', 'W (J)', unitY, customTicksX, customTicksY);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.35, showGrid, 't (s)', 'W (J)', unitY, customTicksX, customTicksY);
 
       // Wt = Wmax * cos^2(omega * t) (Thế năng)
       const fnWt = (t: number) => (t >= 0 ? Wmax * Math.pow(Math.cos(omega * t), 2) : NaN);
@@ -2518,7 +3268,7 @@ export function drawFunctionGraph(
         { val: -A, label: '-A' },
       ];
 
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, color, 0.35, showGrid, 't (s)', 'x (cm)', unitY, customTicksX, customTicksY);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitX, neutralAxisColor, 0.35, showGrid, 't (s)', 'x (cm)', unitY, customTicksX, customTicksY);
 
       // Envelopes: +A e^(-gamma t) and -A e^(-gamma t)
       const envTop = (t: number) => (t >= 0 ? A * Math.exp(-gamma * t) : NaN);
@@ -2660,7 +3410,7 @@ export function drawFunctionGraph(
           top,
           bottom,
           unitX,
-          color,
+          neutralAxisColor,
           0.35,
           showGrid,
           labelVarX,
@@ -2669,6 +3419,14 @@ export function drawFunctionGraph(
           customTicksX,
           customTicksY
         );
+
+        sharedOriginX = originX;
+        sharedOriginY = originY;
+        sharedUnitX = unitX;
+        sharedUnitY = unitY;
+        primaryTemplateFn = periodic.isTimeVariable
+          ? (t: number) => (t >= 0 ? parsed.fn(t) : NaN)
+          : parsed.fn;
 
         // Kèm các đường gióng nét đứt tại biên +A, -A, T/2, T:
         if (showProjections) {
@@ -2761,7 +3519,10 @@ export function drawFunctionGraph(
           ctx.restore();
         }
 
-        drawStandardMathBanner(ctx, eqInput, parsed, null, cx, bottom, width, labelVarX, labelVarY, left, right);
+        if (visibleExtraEquations.length === 0) {
+          drawStandardMathBanner(ctx, eqInput, parsed, null, cx, bottom, width, labelVarX, labelVarY, left, right);
+          singleBannerAlreadyDrawn = true;
+        }
         break;
       }
 
@@ -2783,7 +3544,13 @@ export function drawFunctionGraph(
 
       const labelVarX = parsed.variableName === 't' ? 't' : 'x';
       const labelVarY = parsed.variableName === 't' ? 'x(t)' : 'y';
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, color, 0.4, showGrid, labelVarX, labelVarY);
+      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, labelVarX, labelVarY);
+
+      sharedOriginX = originX;
+      sharedOriginY = originY;
+      sharedUnitX = unitPx;
+      sharedUnitY = unitPx;
+      primaryTemplateFn = parsed.error ? null : parsed.fn;
 
       if (asymptotes) {
         if (asymptotes.tcD) {
@@ -2837,12 +3604,84 @@ export function drawFunctionGraph(
       }
 
       // NHÃN TÊN ĐỒ THỊ CHUẨN TOÁN HỌC: Hiển thị ở PHÍA DƯỚI ĐỒ THỊ (dưới cùng, không che khuất đồ thị)
-      // với dấu phân số có gạch ngang, dấu căn, số mũ, thông tin tiệm cận
-      drawStandardMathBanner(ctx, eqInput, parsed, asymptotes, cx, bottom, width, labelVarX, labelVarY, left, right);
+      if (visibleExtraEquations.length === 0) {
+        drawStandardMathBanner(ctx, eqInput, parsed, asymptotes, cx, bottom, width, labelVarX, labelVarY, left, right);
+        singleBannerAlreadyDrawn = true;
+      }
       break;
     }
     default:
       break;
+  }
+
+  // Render additional curves on the same coordinate axes when multiple functions are plotted
+  if (visibleExtraEquations.length > 0 && sharedOriginX !== null && sharedOriginY !== null) {
+    const xMinDom = (left - sharedOriginX) / sharedUnitX;
+    const xMaxDom = (right - sharedOriginX) / sharedUnitX;
+
+    const compiledExtras = visibleExtraEquations.map((series) => {
+      const comp = compileMathExpression(series.equation);
+      const asym = detectCustomFunctionAsymptotes(series.equation);
+      return { series, comp, asym };
+    });
+
+    compiledExtras.forEach(({ series, comp, asym }) => {
+      if (comp.error) return;
+      plotAnalyticalFunction(
+        ctx,
+        comp.fn,
+        xMinDom,
+        xMaxDom,
+        sharedOriginX!,
+        sharedOriginY!,
+        sharedUnitX,
+        top,
+        bottom,
+        series.color || '#facc15',
+        size,
+        asym?.discontinuities || [],
+        sharedUnitY
+      );
+    });
+
+    // Mark intersection points between primary curve and extra curves
+    if (primaryTemplateFn) {
+      compiledExtras.forEach(({ comp }) => {
+        if (comp.error) return;
+        const roots = findCurveIntersections(primaryTemplateFn!, comp.fn, xMinDom, xMaxDom, 120);
+        ctx.save();
+        roots.slice(0, 8).forEach((rx) => {
+          const ry = primaryTemplateFn!(rx);
+          if (!Number.isFinite(ry)) return;
+          const px = sharedOriginX! + rx * sharedUnitX;
+          const py = sharedOriginY! - ry * sharedUnitY;
+          if (px >= left + 6 && px <= right - 6 && py >= top + 6 && py <= bottom - 34) {
+            ctx.fillStyle = '#facc15';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        });
+        ctx.restore();
+      });
+    }
+
+    // Unified stacked formula legend at bottom
+    if (!singleBannerAlreadyDrawn) {
+      const primaryFormula = options?.customEquation?.trim() || TEMPLATE_TOOL_EQUATIONS[tool] || 'y = f(x)';
+      const legendItems = [
+        { equation: primaryFormula, color: color || '#38bdf8', prefix: '(C₁): ' },
+        ...visibleExtraEquations.map((eq, idx) => ({
+          equation: eq.equation,
+          color: eq.color || '#facc15',
+          prefix: `(C${idx + 2}): `,
+        })),
+      ];
+      drawMultiFormulaLegendBanner(ctx, legendItems, cx, bottom, width, left, right);
+    }
   }
 
   ctx.restore();

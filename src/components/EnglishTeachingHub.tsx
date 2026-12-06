@@ -44,6 +44,7 @@ import {
   EnglishTeachingPackage,
   LessonDoc,
   QuizQuestion,
+  SubjectType,
   TeacherProfile,
 } from '../types';
 import { getKnttLessonsForSubjectGrade, KNTT_CURRICULUM_2018 } from '../data/knttLessonsCatalog';
@@ -69,6 +70,7 @@ import {
   loadLocalEnglishPackages,
   loadLocalRegistrationData,
   normalizeEnglishPackageSubtitlesAI,
+  packageNeedsExerciseViTranslation,
   packageNeedsSubtitleNormalization,
   pullEnglishPackagesFromCloud,
   pullRegistrationDataFromCloud,
@@ -317,6 +319,9 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
   const [showWorksheetHints, setShowWorksheetHints] = useState<boolean>(true);
   const [showWorksheetAnswers, setShowWorksheetAnswers] = useState<boolean>(false);
   const [infographicLangMode, setInfographicLangMode] = useState<'bilingual' | 'english_only'>('bilingual');
+  const [exerciseLangMode, setExerciseLangMode] = useState<'vi_sub_en' | 'en'>(() =>
+    (activePackage.teachingLevel || 'level_1') === 'level_1' ? 'vi_sub_en' : 'en'
+  );
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const [speechPhase, setSpeechPhase] = useState<DelayedTermSpeechPhase | null>(null);
   const [spotlightState, setSpotlightState] = useState<{
@@ -391,7 +396,12 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
 
   const isLevel1 = activeLevel === 'level_1';
   const autoNormalizedIdsRef = useRef<Set<string>>(new Set());
+  const autoExerciseViKeysRef = useRef<Set<string>>(new Set());
   const [isNormalizingSubtitles, setIsNormalizingSubtitles] = useState<boolean>(false);
+
+  useEffect(() => {
+    setExerciseLangMode((activePackage.teachingLevel || 'level_1') === 'level_1' ? 'vi_sub_en' : 'en');
+  }, [activePackage.id, activePackage.teachingLevel]);
 
   const handleNormalizeSubtitlesNow = async (targetPkg: EnglishTeachingPackage, manual = false) => {
     setIsNormalizingSubtitles(true);
@@ -403,10 +413,13 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
       if (!packageNeedsSubtitleNormalization(updated)) {
         autoNormalizedIdsRef.current.add(updated.id);
       }
-      if (manual) notify('Đã chuyển toàn bộ phụ đề Mức 1 sang 100% Tiếng Anh!');
+      if (!packageNeedsExerciseViTranslation(updated)) {
+        autoExerciseViKeysRef.current.add(`${updated.id}:${updated.interactiveExercises.length}`);
+      }
+      if (manual) notify('Đã cập nhật đầy đủ Tiếng Việt và phụ đề Tiếng Anh!');
     } catch (err: any) {
       if (manual) {
-        setErrorMsg(err?.message || 'Chưa dịch được phụ đề sang Tiếng Anh. Vui lòng thử lại.');
+        setErrorMsg(err?.message || 'Chưa dịch được nội dung sang Tiếng Việt/Tiếng Anh. Vui lòng thử lại.');
       }
     } finally {
       setIsNormalizingSubtitles(false);
@@ -443,6 +456,39 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
       };
     }
   }, [activePackage, teacherId]);
+
+  useEffect(() => {
+    const exKey = `${activePackage.id}:${activePackage.interactiveExercises.length}`;
+    if (
+      subTab === 'exercises' &&
+      exerciseLangMode === 'vi_sub_en' &&
+      packageNeedsExerciseViTranslation(activePackage) &&
+      !autoExerciseViKeysRef.current.has(exKey)
+    ) {
+      autoExerciseViKeysRef.current.add(exKey);
+      let cancelled = false;
+      setIsNormalizingSubtitles(true);
+      normalizeEnglishPackageSubtitlesAI(activePackage)
+        .then(async (updated) => {
+          if (cancelled) return;
+          setActivePackage((curr) => (curr.id === updated.id ? updated : curr));
+          const saved = await saveEnglishPackage(teacherId, updated);
+          if (!cancelled) setSavedPackages(saved);
+          if (packageNeedsExerciseViTranslation(updated)) {
+            autoExerciseViKeysRef.current.delete(exKey);
+          }
+        })
+        .catch(() => {
+          autoExerciseViKeysRef.current.delete(exKey);
+        })
+        .finally(() => {
+          if (!cancelled) setIsNormalizingSubtitles(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [subTab, exerciseLangMode, activePackage, teacherId]);
 
   const handleToggleSpeak = (
     key: string,
@@ -638,26 +684,66 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
 
   const handleSendToLiveQuiz = () => {
     if (!onSendExercisesToQuiz || activePackage.interactiveExercises.length === 0) return;
-    const quizQuestions: QuizQuestion[] = activePackage.interactiveExercises.map((ex, idx) => ({
-      id: `eng_q_${Date.now()}_${idx + 1}`,
-      partType: ex.type === 'short_answer' ? 'part_3_short_answer' : 'part_1_choice',
-      question: ex.questionEn,
-      options:
+    const isViMode = exerciseLangMode === 'vi_sub_en';
+    const validSubjects: SubjectType[] = [
+      'Toán học',
+      'Vật lý',
+      'Hóa học',
+      'Sinh học',
+      'Lịch sử',
+      'Địa lý',
+      'Ngữ văn',
+      'Tiếng Anh',
+      'Tin học',
+      'Khác',
+    ];
+    const matchedSubject: SubjectType = validSubjects.includes(activePackage.subject as SubjectType)
+      ? (activePackage.subject as SubjectType)
+      : 'Khác';
+    const quizQuestions: QuizQuestion[] = activePackage.interactiveExercises.map((ex, idx) => {
+      const cleanEnQ = stripBilingualMarkers(ex.questionEn);
+      const qText =
+        isViMode && ex.questionVi
+          ? `${ex.questionVi}\n(${cleanEnQ})`
+          : ex.questionEn;
+      const opts =
         ex.type === 'mcq' && ex.optionsEn
-          ? ex.optionsEn
+          ? ex.optionsEn.map((o) => {
+              const viOpt = ex.optionsVi?.find((vo) => vo.key === o.key)?.text || '';
+              if (isViMode && viOpt) {
+                const cleanEnOpt = stripBilingualMarkers(o.text);
+                const sameText = viOpt.trim().toLowerCase() === cleanEnOpt.trim().toLowerCase();
+                return {
+                  key: o.key,
+                  text: sameText ? viOpt : `${viOpt} (${cleanEnOpt})`,
+                };
+              }
+              return o;
+            })
           : [
-              { key: 'A', text: 'Option A' },
-              { key: 'B', text: 'Option B' },
-              { key: 'C', text: 'Option C' },
-              { key: 'D', text: 'Option D' },
-            ],
-      correctAnswer: ex.correctAnswer,
-      shortAnswerKey: ex.type === 'short_answer' ? ex.correctAnswer : undefined,
-      explanation: `[EN] ${ex.explanationEn}\n\n[Giải thích Tiếng Việt] ${ex.explanationVi}`,
-      timeLimit: 45,
-      subject: 'Tiếng Anh',
-    }));
-    onSendExercisesToQuiz(quizQuestions, `${activePackage.titleEn} (CLIL Quiz)`);
+              { key: 'A', text: isViMode ? 'Phương án A' : 'Option A' },
+              { key: 'B', text: isViMode ? 'Phương án B' : 'Option B' },
+              { key: 'C', text: isViMode ? 'Phương án C' : 'Option C' },
+              { key: 'D', text: isViMode ? 'Phương án D' : 'Option D' },
+            ];
+      return {
+        id: `eng_q_${Date.now()}_${idx + 1}`,
+        partType: ex.type === 'short_answer' ? 'part_3_short_answer' : 'part_1_choice',
+        question: qText,
+        options: opts,
+        correctAnswer: ex.correctAnswer,
+        shortAnswerKey: ex.type === 'short_answer' ? ex.correctAnswer : undefined,
+        explanation: isViMode
+          ? `${ex.explanationVi}\n\n[English Solution] ${ex.explanationEn}`
+          : `[EN] ${ex.explanationEn}\n\n[Giải thích Tiếng Việt] ${ex.explanationVi}`,
+        timeLimit: 45,
+        subject: isViMode ? matchedSubject : 'Tiếng Anh',
+      };
+    });
+    const quizTitle = isViMode
+      ? `${activePackage.titleVi || activePackage.titleEn} (Song ngữ)`
+      : `${activePackage.titleEn} (CLIL Quiz)`;
+    onSendExercisesToQuiz(quizQuestions, quizTitle);
   };
 
   const runExport = async (key: string, fn: () => Promise<void> | void, doneMsg: string) => {
@@ -1002,7 +1088,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                               className={`p-1.5 rounded-lg cursor-pointer ${
                                 isSp ? 'bg-rose-600 text-white' : 'text-emerald-700 hover:bg-emerald-50'
                               }`}
-                              title={`Nghe AI đọc "${term.termEn}", nghỉ 3s rồi đọc chậm Example`}
+                              title={`Nghe AI đọc "${term.termEn}" 2 lần (cách 2s), nghỉ 3s rồi đọc chậm Example`}
                             >
                               {isSp ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                             </button>
@@ -1071,12 +1157,16 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                     const spKey = `bank_${item.id}`;
                     const isSp = speakingKey === spKey;
                     const listenLabel =
-                      isSp && speechPhase === 'waiting'
+                      isSp && speechPhase === 'repeat_waiting'
+                        ? 'Nghỉ 2s...'
+                        : isSp && speechPhase === 'term_repeat'
+                        ? 'Lần 2...'
+                        : isSp && speechPhase === 'waiting'
                         ? 'Nghỉ 3s...'
                         : isSp && speechPhase === 'example'
                         ? 'Example...'
                         : isSp
-                        ? 'Dừng'
+                        ? 'Lần 1...'
                         : 'Nghe AI';
                     return (
                       <div
@@ -1136,7 +1226,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                                 ? 'bg-rose-600 border-rose-600 text-white'
                                 : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                             }`}
-                            title={`Nghe AI đọc "${item.termEn}", nghỉ 3s rồi đọc chậm Example`}
+                            title={`Nghe AI đọc "${item.termEn}" 2 lần (cách 2s), nghỉ 3s rồi đọc chậm Example`}
                           >
                             {isSp ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                             <span>{listenLabel}</span>
@@ -1674,12 +1764,16 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                   const k = `vocab_${idx}`;
                   const isSp = speakingKey === k;
                   const listenLabel =
-                    isSp && speechPhase === 'waiting'
+                    isSp && speechPhase === 'repeat_waiting'
+                      ? 'Nghỉ 2s...'
+                      : isSp && speechPhase === 'term_repeat'
+                      ? 'Lần 2...'
+                      : isSp && speechPhase === 'waiting'
                       ? 'Nghỉ 3s...'
                       : isSp && speechPhase === 'example'
                       ? 'Example...'
                       : isSp
-                      ? 'Dừng'
+                      ? 'Lần 1...'
                       : 'Nghe AI';
                   return (
                     <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
@@ -1724,7 +1818,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                                 ? 'bg-rose-600 border-rose-600 text-white'
                                 : 'bg-white border-slate-200 text-emerald-700 hover:bg-emerald-50'
                             }`}
-                            title="Nghe AI đọc từ, nghỉ 3s rồi đọc chậm Example"
+                            title="Nghe AI đọc từ 2 lần (cách 2s), nghỉ 3s rồi đọc chậm Example"
                           >
                             {isSp ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                             <span>{listenLabel}</span>
@@ -2159,19 +2253,72 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
           </section>
         )}
 
-        {/* SUB-TAB 5: BÀI TẬP TƯƠNG TÁC BẰNG TIẾNG ANH (CÓ GIẢI THÍCH TIẾNG VIỆT KHI CẦN THIẾT) */}
-        {subTab === 'exercises' && (
+        {/* SUB-TAB 5: BÀI TẬP TƯƠNG TÁC (HỖ TRỢ TOÀN TIẾNG VIỆT + PHỤ ĐỀ TIẾNG ANH HOẶC TIẾNG ANH) */}
+        {subTab === 'exercises' && (() => {
+          const isExViMode = exerciseLangMode === 'vi_sub_en';
+          const needsExTranslation = isExViMode && packageNeedsExerciseViTranslation(activePackage);
+          const mapDifficultyVi = (diff: string) => {
+            const d = diff.trim().toLowerCase();
+            if (d === 'foundation') return 'Nhận biết';
+            if (d === 'core') return 'Thông hiểu';
+            if (d === 'extension') return 'Vận dụng';
+            return diff;
+          };
+
+          return (
           <section className="space-y-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
-                  Bài Tập Tương Tác Bằng Tiếng Anh (Có giải thích Tiếng Việt khi cần thiết)
+                  {isExViMode
+                    ? 'Bài Tập Tương Tác (Toàn Tiếng Việt · Có Phụ Đề Tiếng Anh)'
+                    : 'Bài Tập Tương Tác Bằng Tiếng Anh (Có giải thích Tiếng Việt khi cần thiết)'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Học sinh làm trực tiếp bằng Tiếng Anh, nghe đọc đề AI, kiểm tra đáp án tức thì và mở giải thích Tiếng Việt nếu gặp khó khăn.
+                  {isExViMode
+                    ? 'Hiển thị câu hỏi và đáp án hoàn toàn bằng Tiếng Việt kèm phụ đề Tiếng Anh in nghiêng bên dưới (tô màu thuật ngữ trọng tâm).'
+                    : 'Học sinh làm trực tiếp bằng Tiếng Anh, nghe đọc đề AI, kiểm tra đáp án tức thì và mở giải thích Tiếng Việt nếu gặp khó khăn.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center bg-slate-100 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setExerciseLangMode('vi_sub_en')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      isExViMode ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Toàn Tiếng Việt + Phụ đề EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExerciseLangMode('en')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      !isExViMode ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Tiếng Anh (EN)
+                  </button>
+                </div>
+
+                {needsExTranslation && (
+                  <button
+                    type="button"
+                    disabled={isNormalizingSubtitles}
+                    onClick={() => handleNormalizeSubtitlesNow(activePackage, true)}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                    title="Dịch các câu hỏi & đáp án sang Tiếng Việt"
+                  >
+                    {isNormalizingSubtitles ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Languages className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isNormalizingSubtitles ? 'Đang dịch Tiếng Việt...' : 'Dịch sang Tiếng Việt'}</span>
+                  </button>
+                )}
+
                 <div className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-black text-slate-800 tabular-nums">
                   Kết quả: {correctCount}/{checkedCount} đúng ({totalEx} câu)
                 </div>
@@ -2197,7 +2344,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                   className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   {isGeneratingMoreEx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                  <span>Tạo thêm bài tập EN</span>
+                  <span>{isExViMode ? 'Tạo thêm bài tập' : 'Tạo thêm bài tập EN'}</span>
                 </button>
 
                 {onSendExercisesToQuiz && (
@@ -2221,7 +2368,10 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                   isChecked && selectedVal.trim().toUpperCase() === ex.correctAnswer.trim().toUpperCase();
                 const showVi = Boolean(visibleViExplanations[ex.id]);
                 const spKey = `ex_en_${ex.id}`;
-                const isSp = speakingKey === spKey;
+                const spViKey = `ex_vi_${ex.id}`;
+                const isSpEn = speakingKey === spKey;
+                const isSpVi = speakingKey === spViKey;
+                const hasQuestionVi = Boolean(ex.questionVi && ex.questionVi.trim());
 
                 return (
                   <article
@@ -2231,26 +2381,51 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
                         <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-black">
-                          Question {ex.index || idx + 1}
+                          {isExViMode ? `Câu ${ex.index || idx + 1}` : `Question ${ex.index || idx + 1}`}
                         </span>
-                        <span className="text-emerald-700">{ex.difficulty}</span>
+                        <span className="text-emerald-700">
+                          {isExViMode ? mapDifficultyVi(ex.difficulty) : ex.difficulty}
+                        </span>
                         <span>·</span>
-                        <span>{ex.type === 'short_answer' ? 'Short Answer' : 'Multiple Choice'}</span>
+                        <span>
+                          {isExViMode
+                            ? ex.type === 'short_answer'
+                              ? 'Trả lời ngắn'
+                              : 'Trắc nghiệm'
+                            : ex.type === 'short_answer'
+                            ? 'Short Answer'
+                            : 'Multiple Choice'}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSpeak(spKey, ex.questionEn, true, true)}
-                          className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                            isSp
-                              ? 'bg-rose-600 border-rose-600 text-white'
-                              : 'bg-slate-50 border-slate-200 text-emerald-700 hover:bg-emerald-50'
-                          }`}
-                        >
-                          {isSp ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                          <span>{isSp ? 'Stop' : 'Listen AI'}</span>
-                        </button>
+                        {isExViMode && hasQuestionVi ? (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSpeak(spViKey, ex.questionVi || '', false, false)}
+                            className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                              isSpVi
+                                ? 'bg-rose-600 border-rose-600 text-white'
+                                : 'bg-slate-50 border-slate-200 text-emerald-700 hover:bg-emerald-50'
+                            }`}
+                          >
+                            {isSpVi ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                            <span>{isSpVi ? 'Dừng' : 'Nghe đề VI'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSpeak(spKey, ex.questionEn, true, true)}
+                            className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                              isSpEn
+                                ? 'bg-rose-600 border-rose-600 text-white'
+                                : 'bg-slate-50 border-slate-200 text-emerald-700 hover:bg-emerald-50'
+                            }`}
+                          >
+                            {isSpEn ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                            <span>{isSpEn ? 'Stop' : 'Listen AI'}</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -2264,21 +2439,73 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                           }`}
                         >
                           <Languages className="w-3.5 h-3.5" />
-                          <span>{showVi ? 'Ẩn giải thích Tiếng Việt' : 'Giải thích Tiếng Việt'}</span>
+                          <span>
+                            {isExViMode
+                              ? showVi
+                                ? 'Ẩn giải thích'
+                                : 'Giải thích chi tiết'
+                              : showVi
+                              ? 'Ẩn giải thích Tiếng Việt'
+                              : 'Giải thích Tiếng Việt'}
+                          </span>
                         </button>
                       </div>
                     </div>
 
-                    <div className="text-lg sm:text-xl font-semibold text-slate-900 leading-relaxed">
-                      <BilingualMarkedText content={ex.questionEn} />
+                    <div className="space-y-1.5">
+                      <div className="text-lg sm:text-xl font-semibold text-slate-900 leading-relaxed">
+                        {isExViMode && hasQuestionVi ? (
+                          <MathFormulaRenderer content={ex.questionVi || ''} />
+                        ) : (
+                          <BilingualMarkedText content={ex.questionEn} />
+                        )}
+                      </div>
+
+                      {isExViMode &&
+                        hasQuestionVi &&
+                        ex.questionEn &&
+                        ex.questionEn.trim().toLowerCase() !== (ex.questionVi || '').trim().toLowerCase() && (
+                          <div className="flex items-start gap-2 pt-0.5">
+                            <div className="text-sm sm:text-base italic text-slate-600 leading-relaxed flex-1">
+                              <HighlightedEnglishSubtitle
+                                content={ex.questionEn}
+                                highlightTerms={activeSuggestedTerms}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSpeak(spKey, ex.questionEn, true, true)}
+                              className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                isSpEn
+                                  ? 'bg-rose-600 border-rose-600 text-white'
+                                  : 'bg-slate-50 border-slate-200 text-emerald-700 hover:bg-emerald-50'
+                              }`}
+                              title="Nghe AI đọc phụ đề Tiếng Anh chậm"
+                            >
+                              {isSpEn ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                              <span>{isSpEn ? 'Dừng' : 'Nghe EN'}</span>
+                            </button>
+                          </div>
+                        )}
                     </div>
 
                     {ex.type === 'mcq' && ex.optionsEn ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {ex.optionsEn.map((opt) => {
+                        {ex.optionsEn.map((opt, optIdx) => {
                           const active = selectedVal === opt.key;
                           const rightOpt = isChecked && opt.key === ex.correctAnswer;
                           const wrongOpt = isChecked && active && !rightOpt;
+                          const matchedViOpt =
+                            ex.optionsVi?.find((vo) => vo.key === opt.key)?.text ||
+                            ex.optionsVi?.[optIdx]?.text ||
+                            '';
+                          const primaryOptText =
+                            isExViMode && matchedViOpt.trim() ? matchedViOpt : opt.text;
+                          const showSubOptEn =
+                            isExViMode &&
+                            Boolean(matchedViOpt.trim()) &&
+                            matchedViOpt.trim().toLowerCase() !== opt.text.trim().toLowerCase();
+
                           return (
                             <button
                               key={opt.key}
@@ -2324,8 +2551,22 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                               >
                                 {opt.key}
                               </span>
-                              <div className="text-sm font-medium">
-                                <BilingualMarkedText content={opt.text} />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-medium">
+                                  {isExViMode ? (
+                                    <MathFormulaRenderer content={primaryOptText} />
+                                  ) : (
+                                    <BilingualMarkedText content={opt.text} />
+                                  )}
+                                </div>
+                                {showSubOptEn && (
+                                  <div className="text-xs italic text-slate-500 mt-0.5 leading-snug">
+                                    <HighlightedEnglishSubtitle
+                                      content={opt.text}
+                                      highlightTerms={activeSuggestedTerms}
+                                    />
+                                  </div>
+                                )}
                               </div>
                             </button>
                           );
@@ -2337,7 +2578,9 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                           type="text"
                           value={selectedVal}
                           onChange={(e) => setUserAnswers((prev) => ({ ...prev, [ex.id]: e.target.value }))}
-                          placeholder="Enter your answer (e.g. 18)..."
+                          placeholder={
+                            isExViMode ? 'Nhập đáp án (VD: 18)...' : 'Enter your answer (e.g. 18)...'
+                          }
                           className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-sm font-bold text-slate-900 w-64 focus:outline-none focus:border-emerald-500"
                         />
                         <button
@@ -2364,7 +2607,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                           }}
                           className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"
                         >
-                          Check Answer
+                          {isExViMode ? 'Kiểm tra đáp án' : 'Check Answer'}
                         </button>
                       </div>
                     )}
@@ -2381,22 +2624,48 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                       >
                         {isChecked && (
                           <div className="font-black">
-                            {isCorrect
+                            {isExViMode
+                              ? isCorrect
+                                ? `Chính xác! Đáp án: ${ex.correctAnswer}`
+                                : `Chưa chính xác. Đáp án đúng: ${ex.correctAnswer}`
+                              : isCorrect
                               ? `Correct! Answer: ${ex.correctAnswer}`
                               : `Not quite. Correct Answer: ${ex.correctAnswer}`}
                           </div>
                         )}
-                        {isChecked && ex.explanationEn && (
-                          <div>
-                            <span className="font-bold">[English Solution] </span>
-                            <MathFormulaRenderer content={ex.explanationEn} />
-                          </div>
-                        )}
-                        {showVi && ex.explanationVi && (
-                          <div className="pt-1 border-t border-black/10 text-amber-950">
-                            <span className="font-bold">[Giải thích Tiếng Việt] </span>
-                            <MathFormulaRenderer content={ex.explanationVi} />
-                          </div>
+                        {isExViMode ? (
+                          <>
+                            {ex.explanationVi && (
+                              <div>
+                                <span className="font-bold">[Giải thích Tiếng Việt] </span>
+                                <MathFormulaRenderer content={ex.explanationVi} />
+                              </div>
+                            )}
+                            {ex.explanationEn && (
+                              <div className="pt-1 border-t border-black/10 italic text-slate-700">
+                                <span className="font-bold not-italic">[Phụ đề Tiếng Anh] </span>
+                                <HighlightedEnglishSubtitle
+                                  content={ex.explanationEn}
+                                  highlightTerms={activeSuggestedTerms}
+                                />
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {isChecked && ex.explanationEn && (
+                              <div>
+                                <span className="font-bold">[English Solution] </span>
+                                <MathFormulaRenderer content={ex.explanationEn} />
+                              </div>
+                            )}
+                            {showVi && ex.explanationVi && (
+                              <div className="pt-1 border-t border-black/10 text-amber-950">
+                                <span className="font-bold">[Giải thích Tiếng Việt] </span>
+                                <MathFormulaRenderer content={ex.explanationVi} />
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -2405,7 +2674,8 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
               })}
             </div>
           </section>
-        )}
+          );
+        })()}
 
         {/* SUB-TAB 6: BIỂU ĐĂNG KÝ & HỒ SƠ MINH CHỨNG (MẪU 35/THPTVTS) */}
         {subTab === 'registry' && (

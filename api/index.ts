@@ -552,7 +552,168 @@ function ensurePart3RoundingServerless(questionText: string, roundedWithDecimals
   return `${q}${suffix}`;
 }
 
-function normalizeServerlessQuestion(q: any, idx: number, difficulty: string, subject: string, timeLimit: number) {
+const SL_DISTINCT_TABLE_SCENARIOS: Array<{ context: string; rangeHint: string }> = [
+  { context: 'Chiều cao (cm) của học sinh khối 11', rangeHint: 'khoảng ghép nhóm dạng [150; 155), [155; 160), ...' },
+  { context: 'Thời gian tự học (phút/ngày) của học sinh', rangeHint: 'khoảng ghép nhóm dạng [30; 60), [60; 90), ...' },
+  { context: 'Cân nặng (gam) của một lô trái cây thu hoạch', rangeHint: 'khoảng ghép nhóm dạng [200; 250), [250; 300), ...' },
+  { context: 'Điểm kiểm tra giữa kỳ môn Toán của lớp', rangeHint: 'khoảng ghép nhóm dạng [2; 4), [4; 6), [6; 8), [8; 10]' },
+  { context: 'Quãng đường chạy bộ (km) trong tuần của các vận động viên', rangeHint: 'khoảng ghép nhóm dạng [5; 10), [10; 15), ...' },
+  { context: 'Tuổi thọ (giờ) của một loại bóng đèn LED', rangeHint: 'khoảng ghép nhóm dạng [1000; 1200), [1200; 1400), ...' },
+  { context: 'Lượng mưa trung bình tháng (mm) tại một trạm khí tượng', rangeHint: 'khoảng ghép nhóm dạng [50; 100), [100; 150), ...' },
+  { context: 'Thời gian chờ khám bệnh (phút) tại phòng khám', rangeHint: 'khoảng ghép nhóm dạng [0; 10), [10; 20), ...' },
+  { context: 'Doanh thu theo ngày (triệu đồng) của một cửa hàng', rangeHint: 'khoảng ghép nhóm dạng [10; 15), [15; 20), ...' },
+  { context: 'Tốc độ (km/h) của ô tô đi qua trạm kiểm soát', rangeHint: 'khoảng ghép nhóm dạng [40; 50), [50; 60), ...' },
+  { context: 'Lượng điện năng tiêu thụ (kWh) của các hộ gia đình', rangeHint: 'khoảng ghép nhóm dạng [100; 150), [150; 200), ...' },
+  { context: 'Số giờ sử dụng Internet mỗi tuần của sinh viên', rangeHint: 'khoảng ghép nhóm dạng [6; 12), [12; 18), ...' },
+  { context: 'Đường kính thân cây (cm) trong một khu rừng trồng', rangeHint: 'khoảng ghép nhóm dạng [12; 16), [16; 20), ...' },
+  { context: 'Năng suất lúa (tạ/ha) của các thửa ruộng thí nghiệm', rangeHint: 'khoảng ghép nhóm dạng [52; 56), [56; 60), ...' },
+  { context: 'Thời gian hoàn thành bài thi (phút) của thí sinh', rangeHint: 'khoảng ghép nhóm dạng [25; 35), [35; 45), ...' },
+  { context: 'Nhiệt độ buổi trưa (°C) đo được trong tháng', rangeHint: 'khoảng ghép nhóm dạng [22; 26), [26; 30), ...' },
+];
+
+interface SLPromptTableConstraints {
+  wantsTables: boolean;
+  wantsUniqueTables: boolean;
+  forbidsMidpoint: boolean;
+  subTopics: string[];
+  extraSystemInstruction: string;
+}
+
+function analyzeSLPromptTableConstraints(userPrompt: string, numQuestions: number): SLPromptTableConstraints {
+  const prompt = (userPrompt || '').trim();
+  const lower = prompt.toLowerCase();
+
+  const wantsTables =
+    /bảng|mẫu số liệu|tần số|tần suất|ghép nhóm|thống kê|tứ phân vị|khoảng biến thiên|phương sai|độ lệch chuẩn|biến thiên|xét dấu/i.test(
+      lower
+    );
+  const wantsUniqueTables =
+    /(?:mỗi câu|từng câu|các câu)[^.!?\n]*(?:bảng|số liệu)|nhiều bảng|bảng khác nhau|số liệu khác nhau/i.test(lower) ||
+    (wantsTables && numQuestions > 1);
+  const forbidsMidpoint =
+    /(?:đừng|không|bỏ|tránh|chớ|ko|khỏi)[^.!?\n]*giá trị đại diện/i.test(lower);
+
+  const subTopics: string[] = [];
+  const rawSegments = prompt
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3);
+
+  for (const seg of rawSegments) {
+    if (/^(?:mỗi câu|tất cả|đừng|không|lưu ý|yêu cầu)/i.test(seg)) continue;
+    subTopics.push(seg);
+  }
+
+  const rules: string[] = [];
+  if (prompt) {
+    rules.push(
+      `TUÂN THỦ TUYỆT ĐỐI YÊU CẦU GIÁO VIÊN: Đọc kỹ mọi mệnh lệnh khẳng định VÀ phủ định trong yêu cầu "${prompt}". Không được bỏ qua bất kỳ ràng buộc nào.`
+    );
+  }
+
+  if (wantsTables || wantsUniqueTables) {
+    rules.push(
+      `QUY TẮC BẮT BUỘC VỀ BẢNG SỐ LIỆU ("data_table"):
+- Khi câu hỏi sử dụng bảng số liệu/thống kê/ghép nhóm, BẮT BUỘC xuất đầy đủ "diagramType": "data_table" và "diagramData": { "title": "Tiêu đề bảng", "headers": ["Cột 1", "Cột 2", ...], "tableRows": [["...", "..."], ...] }.
+- KHÔNG viết lặp bảng Markdown trong "question", chỉ cần dẫn câu (ví dụ "...được cho trong bảng số liệu sau:") và đặt toàn bộ bảng vào "diagramData". Mọi số liệu trong "diagramData" PHẢI KHỚP 100% với phép tính ở "explanation" và "correctAnswer".
+- ĐA DẠNG BẢNG GIỮA CÁC CÂU: Mỗi câu hỏi PHẢI dùng một ngữ cảnh thực tế, tiêu đề cột, các khoảng lớp [a; b) và bộ tần số hoàn toàn KHÁC NHAU (tuyệt đối KHÔNG lặp lại cùng một bảng số liệu hay cùng tổng n cho nhiều câu).`
+    );
+  }
+
+  if (forbidsMidpoint) {
+    rules.push(
+      `RÀNG BUỘC CẤM ĐẶC BIỆT TỪ GIÁO VIÊN ("ĐỪNG TÍNH GIÁ TRỊ ĐẠI DIỆN"):
+- TUYỆT ĐỐI KHÔNG thêm cột "Giá trị đại diện" (hoặc $c_i$) vào bảng số liệu "diagramData.headers" và "diagramData.tableRows"! Bảng chỉ chứa các cột khoảng/nhóm và tần số (hoặc tần suất) theo yêu cầu.
+- TUYỆT ĐỐI KHÔNG ra câu hỏi yêu cầu tính hoặc tìm giá trị đại diện.`
+    );
+  }
+
+  return {
+    wantsTables,
+    wantsUniqueTables,
+    forbidsMidpoint,
+    subTopics,
+    extraSystemInstruction: rules.join('\n\n'),
+  };
+}
+
+function buildSLSlotTopicWithDiversity(
+  basePrompt: string,
+  slotIndexZeroBased: number,
+  constraints: SLPromptTableConstraints
+): string {
+  const parts: string[] = [];
+  if (constraints.subTopics.length > 1) {
+    const pickedSubTopic = constraints.subTopics[slotIndexZeroBased % constraints.subTopics.length];
+    parts.push(`Trọng tâm kiến thức: ${pickedSubTopic}`);
+  } else if (basePrompt) {
+    parts.push(basePrompt);
+  }
+
+  if (constraints.wantsUniqueTables) {
+    const scenario = SL_DISTINCT_TABLE_SCENARIOS[slotIndexZeroBased % SL_DISTINCT_TABLE_SCENARIOS.length];
+    parts.push(
+      `Ngữ cảnh & bảng số liệu RIÊNG cho câu #${slotIndexZeroBased + 1}: ${scenario.context} (${scenario.rangeHint}, tự chọn bộ tần số hợp lý khác hẳn các câu khác)`
+    );
+  } else if (basePrompt) {
+    parts.push(`câu ${slotIndexZeroBased + 1}`);
+  }
+
+  return parts.join(' | ');
+}
+
+function normalizeAndFilterSLDataTable(
+  diagramType: string | undefined,
+  diagramData: any,
+  userPrompt: string = ''
+): { diagramType?: string; diagramData?: any } {
+  if (!diagramType || !diagramData || typeof diagramData !== 'object') {
+    return { diagramType, diagramData };
+  }
+  if (diagramType !== 'data_table') {
+    return { diagramType, diagramData };
+  }
+
+  const rawHeaders: string[] = Array.isArray(diagramData.headers)
+    ? diagramData.headers.map((h: any) => String(h ?? '').trim())
+    : [];
+  const rawRows: any[] =
+    Array.isArray(diagramData.tableRows) && diagramData.tableRows.length > 0
+      ? diagramData.tableRows
+      : Array.isArray(diagramData.rows)
+        ? diagramData.rows
+        : [];
+
+  let headers = [...rawHeaders];
+  let tableRows: string[][] = rawRows.map((row) =>
+    Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []
+  );
+
+  const forbidsMidpoint =
+    /(?:đừng|không|bỏ|tránh|chớ|ko|khỏi)[^.!?\n]*giá trị đại diện/i.test(userPrompt || '');
+  if (forbidsMidpoint && headers.length > 2) {
+    const keepIndices = headers
+      .map((h, idx) => ({ h, idx }))
+      .filter(({ h }) => !/giá\s*trị\s*đại\s*diện|trung\s*điểm\s*\(?c_i\)?|^c_i$/i.test(h))
+      .map(({ idx }) => idx);
+
+    if (keepIndices.length >= 2 && keepIndices.length < headers.length) {
+      headers = keepIndices.map((idx) => headers[idx]);
+      tableRows = tableRows.map((row) => keepIndices.map((idx) => row[idx] ?? ''));
+    }
+  }
+
+  return {
+    diagramType,
+    diagramData: {
+      ...diagramData,
+      headers,
+      tableRows,
+    },
+  };
+}
+
+function normalizeServerlessQuestion(q: any, idx: number, difficulty: string, subject: string, timeLimit: number, userPrompt = '') {
   const partType = inferServerlessPartType(q);
   const isTrueFalse = partType === 'part_2_true_false';
   const isShortAnswer = partType === 'part_3_short_answer';
@@ -624,6 +785,8 @@ function normalizeServerlessQuestion(q: any, idx: number, difficulty: string, su
     rawCorrect = formatted.key;
   }
 
+  const normalizedDiagram = normalizeAndFilterSLDataTable(q.diagramType, q.diagramData, userPrompt);
+
   return {
     id: q.id || `ai_fast_q_${Date.now()}_${idx + 1}`,
     question: normalizedQuestion,
@@ -635,8 +798,8 @@ function normalizeServerlessQuestion(q: any, idx: number, difficulty: string, su
     essayRubric: q.essayRubric ? normalizeServerlessMathInText(String(q.essayRubric)) : (isEssay ? normalizeServerlessMathInText(q.explanation || 'Hướng dẫn chấm') : undefined),
     correctAnswer: rawCorrect,
     explanation: normalizeServerlessMathInText(q.explanation || 'Lời giải chi tiết theo chuẩn sư phạm.'),
-    diagramType: q.diagramType,
-    diagramData: q.diagramData,
+    diagramType: normalizedDiagram.diagramType,
+    diagramData: normalizedDiagram.diagramData,
     timeLimit: Number(q.timeLimit) || Number(timeLimit) || (isTrueFalse ? 60 : (isShortAnswer ? 45 : (isEssay ? 120 : 30))),
     difficulty: q.difficulty || difficulty,
     subject,
@@ -1074,7 +1237,8 @@ export default async function handler(req: any, res: any) {
     }
     const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
     let lastErr = '';
-    for (const model of SERVERLESS_TEXT_MODELS) {
+    const modelsOrder = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+    for (const model of modelsOrder) {
       try {
         const response = await ai.models.generateContent({
           model,
@@ -1084,10 +1248,17 @@ export default async function handler(req: any, res: any) {
               parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },
                 {
-                  text: `[VAI TRÒ]: Bạn là một GIÁO VIÊN VIỆT NAM ĐỌC VÀ CHẤM CHỮ VIẾT TAY TRÊN BẢNG LỚP HỌC.
-Dù chữ viết xấu, viết ẩu, viết vội, nét nghệch ngoạc, thiếu dấu hoặc dính nét, hãy dựa vào ngữ cảnh: ${context} để đọc và suy luận ĐÚNG 100% từ ngữ hoặc công thức toán học/tiếng Việt.
-CHỈ TRẢ VỀ DUY NHẤT VĂN BẢN ĐÃ NHẬN DIỆN, KHÔNG GIẢI THÍCH, KHÔNG NGOẶC KÉP.
-TUYỆT ĐỐI KHÔNG mở đầu bằng 'Ảnh 1:', 'Hình 1:', 'Ảnh 1', 'Image 1:', 'Trong ảnh:' hay bất kỳ tiền tố nào.`,
+                  text: `[VAI TRÒ]: Bạn là GIÁO VIÊN TOÁN & CHUYÊN GIA ĐỌC CHỮ VIẾT TAY TRÊN BẢNG LỚP HỌC VIỆT NAM.
+Ngữ cảnh: ${context}
+QUY TẮC BẮT BUỘC:
+1. BẢO TOÀN ĐÚNG SỐ DÒNG: Giáo viên viết trên bao nhiêu dòng tách biệt theo chiều dọc thì dùng \\n để xuống dòng đúng bấy nhiêu dòng. Tuyệt đối KHÔNG gộp các dòng thành 1 dòng.
+2. ĐỌC ĐỦ MỌI TỪ & KÝ HIỆU: Đọc đầy đủ tiếng Việt, ký hiệu viết tắt (TXĐ, BBT...), tên riêng, công thức toán bọc trong dấu $ đơn ($...$, không dùng $$...$$).
+3. NGOẶC VUÔNG "HOẶC" CHUẨN SGK: Dùng $\\left[ \\begin{array}{l} a \\\\ b \\end{array} \\right.$ (CHỈ có ngoặc trái, KHÔNG dùng \\begin{bmatrix}). Ngoặc nhọn "VÀ" dùng $\\begin{cases} a \\\\ b \\end{cases}$.
+4. BẢNG BIẾN THIÊN / BẢNG XÉT DẤU: Nếu ảnh có Bảng biến thiên, xuất đúng thẻ trên 1 dòng:
+[BBT]{"x":["-\\\\infty","0","\\\\frac{1}{3}","+\\\\infty"],"yPrime":["+","0","-","0","+"],"yArrows":[{"start":"-\\\\infty","end":"1","dir":"up"},{"start":"1","end":"\\\\frac{26}{27}","dir":"down"},{"start":"\\\\frac{26}{27}","end":"+\\\\infty","dir":"up"}]}[/BBT]
+Nếu là Bảng xét dấu:
+[BXD]{"x":["-\\\\infty","-2","3","+\\\\infty"],"rows":[{"label":"f'(x)","signs":["+","0","-","0","+"]}]}[/BXD]
+5. CHỈ trả về văn bản kết quả, không giải thích, không mở đầu bằng 'Ảnh 1:', 'Hình 1:'.`,
                 },
               ],
             },
@@ -1096,7 +1267,7 @@ TUYỆT ĐỐI KHÔNG mở đầu bằng 'Ảnh 1:', 'Hình 1:', 'Ảnh 1', 'Ima
             temperature: 0.1,
           }),
         });
-        let text = (response.text || '').trim().replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '');
+        let text = (response.text || '').replace(/\r\n/g, '\n').trim().replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/i, '').trim();
         text = text.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, '');
         text = text.replace(/^trong\s+(ảnh|hình|bức ảnh)\s*\d*\s*(là|hiển thị|chứa)?\s*[:\-–—]?\s*/i, '');
         text = text.replace(/^(đây là|nội dung trong ảnh là|văn bản trong ảnh là|chữ trong ảnh là)\s*[:\-–—]?\s*/i, '');
@@ -1106,13 +1277,22 @@ TUYỆT ĐỐI KHÔNG mở đầu bằng 'Ảnh 1:', 'Hình 1:', 'Ảnh 1', 'Ima
         if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith('“') && text.endsWith('”'))) {
           text = text.slice(1, -1).trim();
         }
-        return res.status(200).json({ success: true, text });
+        if (text) {
+          return res.status(200).json({ success: true, text });
+        }
       } catch (e: any) {
         lastErr = e?.message || String(e);
         if (isServerlessFatalAuthErr(lastErr)) break;
       }
     }
-    return res.status(200).json({ success: true, text: '' });
+    const isAuth = isServerlessFatalAuthErr(lastErr);
+    return res.status(isAuth ? 401 : 503).json({
+      success: false,
+      text: '',
+      error: isAuth
+        ? 'Gemini API Key không hợp lệ hoặc thiếu quyền truy cập.'
+        : 'Dịch vụ nhận diện chữ viết tay đang quá tải tạm thời, vui lòng thử lại sau giây lát.',
+    });
   }
 
   // 2. Generate Quiz (Solve-First Accuracy Pipeline)
@@ -1186,6 +1366,7 @@ Trả về JSON array thuần túy theo ĐÚNG THỨ TỰ FIELD sau:
         rawUserPrompt.toLowerCase() === 'khảo sát hàm số và đồ thị' ||
         rawUserPrompt.toLowerCase() === 'tạo đề theo ma trận đề tải lên');
     const userPrompt = isGenericDefaultPrompt ? '' : rawUserPrompt;
+    const tableConstraints = analyzeSLPromptTableConstraints(userPrompt, numQuestions);
 
     if (!ai) {
       return res.status(403).json({
@@ -1311,13 +1492,19 @@ Quy tắc:
       }
     } else if (isMatrixExplicit) {
       slots = buildDefaultBgdSlots(userPrompt || `${subject} ${grade}`);
+      if (tableConstraints.wantsUniqueTables) {
+        slots = slots.map((s, idx) => ({
+          ...s,
+          topic: `${s.topic} | ${buildSLSlotTopicWithDiversity('', idx, tableConstraints)}`,
+        }));
+      }
     } else {
       for (let i = 0; i < numQuestions; i++) {
         slots.push({
           n: i + 1,
           partType: 'part_1_choice',
           level: difficulty,
-          topic: `${userPrompt || `${subject} ${grade}`} (câu ${i + 1})`,
+          topic: buildSLSlotTopicWithDiversity(userPrompt || `${subject} ${grade}`, i, tableConstraints),
         });
       }
     }
@@ -1340,7 +1527,7 @@ QUY TRÌNH GIẢI TRƯỚC - XUẤT ĐÁP ÁN SAU (BẮT BUỘC ĐỂ ĐẢM B�
 3. VỚI CÂU PHẦN I (part_1_choice): Sau khi có đáp số ở "explanation", đặt ĐÚNG đáp số đó vào một trong 4 phương án A/B/C/D trong "options", tạo 3 phương án nhiễu hợp lý gần giống kết quả thật (không trùng lặp), rồi ĐỐI CHIẾU LẠI để ghi "correctAnswer" CHÍNH XÁC TUYỆT ĐỐI khớp với chữ cái chứa đáp số đúng (TUYỆT ĐỐI KHÔNG tự ý chọn bừa chữ cái không khớp lời giải; KHÔNG ghi "A. ", "B. " vào "text").
 4. VỚI CÂU PHẦN II (part_2_true_false): Mỗi ý a, b, c, d giải và kết luận "correct" (true/false) thật chuẩn xác; đặt "correctAnswer" khớp đúng từng ý (ví dụ "a:Đ, b:S, c:Đ, d:S").
 5. VỚI CÂU PHẦN III (part_3_short_answer - Chuẩn phiếu trả lời ngắn BGD 2025): Kết quả cuối cùng PHẢI là 1 giá trị số duy nhất (tối đa 4-5 ký tự gồm dấu trừ/dấu phẩy, ví dụ "12", "-4", "2,5", "0,87"). Nếu kết quả ra phân số thập phân vô hạn (1/3, 7/6...), chứa căn thức (\\\\sqrt{2}, \\\\sqrt{3}...), $\\\\pi$, $e$, $\\\\ln$... BẮT BUỘC ghi rõ yêu cầu làm tròn ngay cuối đề bài "question" (ví dụ: "(kết quả làm tròn đến hàng phần trăm)" hoặc "(kết quả làm tròn đến hàng phần mười)"); đồng thời "shortAnswerKey" và "correctAnswer" CHỈ ĐƯỢC chứa số thập phân đã làm tròn bằng dấu phẩy (ví dụ "0,87" hoặc "-1,33"), TUYỆT ĐỐI KHÔNG để ký hiệu LaTeX ($...$, \\\\frac, \\\\sqrt) hay phân số trong "shortAnswerKey".
-6. TOÀN BỘ CÔNG THỨC TOÁN/LÝ/HÓA DÙNG LATEX CHUẨN BỌC 100% TRONG $...$ (escape \\\\ trong JSON): phân số \\\\frac{a}{b}, căn thức \\\\sqrt{x}, mũ/chỉ số bọc ngoặc x^{n+1}, C_n^k, tích phân \\\\int_a^b, giới hạn \\\\lim_{x \\to +\\\\infty}, tập hợp \\\\mathbb{R} \\\\setminus \\\\{1\\\\}, góc \\\\widehat{ABC}, độ ^{\\\\circ}, véctơ \\\\overrightarrow{AB}, \\\\overrightarrow{a}, \\\\overrightarrow{i}, \\\\overrightarrow{j}, \\\\overrightarrow{k}. TUYỆT ĐỐI KHÔNG viết ASCII như vec(AB), frac(a,b), sqrt(x), <=, >=, oo.`;
+6. TOÀN BỘ CÔNG THỨC TOÁN/LÝ/HÓA DÙNG LATEX CHUẨN BỌC 100% TRONG $...$ (escape \\\\ trong JSON): phân số \\\\frac{a}{b}, căn thức \\\\sqrt{x}, mũ/chỉ số bọc ngoặc x^{n+1}, C_n^k, tích phân \\\\int_a^b, giới hạn \\\\lim_{x \\to +\\\\infty}, tập hợp \\\\mathbb{R} \\\\setminus \\\\{1\\\\}, góc \\\\widehat{ABC}, độ ^{\\\\circ}, véctơ \\\\overrightarrow{AB}, \\\\overrightarrow{a}, \\\\overrightarrow{i}, \\\\overrightarrow{j}, \\\\overrightarrow{k}. TUYỆT ĐỐI KHÔNG viết ASCII như vec(AB), frac(a,b), sqrt(x), <=, >=, oo.${tableConstraints.extraSystemInstruction ? `\n\n${tableConstraints.extraSystemInstruction}` : ''}`;
 
     const parseBatch = (raw: string): any[] => {
       let parsed = safeParseServerlessJsonWithLatex(raw);
@@ -1373,7 +1560,7 @@ QUY TRÌNH GIẢI TRƯỚC - XUẤT ĐÁP ÁN SAU (BẮT BUỘC ĐỂ ĐẢM B�
 ${slotSpecs}
 ${userPrompt ? `Yêu cầu chung của giáo viên: "${userPrompt}"` : ''}${compactFileContext}
 
-Chỉ trả về mảng JSON thuần túy gồm đúng ${batchSlots.length} phần tử theo ĐÚNG THỨ TỰ FIELD (giải trong "explanation" trước khi xuất "options" & "correctAnswer"):
+Chỉ trả về mảng JSON thuần túy gồm đúng ${batchSlots.length} phần tử theo ĐÚNG THỨ TỰ FIELD (giải trong "explanation" trước khi xuất "options" & "correctAnswer"; nếu câu có bảng số liệu/bảng biến thiên/bảng xét dấu thì thêm "diagramType": "data_table" | "variation_table" | "sign_table" và "diagramData"):
 - Phần I: { "slotNumber": 1, "partType": "part_1_choice", "partLabel": "Phần I. Câu trắc nghiệm nhiều phương án lựa chọn", "question": "...", "explanation": "Các bước giải chi tiết ra đáp số...", "options": [{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}], "correctAnswer": "C", "difficulty": "Nhận biết", "timeLimit": ${timeLimit} }
 - Phần II: { "slotNumber": 13, "partType": "part_2_true_false", "partLabel": "Phần II. Câu trắc nghiệm Đúng / Sai", "question": "...", "explanation": "Phân tích từng ý a, b, c, d...", "subStatements": [{"label":"a","statement":"...","correct":true},{"label":"b","statement":"...","correct":false},{"label":"c","statement":"...","correct":true},{"label":"d","statement":"...","correct":false}], "correctAnswer": "a:Đ, b:S, c:Đ, d:S", "options": [], "difficulty": "Thông hiểu", "timeLimit": 60 }
 - Phần III: { "slotNumber": 17, "partType": "part_3_short_answer", "partLabel": "Phần III. Câu trắc nghiệm trả lời ngắn", "question": "...", "explanation": "Giải chi tiết ra kết quả...", "shortAnswerKey": "2,5", "correctAnswer": "2,5", "options": [], "difficulty": "Vận dụng", "timeLimit": 45 }
@@ -1409,7 +1596,7 @@ Chỉ trả về mảng JSON thuần túy gồm đúng ${batchSlots.length} ph�
       if (parsed.length > 0) {
         const questions = balanceServerlessAnswerDistribution(
           parsed.map((q: any, idx: number) =>
-            normalizeServerlessQuestion(q, idx, difficulty, resolvedSubject, Number(timeLimit) || 30)
+            normalizeServerlessQuestion(q, idx, difficulty, resolvedSubject, Number(timeLimit) || 30, userPrompt)
           ),
           `${userPrompt || matrixFile?.fileName || resolvedGrade}_${Date.now()}`
         );
@@ -2219,7 +2406,8 @@ QUY TẮC KỸ THUẬT BẮT BUỘC:
 Topic: "${existingPackage.titleEn}" (${existingPackage.titleVi}).
 Avoid duplicating: ${JSON.stringify(existingQs)}.
 Create ${count} NEW interactive English exercises (mix of MCQ with 4 options A, B, C, D and 1 short_answer).
-Return ONLY a JSON array of ${count} objects with type, difficulty, questionEn, optionsEn, correctAnswer, explanationEn, explanationVi.`;
+Provide BOTH English and Vietnamese versions ("questionEn", "questionVi", "optionsEn", "optionsVi", "explanationEn", "explanationVi"), preserving $...$ math formulas intact.
+Return ONLY a JSON array of ${count} objects with type, difficulty, questionEn, questionVi, optionsEn, optionsVi, correctAnswer, explanationEn, explanationVi.`;
         const resp = await callModelWithFallback(morePrompt, 'You are a bilingual STEM CLIL teacher. Return valid JSON only.', 26000);
         const arr = parseJsonArrayRobust((resp.text || '').trim());
         if (arr.length === 0) {
@@ -2232,8 +2420,15 @@ Return ONLY a JSON array of ${count} objects with type, difficulty, questionEn, 
           type: ex.type === 'short_answer' ? 'short_answer' : 'mcq',
           difficulty: String(ex.difficulty || (i === 0 ? 'Foundation' : 'Core')),
           questionEn: normMath(ex.questionEn || ''),
+          questionVi: ex.questionVi ? normMath(ex.questionVi) : undefined,
           optionsEn: Array.isArray(ex.optionsEn)
             ? ex.optionsEn.map((o: any, oi: number) => ({
+                key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                text: normMath(o?.text || ''),
+              }))
+            : undefined,
+          optionsVi: Array.isArray(ex.optionsVi)
+            ? ex.optionsVi.map((o: any, oi: number) => ({
                 key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
                 text: normMath(o?.text || ''),
               }))
@@ -2266,7 +2461,7 @@ STRICT REQUIREMENTS:
 - VERBATIM TEXTBOOK FIDELITY (BẮT BUỘC TUÂN THỦ TUYỆT ĐỐI SGK KẾT NỐI TRI THỨC 2018): Every definition, theorem/law, property, symbol, unit, and formula MUST match word-for-word / accurately the official Vietnamese textbook series "Kết nối tri thức với cuộc sống" (${subject} ${grade}, GDPT 2018). Never mix conventions from other textbook series.
 - Follow SGK Kết nối tri thức (${subject} ${grade}, GDPT 2018) progression thoroughly: Khởi động -> Định nghĩa & Ký hiệu -> Định lý/Tính chất & Công thức -> Ví dụ minh họa 1 & 2 có lời giải từng bước -> Tổng kết.
 - PROGRESSIVE-DISCLOSURE FORMAT: Every item in BOTH "bulletPointsVi" and "bulletPointsEn" MUST start with a crisp Topic Heading followed by ":" (e.g., "Định nghĩa: ..." / "Definition: ...") so slides display topic headings first and reveal full textbook details when clicked.
-- Return ONLY 1 valid JSON object with fields: titleEn, titleVi, objectivesEn, objectivesVi, vocabulary (8-10 individual items with term, ipa, partOfSpeech, vietnamese, exampleSentence, exampleSentenceVi, mathNotation), classroomPhrases (5 items), lessonPlanStages (4 stages), slides (EXACTLY 6 rich slides with slideNumber, slideTitleEn, slideTitleVi, slideSubtitleEn, bulletPointsEn with 3-4 detailed "Heading: Content" bullets, bulletPointsVi matching bulletPointsEn 1-to-1, keyFormulaLatex, teacherScriptEn, vietnameseNotes, visualSpec), worksheetTasks (3 tasks), infographic (headlineEn, headlineVi, bigIdeaEn, bigIdeaVi, visualChartTitleEn, visualChartData, blocks), interactiveExercises (4 exercises with explanationEn and explanationVi).`;
+- Return ONLY 1 valid JSON object with fields: titleEn, titleVi, objectivesEn, objectivesVi, vocabulary (8-10 individual items with term, ipa, partOfSpeech, vietnamese, exampleSentence, exampleSentenceVi, mathNotation), classroomPhrases (5 items), lessonPlanStages (4 stages), slides (EXACTLY 6 rich slides with slideNumber, slideTitleEn, slideTitleVi, slideSubtitleEn, bulletPointsEn with 3-4 detailed "Heading: Content" bullets, bulletPointsVi matching bulletPointsEn 1-to-1, keyFormulaLatex, teacherScriptEn, vietnameseNotes, visualSpec), worksheetTasks (3 tasks), infographic (headlineEn, headlineVi, bigIdeaEn, bigIdeaVi, visualChartTitleEn, visualChartData, blocks), interactiveExercises (4 exercises with questionEn, questionVi, optionsEn, optionsVi, correctAnswer, explanationEn, and explanationVi).`;
 
       const resp = await callModelWithFallback(fullPrompt, 'You are a Senior Bilingual STEM Curriculum Specialist for Vietnamese high schools following SGK Kết nối tri thức (GDPT 2018). Return valid JSON with 6 detailed slides, 1-to-1 Vietnamese subtitles (bulletPointsVi), and KaTeX math in $...$.', 42000);
       const parsed = parseJsonObjectRobust((resp.text || '').trim());
@@ -2398,8 +2593,15 @@ STRICT REQUIREMENTS:
               type: ex?.type === 'short_answer' ? 'short_answer' : 'mcq',
               difficulty: String(ex?.difficulty || (idx === 0 ? 'Foundation' : idx === 3 ? 'Extension' : 'Core')),
               questionEn: normMath(ex?.questionEn || ''),
+              questionVi: ex?.questionVi ? normMath(ex.questionVi) : undefined,
               optionsEn: Array.isArray(ex?.optionsEn)
                 ? ex.optionsEn.map((o: any, oi: number) => ({
+                    key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                    text: normMath(o?.text || ''),
+                  }))
+                : undefined,
+              optionsVi: Array.isArray(ex?.optionsVi)
+                ? ex.optionsVi.map((o: any, oi: number) => ({
                     key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
                     text: normMath(o?.text || ''),
                   }))
@@ -2517,10 +2719,10 @@ STRICT REQUIREMENTS:
       });
 
       const vocabList: any[] = Array.isArray(pkg.vocabulary) ? pkg.vocabulary : [];
-      const vocabExampleItems: Array<{ key: string; term: string; en: string }> = [];
+      const toVietnameseItems: Array<{ key: string; term: string; en: string }> = [];
       vocabList.forEach((v: any, vIdx: number) => {
         if (v?.exampleSentence && !String(v?.exampleSentenceVi || '').trim()) {
-          vocabExampleItems.push({
+          toVietnameseItems.push({
             key: `v_${vIdx}`,
             term: String(v?.term || ''),
             en: String(v.exampleSentence),
@@ -2528,7 +2730,35 @@ STRICT REQUIREMENTS:
         }
       });
 
-      if (enItems.length === 0 && vocabExampleItems.length === 0) {
+      const PURE_MATH_NUM_RE = /^\s*(\$\$?[^$]+\$\$?|[-+]?\d+(?:[.,]\d+)?%?)\s*$/;
+      const exercisesList: any[] = Array.isArray(pkg.interactiveExercises) ? pkg.interactiveExercises : [];
+      exercisesList.forEach((ex: any, eIdx: number) => {
+        if (ex?.questionEn && !String(ex?.questionVi || '').trim()) {
+          toVietnameseItems.push({
+            key: `ex_q_${eIdx}`,
+            term: '',
+            en: String(ex.questionEn),
+          });
+        }
+        if (Array.isArray(ex?.optionsEn)) {
+          ex.optionsEn.forEach((opt: any, oIdx: number) => {
+            const optText = String(opt?.text || '').trim();
+            const existingVi =
+              (Array.isArray(ex?.optionsVi)
+                ? ex.optionsVi.find((vo: any) => vo?.key === opt?.key)?.text || ex.optionsVi[oIdx]?.text
+                : '') || '';
+            if (optText && !String(existingVi).trim() && !PURE_MATH_NUM_RE.test(optText)) {
+              toVietnameseItems.push({
+                key: `ex_o_${eIdx}_${oIdx}`,
+                term: '',
+                en: optText,
+              });
+            }
+          });
+        }
+      });
+
+      if (enItems.length === 0 && toVietnameseItems.length === 0) {
         return res.status(200).json({ success: true, package: pkg });
       }
 
@@ -2538,10 +2768,10 @@ Key English terms to use naturally when appropriate: ${JSON.stringify(keyTermsHi
 
 RULES:
 1. For every item in "toEnglish": translate "vi" (or mixed "hintEn") into 100% CLEAN, SIMPLE ENGLISH (CEFR A2-B1, ZERO Vietnamese words or diacritics, NO [[EN:...]] tags). Preserve every $...$ math formula intact!
-2. For every item in "toVietnamese": translate the English sentence "en" into natural Vietnamese, preserving every $...$ math formula intact!
+2. For every item in "toVietnamese": translate the English sentence/question/option "en" into 100% pure, natural Vietnamese strictly following SGK Kết nối tri thức (GDPT 2018), preserving every $...$ math formula intact!
 
 Input:
-${JSON.stringify({ toEnglish: enItems, toVietnamese: vocabExampleItems })}
+${JSON.stringify({ toEnglish: enItems, toVietnamese: toVietnameseItems })}
 
 Return ONLY 1 valid JSON object:
 {
@@ -2618,6 +2848,27 @@ Return ONLY 1 valid JSON object:
                   captionEn: capTr && !VI_DIACRITICS_RE.test(capTr) ? normMath(capTr) : sl.visualSpec.captionEn,
                 }
               : undefined,
+          };
+        }),
+        interactiveExercises: exercisesList.map((ex: any, eIdx: number) => {
+          const qViTr = viMap[`ex_q_${eIdx}`];
+          const nextOptionsVi = Array.isArray(ex?.optionsEn)
+            ? ex.optionsEn.map((opt: any, oIdx: number) => {
+                const existingVi =
+                  (Array.isArray(ex?.optionsVi)
+                    ? ex.optionsVi.find((vo: any) => vo?.key === opt?.key)?.text || ex.optionsVi[oIdx]?.text
+                    : '') || '';
+                const trOpt = viMap[`ex_o_${eIdx}_${oIdx}`];
+                return {
+                  key: String(opt?.key || String.fromCharCode(65 + oIdx)).toUpperCase(),
+                  text: trOpt ? normMath(trOpt) : String(existingVi).trim() ? normMath(existingVi) : normMath(opt?.text || ''),
+                };
+              })
+            : ex?.optionsVi;
+          return {
+            ...ex,
+            questionVi: qViTr ? normMath(qViTr) : ex?.questionVi || '',
+            optionsVi: nextOptionsVi,
           };
         }),
         updatedAt: new Date().toISOString(),

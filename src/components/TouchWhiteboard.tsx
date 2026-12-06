@@ -480,7 +480,14 @@ export const TouchWhiteboard: React.FC<TouchWhiteboardProps> = ({
     color: string,
     size: number,
     scale: number = 1,
-    rotation: number = 0
+    rotation: number = 0,
+    strokeExtras?: {
+      customEquation?: string;
+      extraEquations?: WhiteboardStroke['extraEquations'];
+      calculusConfig?: WhiteboardStroke['calculusConfig'];
+      hatchPattern?: boolean;
+      fillColor?: string;
+    }
   ) => {
     if (!points || points.length === 0) return;
 
@@ -538,7 +545,15 @@ export const TouchWhiteboard: React.FC<TouchWhiteboardProps> = ({
         const p = points[0] || { x: 150, y: 150 };
         renderPts = [p, { x: p.x + 300, y: p.y + 240 }];
       }
-      drawFunctionGraph(ctx, tool, renderPts, color, size, scale);
+      drawFunctionGraph(ctx, tool, renderPts, color, size, scale, {
+        scale,
+        customEquation: strokeExtras?.customEquation,
+        extraEquations: strokeExtras?.extraEquations,
+        calculusConfig: strokeExtras?.calculusConfig,
+        hatchPattern: strokeExtras?.hatchPattern,
+        fillColor: strokeExtras?.fillColor,
+        axisColor: backgroundTheme === 'white' ? '#1e293b' : '#e2e8f0',
+      });
       ctx.restore();
       return;
     }
@@ -868,7 +883,14 @@ export const TouchWhiteboard: React.FC<TouchWhiteboardProps> = ({
           stroke.color,
           stroke.size,
           stroke.scale || 1,
-          stroke.rotation || 0
+          stroke.rotation || 0,
+          {
+            customEquation: stroke.customEquation,
+            extraEquations: stroke.extraEquations,
+            calculusConfig: stroke.calculusConfig,
+            hatchPattern: stroke.hatchPattern,
+            fillColor: stroke.fillColor,
+          }
         );
       });
     },

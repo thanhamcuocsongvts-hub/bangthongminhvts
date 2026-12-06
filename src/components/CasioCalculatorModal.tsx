@@ -1420,9 +1420,13 @@ interface KeypadButtonProps {
 const ScientificKeyButton = React.memo<KeypadButtonProps>(({ keyItem, onPress, katexLoaded }) => {
   return (
     <div className="flex flex-col items-center select-none" style={{ touchAction: 'none' }}>
-      <div className="w-full h-[11px] flex items-end justify-between px-[1px] pb-[1px] text-[6.5px] font-bold leading-none whitespace-nowrap overflow-hidden pointer-events-none">
-        <span className="text-[#e5b546] tracking-tighter truncate">{keyItem.shiftText}</span>
-        <span className="text-[#e05368] tracking-tighter ml-auto">{keyItem.alphaText}</span>
+      <div className="w-full h-[14px] flex items-end justify-between px-[1px] pb-[1.5px] text-[8.5px] sm:text-[9px] font-black leading-none whitespace-nowrap overflow-visible pointer-events-none">
+        <span className="text-[#ffd644] tracking-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+          {keyItem.shiftText}
+        </span>
+        <span className="text-[#ff6b81] tracking-tight ml-auto [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+          {keyItem.alphaText}
+        </span>
       </div>
       <button
         type="button"
@@ -1440,12 +1444,12 @@ const ScientificKeyButton = React.memo<KeypadButtonProps>(({ keyItem, onPress, k
           onPress(keyItem, e, 'click');
         }}
         style={{ touchAction: 'none' }}
-        className="w-full h-[24px] rounded-[6px] bg-gradient-to-b from-[#383d47] via-[#272b33] to-[#1c1f26] border-t border-x border-zinc-500/40 shadow-[0_2.5px_0_#0b0d11,0_3px_4px_rgba(0,0,0,0.6)] active:translate-y-[1px] active:scale-[0.96] active:brightness-125 transition-transform duration-75 flex items-center justify-center px-0.5 cursor-pointer select-none"
+        className="w-full h-[25px] rounded-[6px] bg-gradient-to-b from-[#3b414c] via-[#282c35] to-[#1c1f26] border-t border-x border-zinc-400/50 shadow-[0_2.5px_0_#0b0d11,0_3px_4px_rgba(0,0,0,0.6)] active:translate-y-[1px] active:scale-[0.96] active:brightness-125 transition-transform duration-75 flex items-center justify-center px-0.5 cursor-pointer select-none"
       >
         <KatexScreenRenderer
           latex={keyItem.mainLatex}
           isReady={katexLoaded}
-          className="text-[10px] text-white leading-none pointer-events-none"
+          className="text-[11px] font-bold text-white leading-none pointer-events-none"
         />
       </button>
     </div>
@@ -1455,14 +1459,18 @@ const ScientificKeyButton = React.memo<KeypadButtonProps>(({ keyItem, onPress, k
 const NumpadKeyButton = React.memo<KeypadButtonProps>(({ keyItem, onPress, katexLoaded }) => {
   const isBlue = keyItem.variant === 'blue';
   const buttonStyle = isBlue
-    ? 'bg-gradient-to-b from-[#386796] via-[#285078] to-[#1d3d5e] border-t border-x border-[#6798c9]/50 text-white shadow-[0_3px_0_#0f2338,0_4px_5px_rgba(0,0,0,0.65)]'
-    : 'bg-gradient-to-b from-[#f8fafc] via-[#e5e7eb] to-[#d1d5db] border-t border-x border-white text-zinc-900 shadow-[0_3px_0_#6b7280,0_4px_6px_rgba(0,0,0,0.55)]';
+    ? 'bg-gradient-to-b from-[#3d70a3] via-[#2a5682] to-[#1d3d5e] border-t border-x border-[#7fb0e0]/60 text-white shadow-[0_3px_0_#0f2338,0_4px_5px_rgba(0,0,0,0.65)]'
+    : 'bg-gradient-to-b from-[#ffffff] via-[#eceff4] to-[#d5dae2] border-t border-x border-white text-zinc-950 shadow-[0_3px_0_#6b7280,0_4px_6px_rgba(0,0,0,0.55)]';
 
   return (
     <div className="flex flex-col items-center select-none" style={{ touchAction: 'none' }}>
-      <div className="w-full h-[11px] flex items-end justify-between px-[1.5px] pb-[1px] text-[7px] font-extrabold leading-none whitespace-nowrap overflow-hidden pointer-events-none">
-        <span className="text-[#e5b546] tracking-tight truncate">{keyItem.shiftText}</span>
-        <span className="text-[#e05368] tracking-tight ml-auto">{keyItem.alphaText}</span>
+      <div className="w-full h-[14px] flex items-end justify-between px-[1.5px] pb-[1.5px] text-[9px] sm:text-[9.5px] font-black leading-none whitespace-nowrap overflow-visible pointer-events-none">
+        <span className="text-[#ffd644] tracking-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+          {keyItem.shiftText}
+        </span>
+        <span className="text-[#ff6b81] tracking-tight ml-auto [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+          {keyItem.alphaText}
+        </span>
       </div>
       <button
         type="button"
@@ -1480,12 +1488,12 @@ const NumpadKeyButton = React.memo<KeypadButtonProps>(({ keyItem, onPress, katex
           onPress(keyItem, e, 'click');
         }}
         style={{ touchAction: 'none' }}
-        className={`w-full h-[31px] rounded-[8px] active:translate-y-[1.5px] active:scale-[0.96] active:brightness-110 flex items-center justify-center cursor-pointer select-none transition-all duration-75 ${buttonStyle}`}
+        className={`w-full h-[32px] rounded-[8px] active:translate-y-[1.5px] active:scale-[0.96] active:brightness-110 flex items-center justify-center cursor-pointer select-none transition-all duration-75 ${buttonStyle}`}
       >
         <KatexScreenRenderer
           latex={keyItem.mainLatex}
           isReady={katexLoaded}
-          className={`${isBlue ? 'text-[11.5px] text-white' : 'text-[14.5px] text-zinc-900'} pointer-events-none`}
+          className={`${isBlue ? 'text-[12.5px] font-extrabold text-white' : 'text-[15.5px] font-extrabold text-zinc-950'} pointer-events-none`}
         />
       </button>
     </div>
@@ -4427,7 +4435,7 @@ function CasioFx580VNXInner({
         >
           <div className="relative select-none">
         <div
-          className="w-[340px] sm:w-[364px] rounded-[38px] p-[9px] shadow-[0_28px_70px_rgba(0,0,0,0.85),0_4px_16px_rgba(0,0,0,0.6)]"
+          className="w-[356px] sm:w-[388px] rounded-[38px] p-[9px] shadow-[0_28px_70px_rgba(0,0,0,0.85),0_4px_16px_rgba(0,0,0,0.6)]"
           style={{
             background: 'linear-gradient(145deg, #e4e7ec 0%, #9ca3af 30%, #6b7280 70%, #374151 100%)',
           }}
@@ -5141,34 +5149,34 @@ function CasioFx580VNXInner({
               <div className="relative grid grid-cols-6 gap-x-[6px] gap-y-[2.5px] px-0.5 items-end select-none" style={{ touchAction: 'manipulation' }}>
                 {/* Hàng 1 */}
                 <div className="flex flex-col items-center">
-                  <div className="h-[10px]" />
+                  <div className="h-[14px]" />
                   <button
                     type="button"
                     onTouchStart={(e) => { e.stopPropagation(); handleFastPress({ id: 'shift' }, e, 'touch'); }}
                     onPointerDown={(e) => { if (e.pointerType === 'touch') return; handleFastPress({ id: 'shift' }, e, 'pointer'); }}
                     onClick={(e) => handleFastPress({ id: 'shift' }, e, 'click')}
                     style={{ touchAction: 'none' }}
-                    className={`w-full h-[22px] rounded-full bg-gradient-to-b from-[#3f444e] to-[#23272e] border shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75 ${
-                      calcState.shift ? 'border-[#e5b546] ring-1 ring-[#e5b546]/60' : 'border-zinc-600/50'
+                    className={`w-full h-[24px] rounded-full bg-gradient-to-b from-[#454b57] to-[#23272e] border shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75 ${
+                      calcState.shift ? 'border-[#ffd644] ring-1 ring-[#ffd644]/70' : 'border-zinc-500/60'
                     }`}
                   >
-                    <span className="text-[9px] font-extrabold tracking-tight text-[#e5b546] pointer-events-none">SHIFT</span>
+                    <span className="text-[10.5px] font-black tracking-tight text-[#ffd644] [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] pointer-events-none">SHIFT</span>
                   </button>
                 </div>
 
                 <div className="flex flex-col items-center">
-                  <div className="h-[10px]" />
+                  <div className="h-[14px]" />
                   <button
                     type="button"
                     onTouchStart={(e) => { e.stopPropagation(); handleFastPress({ id: 'alpha' }, e, 'touch'); }}
                     onPointerDown={(e) => { if (e.pointerType === 'touch') return; handleFastPress({ id: 'alpha' }, e, 'pointer'); }}
                     onClick={(e) => handleFastPress({ id: 'alpha' }, e, 'click')}
                     style={{ touchAction: 'none' }}
-                    className={`w-full h-[22px] rounded-full bg-gradient-to-b from-[#3f444e] to-[#23272e] border shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75 ${
-                      calcState.alpha ? 'border-[#e05368] ring-1 ring-[#e05368]/60' : 'border-zinc-600/50'
+                    className={`w-full h-[24px] rounded-full bg-gradient-to-b from-[#454b57] to-[#23272e] border shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75 ${
+                      calcState.alpha ? 'border-[#ff6b81] ring-1 ring-[#ff6b81]/70' : 'border-zinc-500/60'
                     }`}
                   >
-                    <span className="text-[9px] font-extrabold tracking-tight text-[#e05368] pointer-events-none">ALPHA</span>
+                    <span className="text-[10.5px] font-black tracking-tight text-[#ff6b81] [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] pointer-events-none">ALPHA</span>
                   </button>
                 </div>
 
@@ -5227,8 +5235,8 @@ function CasioFx580VNXInner({
                 </div>
 
                 <div className="flex flex-col items-center">
-                  <div className="h-[10px] flex items-end justify-center">
-                    <span className="text-[7px] font-bold text-[#e5b546] leading-none pointer-events-none">SETUP</span>
+                  <div className="h-[14px] flex items-end justify-center pb-[1.5px]">
+                    <span className="text-[9px] font-black text-[#ffd644] leading-none [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] pointer-events-none">SETUP</span>
                   </div>
                   <button
                     type="button"
@@ -5236,23 +5244,23 @@ function CasioFx580VNXInner({
                     onPointerDown={(e) => { if (e.pointerType === 'touch') return; handleFastPress({ id: 'menu' }, e, 'pointer'); }}
                     onClick={(e) => handleFastPress({ id: 'menu' }, e, 'click')}
                     style={{ touchAction: 'none' }}
-                    className="w-full h-[22px] rounded-full bg-gradient-to-b from-[#3f444e] to-[#23272e] border border-zinc-600/50 shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75"
+                    className="w-full h-[24px] rounded-full bg-gradient-to-b from-[#454b57] to-[#23272e] border border-zinc-500/60 shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75"
                   >
-                    <span className="text-[9px] font-bold tracking-tight text-zinc-100 pointer-events-none">MENU</span>
+                    <span className="text-[10px] font-extrabold tracking-tight text-white pointer-events-none">MENU</span>
                   </button>
                 </div>
 
                 <div className="flex flex-col items-center">
-                  <div className="h-[10px]" />
+                  <div className="h-[14px]" />
                   <button
                     type="button"
                     onTouchStart={(e) => { e.stopPropagation(); handleFastPress({ id: 'on' }, e, 'touch'); }}
                     onPointerDown={(e) => { if (e.pointerType === 'touch') return; handleFastPress({ id: 'on' }, e, 'pointer'); }}
                     onClick={(e) => handleFastPress({ id: 'on' }, e, 'click')}
                     style={{ touchAction: 'none' }}
-                    className="w-full h-[22px] rounded-full bg-gradient-to-b from-[#3f444e] to-[#23272e] border border-zinc-600/50 shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75"
+                    className="w-full h-[24px] rounded-full bg-gradient-to-b from-[#454b57] to-[#23272e] border border-zinc-500/60 shadow-[0_2px_0_#0f1115] active:translate-y-[1px] active:scale-95 flex items-center justify-center cursor-pointer select-none transition-transform duration-75"
                   >
-                    <span className="text-[9px] font-bold tracking-tight text-zinc-100 pointer-events-none">ON</span>
+                    <span className="text-[10px] font-extrabold tracking-tight text-white pointer-events-none">ON</span>
                   </button>
                 </div>
 
@@ -5295,7 +5303,7 @@ function CasioFx580VNXInner({
       </div>
 
       {/* Thanh chuyển nhanh chế độ */}
-      <div className="relative z-10 mt-2.5 w-[340px] sm:w-[364px] rounded-xl bg-[#0d1c14] border border-white/20 px-3 py-2 text-white/90 shadow-lg select-none" style={{ touchAction: 'manipulation' }}>
+      <div className="relative z-10 mt-2.5 w-[356px] sm:w-[388px] rounded-xl bg-[#0d1c14] border border-white/20 px-3 py-2 text-white/90 shadow-lg select-none" style={{ touchAction: 'manipulation' }}>
         <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
           <span className="text-emerald-300 font-semibold">
             {calcState.language === 'vi' ? 'Chế độ nhanh:' : 'Quick Mode:'}
@@ -5490,7 +5498,7 @@ export const CasioCalculatorModal: React.FC<{
 
   if (displayMode === 'with_blackboard') {
     return (
-      <div className="w-full h-full flex flex-col select-none">
+      <div className="casio-preserve-size w-full h-full flex flex-col select-none">
         <SafeCalculatorErrorBoundary onClose={onClose}>
           <CasioFx580VNXInner
             onClose={onClose}
@@ -5506,7 +5514,7 @@ export const CasioCalculatorModal: React.FC<{
   }
 
   return (
-    <div className="fixed inset-0 z-[10060] flex items-center justify-center p-1.5 sm:p-4 bg-slate-950/90 animate-in fade-in duration-200 select-none overflow-y-auto pb-safe">
+    <div className="casio-preserve-size fixed inset-0 z-[10060] flex items-center justify-center p-1.5 sm:p-4 bg-slate-950/90 animate-in fade-in duration-200 select-none overflow-y-auto pb-safe">
       <div className="relative my-auto w-full sm:w-auto max-w-full flex flex-col items-center">
         {/* Nút đóng nổi bật góc trên bên phải */}
         <button

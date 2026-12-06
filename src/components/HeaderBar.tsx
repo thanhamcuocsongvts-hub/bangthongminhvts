@@ -79,11 +79,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const { isMobile } = useDeviceDetection();
   const [showTeacherMenu, setShowTeacherMenu] = useState<boolean>(false);
   const [showStudentMenu, setShowStudentMenu] = useState<boolean>(false);
+  const [showAdvancedMenu, setShowAdvancedMenu] = useState<boolean>(false);
   const [showMobileDrawer, setShowMobileDrawer] = useState<boolean>(false);
   const [showTeacherAccountModal, setShowTeacherAccountModal] = useState<boolean>(false);
 
   const teacherMenuRef = useRef<HTMLDivElement>(null);
   const studentMenuRef = useRef<HTMLDivElement>(null);
+  const advancedMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent | TouchEvent) => {
@@ -94,6 +96,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       }
       if (studentMenuRef.current && !studentMenuRef.current.contains(target)) {
         setShowStudentMenu(false);
+      }
+      if (advancedMenuRef.current && !advancedMenuRef.current.contains(target)) {
+        setShowAdvancedMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -121,11 +126,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   ];
 
   const currentTab = tabs.find((t) => t.id === activeTab) || tabs[0];
+  const nextTextScale: TextScale = textScale === 'normal' ? 'large' : textScale === 'large' ? 'huge' : 'normal';
+  const textScaleShortLabel = textScale === 'normal' ? 'A' : textScale === 'large' ? 'A+' : 'A++';
+  const textScaleFullLabel = textScale === 'normal' ? 'Vừa' : textScale === 'large' ? 'Lớn' : 'Rất lớn';
 
   // ================= MOBILE PHONE HEADER BAR (< 768px) =================
   if (isMobile) {
     return (
-      <header className="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 overflow-hidden select-none bg-slate-900 border-b border-slate-800 text-white z-30 shadow-xs relative">
+      <header className="app-top-header w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 overflow-hidden select-none bg-slate-900 border-b border-slate-800 text-white z-30 shadow-xs relative">
         {/* Left: Compact Teacher Avatar / Name */}
         <div className="flex items-center gap-1.5 shrink-0 min-w-0">
           {activeTeacher ? (
@@ -407,6 +415,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       <Maximize className="w-4 h-4 text-slate-400 shrink-0" />
                       <span className="truncate">{isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
                     </button>
+
+                    <button
+                      onClick={() => onTextScaleChange(nextTextScale)}
+                      className="min-h-[48px] p-2.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2 cursor-pointer active:scale-97"
+                      title="Đổi cỡ chữ toàn ứng dụng (Vừa / Lớn / Rất lớn)"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Type className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="truncate">Cỡ chữ: {textScaleFullLabel}</span>
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[10px] font-black shrink-0">
+                        {textScaleShortLabel}
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -613,7 +635,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   // ================= DESKTOP & 75-INCH TV HEADER BAR (ZERO HORIZONTAL SCROLLBAR - SINGLE ROW) =================
   return (
-    <header className="w-full flex items-center justify-between px-3 py-1.5 select-none bg-slate-900 border-b border-slate-800 text-white z-50 shadow-xs relative overflow-visible">
+    <header className="app-top-header w-full flex items-center justify-between px-3 py-1.5 select-none bg-slate-900 border-b border-slate-800 text-white z-50 shadow-xs relative overflow-visible">
       {/* 1. LEFT: Huy hiệu giáo viên siêu gọn (Avatar + Thầy Kiệt + Icon Trường) + Nút Admin */}
       <div className="flex items-center gap-1.5 shrink-0">
         {activeTeacher ? (
@@ -770,10 +792,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
       </div>
 
-      {/* 2. CENTER: DÀN TRỰC TIẾP TRÊN 1 HÀNG DUY NHẤT (flex-nowrap, justify-center, BỎ HOÀN TOÀN THANH TRƯỢT NGANG) */}
+      {/* 2. CENTER: DÀN TRỰC TIẾP TRÊN 1 HÀNG GỌN GÀNG, KHÔNG ĐÈ CHỮ */}
       <nav className="flex items-center flex-nowrap justify-center gap-0.5 xl:gap-1 bg-slate-800/80 p-1 rounded-2xl border border-slate-700/60 min-w-0">
-        {/* Các mục chính trên 1 hàng */}
-        {tabs.filter((t) => t.id !== 'embed').map((tab) => {
+        {/* Các mục chính (Trò Chơi đã gom vào menu Nâng Cao) */}
+        {tabs.filter((t) => t.id !== 'embed' && t.id !== 'games').map((tab) => {
           const isActive = activeTab === tab.id;
           const isWhiteboard = tab.id === 'whiteboard';
           return (
@@ -793,20 +815,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               }`}
             >
               {tab.icon}
-              <span className="whitespace-nowrap">{tab.label}</span>
+              <span className="whitespace-nowrap">
+                <span className="2xl:hidden">{tab.shortLabel}</span>
+                <span className="hidden 2xl:inline">{tab.label}</span>
+              </span>
             </button>
           );
         })}
-
-        {/* Nút tính năng số 8: [Gọi Tên] (Icon tiêu điểm/vòng quay) nằm trực tiếp trên cùng hàng */}
-        <button
-          onClick={onOpenRandomPicker}
-          className="px-2 xl:px-2.5 py-1 rounded-xl font-bold text-xs flex items-center gap-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 shadow-xs transition-all shrink-0 cursor-pointer active:scale-95"
-          title="Gọi học sinh ngẫu nhiên / Vòng quay may mắn"
-        >
-          <Dices className="w-3.5 h-3.5 text-slate-950" />
-          <span className="whitespace-nowrap font-black">Gọi Tên</span>
-        </button>
 
         {/* Nút bổ sung: Nhúng Web / YouTube icon gọn */}
         <button
@@ -823,33 +838,158 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </nav>
 
-      {/* 3. RIGHT: MÁY TÍNH CASIO FX-580VN X, DỰNG HÌNH & TN ẢO, XUẤT BÀI GIẢNG, TOÀN MÀN HÌNH */}
-      <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
-        {/* Nút Giả lập máy tính Casio fx-580VN X */}
-        <button
-          onClick={onOpenCasioCalculator}
-          className={`px-2.5 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95 border ${
-            isCasioActive
-              ? 'bg-gradient-to-r from-sky-600 to-emerald-600 border-emerald-300 text-white shadow-[0_0_12px_rgba(16,185,129,0.45)]'
-              : 'bg-gradient-to-r from-slate-800 to-slate-900 hover:from-slate-700 hover:to-slate-800 border-sky-500/50 text-sky-300'
-          }`}
-          title="Mở máy tính khoa học Casio fx-580VN X (Hỗ trợ Độc lập hoặc Chèn song song cùng Bảng Xanh, Tài Liệu, Tạo Đề, Trò Chơi)"
-        >
-          <Calculator className={`w-3.5 h-3.5 ${isCasioActive ? 'text-white' : 'text-sky-400'}`} />
-          <span className="text-[11px] font-black tracking-tight">
-            Casio 580<span className="hidden 2xl:inline"> VN X</span>
-          </span>
-          {isCasioActive && casioDisplayMode === 'with_blackboard' && (
-            <span className="px-1.5 py-0.2 rounded-md bg-white/20 text-[9px] font-black">
-              Song song
+      {/* 3. RIGHT: MENU NÂNG CAO (Trò chơi, Gọi học sinh, Casio 580, Dựng hình), NGÂN HÀNG TỪ, A++, XUẤT, TOÀN MÀN HÌNH */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {/* Dropdown Mục Nâng Cao: Gom Trò chơi, Gọi học sinh, Casio 580, Dựng hình */}
+        <div className="relative shrink-0" ref={advancedMenuRef}>
+          <button
+            type="button"
+            id="header-advanced-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowAdvancedMenu((prev) => !prev);
+            }}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95 border ${
+              activeTab === 'games' || isCasioActive || showAdvancedMenu
+                ? 'bg-gradient-to-r from-amber-500/90 to-purple-600/90 border-amber-300 text-white shadow-[0_0_12px_rgba(245,158,11,0.4)]'
+                : 'bg-gradient-to-r from-slate-800 to-indigo-950 hover:from-slate-700 hover:to-indigo-900 border-purple-400/50 text-amber-200'
+            }`}
+            title="Mở mục Nâng Cao: Trò chơi, Gọi học sinh, Casio 580 VN X, Dựng hình & TN ảo"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="text-[11px] font-black tracking-tight whitespace-nowrap">
+              Nâng Cao
             </span>
+            {(isCasioActive || activeTab === 'games') && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            )}
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform shrink-0 ${showAdvancedMenu ? 'rotate-180' : ''}`} />
+          </button>
+
+          {showAdvancedMenu && (
+            <div className="absolute right-0 top-full mt-2 w-72 bg-slate-900/98 backdrop-blur-2xl rounded-2xl shadow-2xl border border-slate-700 p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 text-white ring-1 ring-white/10 space-y-1">
+              <div className="px-2.5 py-1.5 border-b border-slate-800 flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                  Tiện Ích Nâng Cao Lớp Học
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedMenu(false)}
+                  className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* 1. Trò Chơi */}
+              <button
+                type="button"
+                id="tab-btn-games"
+                onClick={() => {
+                  setShowAdvancedMenu(false);
+                  onTabChange('games');
+                }}
+                className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer ${
+                  activeTab === 'games'
+                    ? 'bg-rose-600/30 border border-rose-400/60 text-white shadow'
+                    : 'hover:bg-slate-800 text-slate-200 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="p-1.5 rounded-lg bg-rose-500/20 text-rose-400">
+                    <Gamepad2 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-black">Trò Chơi Học Tập</div>
+                    <div className="text-[10px] text-slate-400">Game tương tác ôn luyện kiến thức</div>
+                  </div>
+                </div>
+                {activeTab === 'games' && (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-black">Đang mở</span>
+                )}
+              </button>
+
+              {/* 2. Gọi Học Sinh */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdvancedMenu(false);
+                  onOpenRandomPicker();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left hover:bg-slate-800 text-slate-200 transition-all cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+                    <Dices className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-black">Gọi Học Sinh Ngẫu Nhiên</div>
+                    <div className="text-[10px] text-slate-400">Vòng quay may mắn chọn HS trả lời</div>
+                  </div>
+                </div>
+              </button>
+
+              {/* 3. Casio 580 */}
+              {onOpenCasioCalculator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdvancedMenu(false);
+                    onOpenCasioCalculator();
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer ${
+                    isCasioActive
+                      ? 'bg-sky-600/30 border border-sky-400/60 text-white shadow'
+                      : 'hover:bg-slate-800 text-slate-200 border border-transparent'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-1.5 rounded-lg bg-sky-500/20 text-sky-400">
+                      <Calculator className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-black">Máy Tính Casio fx-580VN X</div>
+                      <div className="text-[10px] text-slate-400">Giả lập độc lập hoặc song song bảng</div>
+                    </div>
+                  </div>
+                  {isCasioActive && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 text-[9px] font-black">
+                      {casioDisplayMode === 'with_blackboard' ? 'Song song' : 'Đang bật'}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {/* 4. Dựng Hình & TN Ảo */}
+              {onOpenStepByStepSimulation && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdvancedMenu(false);
+                    onOpenStepByStepSimulation();
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left hover:bg-slate-800 text-slate-200 transition-all cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-400">
+                      <Layers className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-black">Dựng Hình & Thí Nghiệm Ảo</div>
+                      <div className="text-[10px] text-slate-400">Dựng hình toán & mô phỏng Lý, Hóa, Sinh</div>
+                    </div>
+                  </div>
+                </button>
+              )}
+            </div>
           )}
-        </button>
+        </div>
 
         {/* Nút Ngân Hàng Từ Vựng Chuyên Ngành Tiếng Anh */}
         <button
           onClick={onOpenGlossaryBank}
-          className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-indigo-900 to-slate-900 hover:from-indigo-800 hover:to-slate-800 border border-indigo-400/50 text-indigo-200 text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95"
+          className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-900 to-slate-900 hover:from-indigo-800 hover:to-slate-800 border border-indigo-400/50 text-indigo-200 text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95"
           title="Mở Ngân hàng thuật ngữ Tiếng Anh chuyên ngành của tất cả các môn học"
         >
           <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
@@ -858,16 +998,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </span>
         </button>
 
-        {/* Nút Dựng hình từng bước & Thí nghiệm ảo KHTN */}
+        {/* Nút chỉnh cỡ chữ toàn ứng dụng */}
         <button
-          onClick={onOpenStepByStepSimulation}
-          className="px-2 py-1 rounded-xl bg-gradient-to-r from-indigo-950 to-purple-950 hover:from-indigo-900 hover:to-purple-900 border border-purple-500/50 text-purple-200 text-xs font-bold flex items-center gap-1 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95"
-          title="Dựng hình từng bước cho bài toán thực tế & Thí nghiệm ảo (Vật lý, Hóa học, Sinh học)"
+          onClick={() => onTextScaleChange(nextTextScale)}
+          className="h-8 px-2 rounded-full bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 flex items-center justify-center gap-1 shrink-0 cursor-pointer shadow-xs transition-all active:scale-95"
+          title={`Cỡ chữ toàn ứng dụng: ${textScaleFullLabel} (Bấm để đổi: Vừa → Lớn → Rất lớn)`}
         >
-          <Layers className="w-3.5 h-3.5 text-purple-400" />
-          <span className="text-[11px] font-black tracking-tight">
-            Dựng Hình<span className="hidden 2xl:inline"> & TN Ảo</span>
-          </span>
+          <Type className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="text-[11px] font-black leading-none">{textScaleShortLabel}</span>
         </button>
 
         {/* Nút Xuất bài giảng icon tròn tối giản w-8 h-8 */}

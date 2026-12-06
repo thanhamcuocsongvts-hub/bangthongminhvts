@@ -200,6 +200,34 @@ export interface StrokeVertex {
   role?: 'apex' | 'base' | 'top' | 'control' | 'radius' | 'endpoint';
 }
 
+export interface GraphFunctionSeries {
+  id: string;
+  equation: string;
+  color: string;
+  visible?: boolean;
+}
+
+export type CalculusGraphMode = 'area' | 'solid_cross_section' | 'solid_revolution';
+export type CrossSectionShapeType = 'square' | 'equilateral_triangle' | 'semicircle' | 'custom_area';
+
+export interface CalculusGraphConfig {
+  mode: CalculusGraphMode;
+  fn1: string;
+  fn2?: string;
+  hasFn2?: boolean;
+  crossSectionShape?: CrossSectionShapeType;
+  a: number;
+  b: number;
+  aExpr?: string;
+  bExpr?: string;
+  sliceX?: number;
+  curve1Color?: string;
+  curve2Color?: string;
+  fillColor?: string;
+  hatchPattern?: boolean;
+  title?: string;
+}
+
 export interface WhiteboardStroke {
   id: string;
   tool: WhiteboardTool;
@@ -220,6 +248,8 @@ export interface WhiteboardStroke {
   graphCenterY?: number;
   graphScale?: number;   // For zoom feature on graphs
   customEquation?: string; // Math/Physics formula entered by teacher (e.g. y = 2x^3 - 3x + 1)
+  extraEquations?: GraphFunctionSeries[]; // Additional curves plotted on the same coordinate axes
+  calculusConfig?: CalculusGraphConfig; // Custom integral area / solid cross-section / solid of revolution config
   hatchPattern?: boolean;  // Tô sọc chéo cho hình thang cong
   fillColor?: string;      // Màu tô diện tích / thể tích
 }
@@ -613,7 +643,9 @@ export interface EnglishInteractiveExercise {
   type: 'mcq' | 'short_answer';
   difficulty: string;
   questionEn: string;
+  questionVi?: string;
   optionsEn?: Array<{ key: string; text: string }>;
+  optionsVi?: Array<{ key: string; text: string }>;
   correctAnswer: string;
   explanationEn: string;
   explanationVi: string;

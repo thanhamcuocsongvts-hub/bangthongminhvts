@@ -5,6 +5,11 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import { normalizeAllMathInText } from "./src/utils/mathNormalization.ts";
+import {
+  analyzePromptTableConstraints,
+  buildSlotTopicWithDiversity,
+  normalizeAndFilterDataTable,
+} from "./src/utils/quizPromptHelper.ts";
 
 dotenv.config();
 
@@ -424,35 +429,75 @@ const getGeminiClient = (customKey?: string) => {
   });
 };
 
+// Track temporary model high-demand cooldowns (e.g. 503 / 429 spikes) so we fail over immediately
+// instead of repeatedly slamming an overloaded candidate model on every request.
+const modelCooldownUntil = new Map<string, number>();
+const HYDROGEN_COOLDOWN_MS = 90_000;
+
+function isFatalGeminiAuthError(msg: string): boolean {
+  return (
+    msg.includes("API_KEY_INVALID") ||
+    msg.includes("PERMISSION_DENIED") ||
+    msg.includes("API key should be set")
+  );
+}
+
+function isTransientGeminiError(msg: string): boolean {
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded") ||
+    msg.includes("429") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.includes("Timeout")
+  );
+}
+
+function getOrderedCandidateModels(preferLite: boolean): string[] {
+  const hydrogenCoolingDown = (modelCooldownUntil.get("gemini-4-hydrogen") || 0) > Date.now();
+  return preferLite || hydrogenCoolingDown
+    ? ["gemini-3.1-flash-lite", "gemini-4-hydrogen"]
+    : ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+}
+
+function sanitizeModelConfig(model: string, rawConfig?: Record<string, any>, isFastVision = false) {
+  if (!rawConfig) {
+    return model.startsWith("gemini-4") && isFastVision
+      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+      : undefined;
+  }
+  const callConfig = { ...rawConfig };
+  if (model.startsWith("gemini-4")) {
+    // Do not pass deprecated sampling parameters (temperature, topP, topK, candidateCount) to gemini-4 models
+    delete callConfig.temperature;
+    delete callConfig.topP;
+    delete callConfig.topK;
+    delete callConfig.candidateCount;
+    if (isFastVision) {
+      callConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
+  } else if (model === "gemini-3.1-flash-lite") {
+    delete callConfig.thinkingConfig;
+  }
+  return callConfig;
+}
+
 // Resilient AI caller using official active Gemini 4 & 3.1 models
 async function generateWithGemini(ai: any, params: any) {
   const timeoutMs = Number(params?.timeoutMs) || 35000;
   const preferLite = Boolean(params?.preferLiteModel);
-  const modelsToTry = preferLite
-    ? ["gemini-3.1-flash-lite", "gemini-4-hydrogen"]
-    : ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   const maxAttempts = Number(params?.maxAttempts) || 2;
   let lastError: any = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const modelsToTry = getOrderedCandidateModels(preferLite);
     for (const model of modelsToTry) {
       try {
         const timeoutPromise = new Promise((_, reject) =>
           setTimeout(() => reject(new Error(`Timeout after ${Math.round(timeoutMs / 1000)}s for ${model}`)), timeoutMs)
         );
-        const rawConfig = params?.config ? { ...params.config } : undefined;
-        let callConfig = rawConfig;
-        if (callConfig) {
-          // Do not pass deprecated sampling parameters (temperature, topP, topK, candidateCount) or maxOutputTokens truncation to gemini-4-hydrogen
-          if (model.startsWith("gemini-4")) {
-            delete callConfig.temperature;
-            delete callConfig.topP;
-            delete callConfig.topK;
-            delete callConfig.candidateCount;
-          } else if (model === "gemini-3.1-flash-lite") {
-            delete callConfig.thinkingConfig;
-          }
-        }
+        const callConfig = sanitizeModelConfig(model, params?.config, false);
         const { timeoutMs: _ignoreTimeout, preferLiteModel: _ignoreLite, maxAttempts: _ignoreMaxAttempts, ...restParams } = params || {};
         const callPromise = ai.models.generateContent({
           ...restParams,
@@ -463,30 +508,25 @@ async function generateWithGemini(ai: any, params: any) {
       } catch (err: any) {
         lastError = err;
         const msg = err?.message || String(err);
-        const isAuthOrInvalidKey =
-          msg.includes("API_KEY_INVALID") ||
-          msg.includes("PERMISSION_DENIED") ||
-          msg.includes("API key should be set");
-        if (isAuthOrInvalidKey) {
+        if (isFatalGeminiAuthError(msg)) {
           throw err;
         }
-        const isTransient =
-          msg.includes("503") ||
-          msg.includes("UNAVAILABLE") ||
-          msg.includes("high demand") ||
-          msg.includes("429") ||
-          msg.includes("RESOURCE_EXHAUSTED") ||
-          msg.includes("Timeout");
+        const isTransient = isTransientGeminiError(msg);
+        if (isTransient && model === "gemini-4-hydrogen") {
+          modelCooldownUntil.set("gemini-4-hydrogen", Date.now() + HYDROGEN_COOLDOWN_MS);
+        }
 
-        if (isTransient) {
-          await new Promise((r) => setTimeout(r, 350 + Math.floor(Math.random() * 350)));
-        } else if (attempt === maxAttempts - 1 && model === modelsToTry[modelsToTry.length - 1]) {
-          console.warn(`[AI Notice] All candidate models failed (${msg.slice(0, 120)})`);
+        const isLastCandidate = attempt === maxAttempts - 1 && model === modelsToTry[modelsToTry.length - 1];
+        if (isLastCandidate) {
+          console.error(`[AI Error] All candidate models failed (${msg.slice(0, 120)})`);
+        } else if (isTransient) {
+          const backoffMs = Math.min(300 * Math.pow(2, attempt) + Math.floor(Math.random() * 200), 1200);
+          await new Promise((r) => setTimeout(r, backoffMs));
         }
       }
     }
-    if (attempt === 0 && maxAttempts > 1) {
-      await new Promise((r) => setTimeout(r, 400));
+    if (attempt < maxAttempts - 1) {
+      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
     }
   }
   throw lastError;
@@ -494,41 +534,48 @@ async function generateWithGemini(ai: any, params: any) {
 
 // Ultra-low latency vision caller specifically for live classroom handwriting recognition
 async function generateFastVisionWithGemini(ai: any, params: any) {
-  const modelsToTry = [
-    "gemini-4-hydrogen",
-    "gemini-3.1-flash-lite",
-  ];
   let lastError: any = null;
+  const maxAttempts = 2;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const modelsToTry = getOrderedCandidateModels(false);
     for (const model of modelsToTry) {
       try {
         const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout after 10s for ${model}`)), 10000)
+          setTimeout(() => reject(new Error(`Timeout after 6.5s for ${model}`)), 6500)
         );
-        const rawConfig = params?.config ? { ...params.config } : undefined;
-        let callConfig = rawConfig;
-        if (callConfig && model.startsWith("gemini-4")) {
-          delete callConfig.temperature;
-          callConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-        }
+        const callConfig = sanitizeModelConfig(model, params?.config, true);
         const callPromise = ai.models.generateContent({
           ...params,
           ...(callConfig ? { config: callConfig } : {}),
           model,
         });
-        return await Promise.race([callPromise, timeoutPromise]);
+        const response: any = await Promise.race([callPromise, timeoutPromise]);
+        if (!response || !(response.text || "").trim()) {
+          throw new Error(`Empty response from ${model}`);
+        }
+        return response;
       } catch (err: any) {
         lastError = err;
         const msg = err?.message || String(err);
-        console.warn(`[AI Notice] Fast vision model ${model} (attempt ${attempt + 1}) unavailable: ${msg.slice(0, 90)}, trying next candidate...`);
-        if (msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || msg.includes("429")) {
-          await new Promise((r) => setTimeout(r, 150));
+        if (isFatalGeminiAuthError(msg)) {
+          throw err;
+        }
+        const isTransient = isTransientGeminiError(msg);
+        if (isTransient && model === "gemini-4-hydrogen") {
+          modelCooldownUntil.set("gemini-4-hydrogen", Date.now() + HYDROGEN_COOLDOWN_MS);
+        }
+        const isLastCandidate = attempt === maxAttempts - 1 && model === modelsToTry[modelsToTry.length - 1];
+        if (isLastCandidate) {
+          console.error(`[AI Error] Fast vision recognition failed across candidates: ${msg.slice(0, 120)}`);
+        } else if (isTransient) {
+          console.info(`[AI Fallback] ${model} busy (${attempt + 1}/${maxAttempts}), routing to next vision candidate.`);
+          await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
         }
       }
     }
-    if (attempt === 0) {
-      await new Promise((r) => setTimeout(r, 200));
+    if (attempt < maxAttempts - 1) {
+      await new Promise((r) => setTimeout(r, 250));
     }
   }
   throw lastError;
@@ -1587,18 +1634,35 @@ app.post("/api/ai/recognize-handwriting", async (req, res) => {
       return res.status(400).json({ error: "Thiếu dữ liệu ảnh nét vẽ (imageBase64)" });
     }
 
-    const ai = getGeminiClient();
+    const ai = getGeminiClient((req.headers["x-gemini-api-key"] as string) || undefined);
     const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
 
-    const ocrInstruction = `[NHIỆM VỤ NHẬN DIỆN CHỮ VIẾT TAY TIẾNG VIỆT & TOÁN HỌC - KHÔNG ĐƯỢC MẤT CHỮ]:
-Bạn là chuyên gia nhận diện chữ viết tay trên bảng lớp học tại Việt Nam.
-Nhiệm vụ: Đọc chính xác toàn bộ chữ viết tay tiếng Việt (kể cả chữ viết xấu, viết ẩu, viết liền nét, nghệch ngoạc), tên riêng học sinh/giáo viên, chữ số, hoặc công thức toán.
+    const ocrInstruction = `[NHIỆM VỤ NHẬN DIỆN CHỮ VIẾT TAY TIẾNG VIỆT, TOÁN HỌC & BẢNG BIẾN THIÊN CHUẨN SGK]:
+Bạn là chuyên gia nhận diện chữ viết tay trên bảng lớp học tại Việt Nam (chương trình GDPT 2018).
+Nhiệm vụ: Chuyển chính xác toàn bộ chữ viết tay tiếng Việt, công thức toán/lý/hóa và bảng biến thiên/bảng xét dấu thành văn bản chuẩn xác, giữ đúng bố cục từng dòng như giáo viên đã viết trên bảng.
 
-QUY TẮC BẮT BUỘC ĐỂ KHÔNG BỊ MẤT CHỮ / THIẾU TỪ:
-1. ĐỌC ĐẦY ĐỦ TẤT CẢ CÁC TỪ: Đọc lần lượt từ trái sang phải, TUYỆT ĐỐI KHÔNG ĐƯỢC BỎ SÓT từ nào hay âm tiết nào. Nếu có cụm 2 từ trở lên (Ví dụ: "Tuấn Kiệt", "Nguyễn Văn A", "Bài Tập 1") thì bắt buộc phải đọc đủ tất cả các từ, tuyệt đối không được chỉ đọc một nửa hay bỏ sót từ cuối như "Tuấn Ki"!
-2. XỬ LÝ CHỮ VIẾT XẤU / NGHỆCH NGOẠC: Dựa vào ngữ cảnh tên riêng phổ biến của người Việt (Tuấn Kiệt, Minh Khang, Bảo Nam, Thùy Linh...) và từ vựng tiếng Việt có nghĩa để đọc đúng và đầy đủ chữ cái, dấu mũ (â, ă, ê, ô, ơ, ư), dấu thanh (sắc, huyền, hỏi, ngã, nặng) và phụ âm cuối (t, c, n, ng, m, p).
-3. ĐỐI VỚI CÔNG THỨC TOÁN: Bao quanh công thức bằng dấu $ (ví dụ: $x^2 + 2x = 0$, $y = f(x)$).
-4. CHỈ TRẢ VỀ DUY NHẤT VĂN BẢN KẾT QUẢ: Không giải thích, không thêm lời chào, không mở đầu bằng 'Ảnh 1:', 'Hình 1:', 'Image 1:'.`;
+QUY TẮC BẮT BUỘC:
+1. BẢO TOÀN ĐÚNG SỐ DÒNG (XUỐNG DÒNG CHÍNH XÁC):
+   - Quan sát vị trí theo chiều dọc trong ảnh. Giáo viên viết trên bao nhiêu dòng tách biệt thì BẮT BUỘC phải dùng ký tự xuống dòng (\\n) để tách đúng bấy nhiêu dòng.
+   - TUYỆT ĐỐI KHÔNG gộp nhiều dòng viết chồng lên nhau thành 1 dòng ngang duy nhất. Ngược lại, các chữ cùng nằm trên 1 hàng ngang thì giữ trên cùng 1 dòng.
+2. ĐỌC ĐẦY ĐỦ TẤT CẢ CÁC TỪ TIẾNG VIỆT:
+   - Đọc lần lượt từ trái sang phải, từ trên xuống dưới, KHÔNG BỎ SÓT từ, dấu thanh, dấu mũ (â, ă, ê, ô, ơ, ư, đ) hay cụm viết tắt quen thuộc (TXĐ, ĐKXĐ, BBT, GTNN, GTLN, pt, bpt, hpt...).
+   - Xử lý chữ viết vội/liền nét/nghệch ngoạc dựa vào ngữ cảnh lớp học và tên riêng Việt Nam (Tuấn Kiệt, Bảo Nam, Minh Khang...).
+3. CÔNG THỨC & KÝ HIỆU TOÁN HỌC CHUẨN SGK VIỆT NAM:
+   - Mọi biểu thức/ký hiệu toán học đặt trong dấu $ đơn ($...$), KHÔNG dùng $$...$$ để không làm lệch căn lề từng dòng.
+   - Tập hợp: $\\mathbb{R}$, $\\mathbb{N}$, $\\mathbb{Z}$, $\\setminus$, $\\in$, $\\notin$, $\\infty$, $+\\infty$, $-\\infty$.
+   - Phân số: $\\frac{a}{b}$, căn thức: $\\sqrt{x}$, đạo hàm: $y'$, $f'(x)$, tương đương/suy ra: $\\Leftrightarrow$, $\\Rightarrow$.
+   - Ký hiệu "HOẶC" (dấu ngoặc vuông chỉ có bên trái): BẮT BUỘC dùng $\\left[ \\begin{array}{l} dong\\_1 \\\\ dong\\_2 \\end{array} \\right.$ (TUYỆT ĐỐI KHÔNG dùng \\begin{bmatrix}...\\end{bmatrix} có ngoặc đóng bên phải!). Ví dụ: $\\Leftrightarrow \\left[ \\begin{array}{l} x = 0 \\\\ x = \\frac{1}{3} \\end{array} \\right.$
+   - Ký hiệu "VÀ" / hệ phương trình (dấu ngoặc nhọn trái): dùng $\\begin{cases} dong\\_1 \\\\ dong\\_2 \\end{cases}$.
+4. NHẬN DIỆN BẢNG BIẾN THIÊN (BBT) & BẢNG XÉT DẤU (BXD):
+   - Nếu trong ảnh có vẽ Bảng biến thiên (có các hàng x, y' hoặc f'(x), y hoặc f(x) với dấu +, -, 0, || và mũi tên lên xuống ↗ ↘), HÃY xuất phần Bảng biến thiên dưới dạng thẻ JSON chuẩn trên một dòng riêng theo đúng mẫu:
+     [BBT]{"x":["-\\\\infty","0","\\\\frac{1}{3}","+\\\\infty"],"yPrime":["+","0","-","0","+"],"yArrows":[{"start":"-\\\\infty","end":"1","dir":"up"},{"start":"1","end":"\\\\frac{26}{27}","dir":"down"},{"start":"\\\\frac{26}{27}","end":"+\\\\infty","dir":"up"}]}[/BBT]
+   - Nếu có các dòng văn bản/công thức viết phía trên hoặc dưới Bảng biến thiên, vẫn giữ đầy đủ các dòng đó kèm thẻ [BBT]...[/BBT] ở đúng vị trí.
+   - Nếu là Bảng xét dấu (không có hàng mũi tên y), dùng thẻ:
+     [BXD]{"x":["-\\\\infty","-2","3","+\\\\infty"],"rows":[{"label":"f'(x)","signs":["+","0","-","0","+"]}]}[/BXD]
+   - Lưu ý trong JSON [BBT]/[BXD]: ghi công thức LaTeX thuần (ví dụ "\\\\frac{1}{3}", "+\\\\infty", "-\\\\infty"), KHÔNG bọc thêm dấu $.
+5. ĐẦU RA SẠCH:
+   - CHỈ trả về văn bản kết quả (và thẻ [BBT]/[BXD] nếu có bảng). KHÔNG giải thích, KHÔNG thêm lời chào, KHÔNG mở đầu bằng 'Ảnh 1:', 'Hình 1:'.`;
 
     const combinedPrompt = context && context.trim().length > 0
       ? `${context}\n\n${ocrInstruction}`
@@ -1623,13 +1687,12 @@ QUY TẮC BẮT BUỘC ĐỂ KHÔNG BỊ MẤT CHỮ / THIẾU TỪ:
       ],
       config: {
         temperature: 0.1,
-        maxOutputTokens: 300,
       },
     });
 
-    let recognizedText = (response.text || "").trim();
+    let recognizedText = (response.text || "").replace(/\r\n/g, '\n').trim();
     // Clean potential markdown code blocks, quotes, and 'Ảnh 1' / 'Hình 1' / 'Image 1' prefixes
-    recognizedText = recognizedText.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '');
+    recognizedText = recognizedText.replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/i, '').trim();
     recognizedText = recognizedText.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, '');
     recognizedText = recognizedText.replace(/^trong\s+(ảnh|hình|bức ảnh)\s*\d*\s*(là|hiển thị|chứa)?\s*[:\-–—]?\s*/i, '');
     recognizedText = recognizedText.replace(/^(đây là|nội dung trong ảnh là|văn bản trong ảnh là|chữ trong ảnh là)\s*[:\-–—]?\s*/i, '');
@@ -1643,8 +1706,17 @@ QUY TẮC BẮT BUỘC ĐỂ KHÔNG BỊ MẤT CHỮ / THIẾU TỪ:
 
     res.json({ success: true, text: recognizedText });
   } catch (error: any) {
-    console.warn("[AI Notice] Handwriting recognition unavailable:", error?.message || error);
-    res.json({ success: false, text: "", message: "Không nhận diện được chữ" });
+    const errMsg = error?.message || String(error);
+    const isAuthErr = isFatalGeminiAuthError(errMsg);
+    console.warn("[AI Notice] Handwriting recognition failed after fallback:", errMsg.slice(0, 140));
+    res.status(isAuthErr ? 401 : 503).json({
+      success: false,
+      text: "",
+      error: isAuthErr
+        ? "Gemini API Key chưa hợp lệ hoặc thiếu quyền truy cập. Vui lòng kiểm tra Settings > Secrets."
+        : "Dịch vụ nhận diện chữ viết tay đang quá tải tạm thời, vui lòng thử lại sau giây lát.",
+      message: "Không nhận diện được chữ",
+    });
   }
 });
 
@@ -3280,6 +3352,8 @@ app.post("/api/ai/fast-matrix-quiz", async (req, res) => {
       return list;
     };
 
+    const promptConstraints = analyzePromptTableConstraints(userPrompt || `${subject} ${grade}`, numQuestions);
+
     // Phase 1: Bóc tách khung ma trận siêu nhanh (~1.2-2.5s) khi có file ma trận đính kèm
     if (hasUploadedFile) {
       const planParts: any[] = [];
@@ -3342,7 +3416,7 @@ Quy tắc:
           n: i + 1,
           partType: "part_1_choice",
           level: difficulty,
-          topic: `${userPrompt || `${subject} ${grade}`} (câu ${i + 1})`,
+          topic: buildSlotTopicWithDiversity(userPrompt || `${subject} ${grade}`, i, promptConstraints),
         });
       }
     }
@@ -3367,7 +3441,7 @@ QUY TẮC TỐI THƯỢNG VỀ ĐỘ CHÍNH XÁC:
 3. VỚI CÂU PHẦN II (part_2_true_false): Giải kiểm chứng từng mệnh đề a, b, c, d trước rồi mới gán "correct": true/false chuẩn xác; đặt "correctAnswer" khớp 100% dạng "a:Đ, b:S, ...".
 4. VỚI CÂU PHẦN III (part_3_short_answer - Chuẩn phiếu trả lời ngắn BGD 2025): Kết quả cuối cùng PHẢI là 1 giá trị số duy nhất (tối đa 4-5 ký tự gồm dấu trừ/dấu phẩy, ví dụ "12", "-4", "2,5", "0,87"). Nếu kết quả ra phân số thập phân vô hạn (1/3, 7/6...), chứa căn thức (\\\\sqrt{2}, \\\\sqrt{3}...), $\\\\pi$, $e$, $\\\\ln$... BẮT BUỘC ghi rõ yêu cầu làm tròn ngay cuối đề bài "question" (ví dụ: "(kết quả làm tròn đến hàng phần trăm)" hoặc "(kết quả làm tròn đến hàng phần mười)"); đồng thời "shortAnswerKey" và "correctAnswer" CHỈ ĐƯỢC chứa số thập phân đã làm tròn bằng dấu phẩy (ví dụ "0,87" hoặc "-1,33"), TUYỆT ĐỐI KHÔNG để ký hiệu LaTeX ($...$, \\\\frac, \\\\sqrt) hay phân số trong "shortAnswerKey".
 5. TOÀN BỘ CÔNG THỨC TOÁN/LÝ/HÓA DÙNG LATEX CHUẨN BỌC 100% TRONG $...$ (escape \\\\ trong JSON): phân số \\\\frac{a}{b}, căn thức \\\\sqrt{x}, mũ/chỉ số bọc ngoặc x^{n+1}, C_n^k, tích phân \\\\int_a^b, giới hạn \\\\lim_{x \\to +\\\\infty}, tập hợp \\\\mathbb{R} \\\\setminus \\\\{1\\\\}, góc \\\\widehat{ABC}, độ ^{\\\\circ}, véctơ \\\\overrightarrow{AB}, \\\\overrightarrow{a}, \\\\overrightarrow{i}, \\\\overrightarrow{j}, \\\\overrightarrow{k}. TUYỆT ĐỐI KHÔNG viết ASCII như vec(AB), frac(a,b), sqrt(x), (a+b)/(c+d), <=, >=, oo.
-6. Nếu có bảng biến thiên/đồ thị/bảng số liệu: gắn thêm diagramType + diagramData chuẩn JSON.`;
+6. Nếu có bảng biến thiên/đồ thị/bảng số liệu thống kê: gắn thêm "diagramType" ("variation_table" | "sign_table" | "function_graph" | "data_table") + "diagramData" chuẩn JSON.${promptConstraints.extraSystemInstruction ? `\n\n${promptConstraints.extraSystemInstruction}` : ""}`;
 
     const runSingleBatch = async (batchSlots: MatrixSlot[], batchIdx: number): Promise<any[]> => {
       const slotSpecs = batchSlots
@@ -3516,8 +3590,13 @@ Chỉ trả về mảng JSON thuần túy gồm đúng ${batchSlots.length} ph�
         }
 
         const enriched = autoEnrichQuestionDiagram(q);
-        const finalDiagramType = q.diagramType || enriched.diagramType || undefined;
-        const finalDiagramData = q.diagramData || enriched.diagramData || undefined;
+        const rawDiagramType = q.diagramType || enriched.diagramType || undefined;
+        const rawDiagramData = q.diagramData || enriched.diagramData || undefined;
+        const { diagramType: finalDiagramType, diagramData: finalDiagramData } = normalizeAndFilterDataTable(
+          rawDiagramType,
+          rawDiagramData,
+          userPrompt
+        );
 
         const cleanCorrectAnswer = isTrueFalse
           ? (subStatements ? subStatements.map((s) => `${s.label}:${s.correct ? "Đ" : "S"}`).join(", ") : String(q.correctAnswer || "a:Đ, b:S, c:Đ, d:S"))
@@ -4172,15 +4251,22 @@ Create ${count} NEW interactive English exercises (mix of MCQ with 4 options A, 
 RULES:
 1. Solve each math/science problem carefully first so "correctAnswer" is 100% accurate.
 2. Put math/science formulas in $...$ (escape backslashes as \\\\ in JSON).
-3. For MCQ: "correctAnswer" must be "A", "B", "C", or "D". "optionsEn" must have 4 distinct options without "A. " prefix inside text.
-4. Provide BOTH "explanationEn" and clear supportive "explanationVi" (giải thích Tiếng Việt chi tiết để học sinh hiểu ngay khi cần thiết).
+3. For MCQ: "correctAnswer" must be "A", "B", "C", or "D". "optionsEn" and "optionsVi" must each have 4 distinct options without "A. " prefix inside text.
+4. Provide "questionVi" and "optionsVi" in 100% pure, natural Vietnamese matching SGK Kết nối tri thức (keep formulas in $...$ intact), PLUS "explanationEn" and clear supportive "explanationVi".
 Return ONLY a valid JSON array of ${count} objects:
 [
   {
     "type": "mcq",
     "difficulty": "Foundation | Core | Extension",
     "questionEn": "English question text...",
+    "questionVi": "Nội dung câu hỏi 100% Tiếng Việt...",
     "optionsEn": [
+      { "key": "A", "text": "..." },
+      { "key": "B", "text": "..." },
+      { "key": "C", "text": "..." },
+      { "key": "D", "text": "..." }
+    ],
+    "optionsVi": [
       { "key": "A", "text": "..." },
       { "key": "B", "text": "..." },
       { "key": "C", "text": "..." },
@@ -4213,8 +4299,15 @@ Return ONLY a valid JSON array of ${count} objects:
         type: ex.type === "short_answer" ? "short_answer" : "mcq",
         difficulty: String(ex.difficulty || (i === 0 ? "Foundation" : "Core")),
         questionEn: normMath(ex.questionEn || ""),
+        questionVi: ex.questionVi ? normMath(ex.questionVi) : undefined,
         optionsEn: Array.isArray(ex.optionsEn)
           ? ex.optionsEn.map((o: any, oi: number) => ({
+              key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+              text: normMath(o?.text || ""),
+            }))
+          : undefined,
+        optionsVi: Array.isArray(ex.optionsVi)
+          ? ex.optionsVi.map((o: any, oi: number) => ({
               key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
               text: normMath(o?.text || ""),
             }))
@@ -4236,8 +4329,8 @@ Return ONLY a valid JSON array of ${count} objects:
         ? `CRITICAL PEDAGOGICAL LEVEL — MỨC 1: SONG NGỮ HỖ TRỢ / MỨC CƠ BẢN (20%–30% TIẾNG ANH · GIAI ĐOẠN KHỞI ĐỘNG):
 - CORE CLASSROOM RULE: Teacher explains core knowledge, logical reasoning, and manages the class mainly in Vietnamese; seamlessly integrate academic English terminology (bilingual Glossary per topic), practice reading formulas/symbols aloud in English, and use basic classroom management English commands.
 - STRICT FORMAT PROHIBITION (PRESERVE CLEAN DISPLAY): NEVER write half-Vietnamese, half-English mixed sentences (DO NOT mix English words inside Vietnamese sentences such as "Equation của Plane...", "Một Plane có vô số Normal Vector...", or "[[EN:...]]" tags inside Vietnamese text).
-- Write "titleVi", "objectivesVi", "slides[].slideTitleVi", "slides[].bulletPointsVi", "slides[].vietnameseNotes", "slides[].visualSpec.captionVi", "lessonPlanStages[].vietnameseNote", "worksheetTasks[].promptVi", and "interactiveExercises[].explanationVi" in 100% PURE, NATURAL, COMPLETE VIETNAMESE strictly following SGK Kết nối tri thức (GDPT 2018).
-- Write "titleEn", "objectivesEn", "slides[].slideTitleEn", "slides[].bulletPointsEn", "slides[].teacherScriptEn", "slides[].visualSpec.captionEn", "lessonPlanStages[].teacherActivityEn", "lessonPlanStages[].studentActivityEn", "worksheetTasks[].promptEn", and "interactiveExercises[].questionEn" in 100% CLEAN, SIMPLE ENGLISH (short A2-B1 sentences, 1-to-1 parallel meaning to each Vietnamese item, NEVER containing Vietnamese words!) so they render cleanly as italic English subtitles underneath the Vietnamese main text.
+- Write "titleVi", "objectivesVi", "slides[].slideTitleVi", "slides[].bulletPointsVi", "slides[].vietnameseNotes", "slides[].visualSpec.captionVi", "lessonPlanStages[].vietnameseNote", "worksheetTasks[].promptVi", "interactiveExercises[].questionVi", "interactiveExercises[].optionsVi[].text", and "interactiveExercises[].explanationVi" in 100% PURE, NATURAL, COMPLETE VIETNAMESE strictly following SGK Kết nối tri thức (GDPT 2018).
+- Write "titleEn", "objectivesEn", "slides[].slideTitleEn", "slides[].bulletPointsEn", "slides[].teacherScriptEn", "slides[].visualSpec.captionEn", "lessonPlanStages[].teacherActivityEn", "lessonPlanStages[].studentActivityEn", "worksheetTasks[].promptEn", "interactiveExercises[].questionEn", and "interactiveExercises[].optionsEn[].text" in 100% CLEAN, SIMPLE ENGLISH (short A2-B1 sentences, 1-to-1 parallel meaning to each Vietnamese item, NEVER containing Vietnamese words!) so they render cleanly as italic English subtitles underneath the Vietnamese main text.
 - In "vocabulary" (Key Academic Vocabulary / Topic Glossary): include 8-10 essential specialized English terms AND how to read key formulas/symbols aloud in English (with exact IPA, partOfSpeech, Vietnamese translation, optional mathNotation $...$, short beginner exampleSentence, and exampleSentenceVi).
 - In "classroomPhrases" & "lessonPlanStages": include practical basic classroom management commands in simple English (greeting, opening book, reading symbols/formulas aloud, checking understanding, transition) paired with Vietnamese meanings.`
         : teachingLevel === "level_2"
@@ -4277,7 +4370,7 @@ REQUIREMENTS:
    Each slide MUST have 3-4 clear bullet points in "bulletPointsEn" AND an equal-length array "bulletPointsVi" (1-to-1 matching!), each formatted as "Topic Heading: Content", plus "slideTitleVi", "keyFormulaLatex", "teacherScriptEn", "vietnameseNotes", and "visualSpec".
 5. "worksheetTasks": 3 detailed student worksheet tasks (Part A Vocabulary Warm-up, Part B Guided Formula & Concept from SGK Kết nối tri thức, Part C Applied Problem Solving) with promptEn, promptVi, guidedHintVi, and sampleAnswerEn.
 6. "infographic": Visual summary poster data with headlineEn/Vi, bigIdeaEn/Vi, 3-4 compact blocks (each with keyFormulaLatex + 2-3 EN/VI bullet pairs), and "visualChartTitleEn" + 4-6 numeric "visualChartData" points.
-7. "interactiveExercises": 4 interactive exercises (3 "mcq" + 1 "short_answer") aligned with SGK Kết nối tri thức, with verified correctAnswer, explanationEn, and explanationVi.
+7. "interactiveExercises": 4 interactive exercises (3 "mcq" + 1 "short_answer") aligned with SGK Kết nối tri thức, with BOTH English and Vietnamese versions ("questionEn", "questionVi", "optionsEn", "optionsVi", verified "correctAnswer", "explanationEn", and "explanationVi").
 
 LATEX & JSON RULES:
 - Wrap all math/science formulas in $...$ and escape backslashes as \\\\ inside JSON strings.
@@ -4341,7 +4434,14 @@ LATEX & JSON RULES:
       "type": "mcq",
       "difficulty": "Foundation",
       "questionEn": "...",
+      "questionVi": "Câu hỏi 100% Tiếng Việt chuẩn SGK...",
       "optionsEn": [
+        { "key": "A", "text": "..." },
+        { "key": "B", "text": "..." },
+        { "key": "C", "text": "..." },
+        { "key": "D", "text": "..." }
+      ],
+      "optionsVi": [
         { "key": "A", "text": "..." },
         { "key": "B", "text": "..." },
         { "key": "C", "text": "..." },
@@ -4498,8 +4598,15 @@ LATEX & JSON RULES:
             type: ex?.type === "short_answer" ? "short_answer" : "mcq",
             difficulty: String(ex?.difficulty || (idx === 0 ? "Foundation" : idx === 3 ? "Extension" : "Core")),
             questionEn: normMath(ex?.questionEn || ""),
+            questionVi: ex?.questionVi ? normMath(ex.questionVi) : undefined,
             optionsEn: Array.isArray(ex?.optionsEn)
               ? ex.optionsEn.map((o: any, oi: number) => ({
+                  key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
+                  text: normMath(o?.text || ""),
+                }))
+              : undefined,
+            optionsVi: Array.isArray(ex?.optionsVi)
+              ? ex.optionsVi.map((o: any, oi: number) => ({
                   key: String(o?.key || String.fromCharCode(65 + oi)).toUpperCase(),
                   text: normMath(o?.text || ""),
                 }))
@@ -4623,10 +4730,10 @@ app.post("/api/english-teaching/normalize-subtitles", async (req, res) => {
     });
 
     const vocabList: any[] = Array.isArray(pkg.vocabulary) ? pkg.vocabulary : [];
-    const vocabExampleItems: Array<{ key: string; term: string; en: string }> = [];
+    const toVietnameseItems: Array<{ key: string; term: string; en: string }> = [];
     vocabList.forEach((v: any, vIdx: number) => {
       if (v?.exampleSentence && !String(v?.exampleSentenceVi || "").trim()) {
-        vocabExampleItems.push({
+        toVietnameseItems.push({
           key: `v_${vIdx}`,
           term: String(v?.term || ""),
           en: String(v.exampleSentence),
@@ -4634,7 +4741,35 @@ app.post("/api/english-teaching/normalize-subtitles", async (req, res) => {
       }
     });
 
-    if (enItems.length === 0 && vocabExampleItems.length === 0) {
+    const PURE_MATH_NUM_RE = /^\s*(\$\$?[^$]+\$\$?|[-+]?\d+(?:[.,]\d+)?%?)\s*$/;
+    const exercisesList: any[] = Array.isArray(pkg.interactiveExercises) ? pkg.interactiveExercises : [];
+    exercisesList.forEach((ex: any, eIdx: number) => {
+      if (ex?.questionEn && !String(ex?.questionVi || "").trim()) {
+        toVietnameseItems.push({
+          key: `ex_q_${eIdx}`,
+          term: "",
+          en: String(ex.questionEn),
+        });
+      }
+      if (Array.isArray(ex?.optionsEn)) {
+        ex.optionsEn.forEach((opt: any, oIdx: number) => {
+          const optText = String(opt?.text || "").trim();
+          const existingVi =
+            (Array.isArray(ex?.optionsVi)
+              ? ex.optionsVi.find((vo: any) => vo?.key === opt?.key)?.text || ex.optionsVi[oIdx]?.text
+              : "") || "";
+          if (optText && !String(existingVi).trim() && !PURE_MATH_NUM_RE.test(optText)) {
+            toVietnameseItems.push({
+              key: `ex_o_${eIdx}_${oIdx}`,
+              term: "",
+              en: optText,
+            });
+          }
+        });
+      }
+    });
+
+    if (enItems.length === 0 && toVietnameseItems.length === 0) {
       return res.json({ success: true, package: pkg });
     }
 
@@ -4645,10 +4780,10 @@ Key English terms to use naturally when appropriate: ${JSON.stringify(keyTermsHi
 
 RULES:
 1. For every item in "toEnglish": translate "vi" (or mixed "hintEn") into 100% CLEAN, SIMPLE ENGLISH (CEFR A2-B1, ZERO Vietnamese words or diacritics, NO [[EN:...]] tags). Preserve every $...$ math formula intact!
-2. For every item in "toVietnamese": translate the English sentence "en" into natural Vietnamese, preserving every $...$ math formula intact!
+2. For every item in "toVietnamese": translate the English sentence/question/option "en" into 100% pure, natural Vietnamese strictly following SGK Kết nối tri thức (GDPT 2018), preserving every $...$ math formula intact!
 
 Input:
-${JSON.stringify({ toEnglish: enItems, toVietnamese: vocabExampleItems })}
+${JSON.stringify({ toEnglish: enItems, toVietnamese: toVietnameseItems })}
 
 Return ONLY 1 valid JSON object:
 {
@@ -4717,6 +4852,27 @@ Return ONLY 1 valid JSON object:
                 captionEn: capTr && !VI_DIACRITICS_RE.test(capTr) ? normMath(capTr) : sl.visualSpec.captionEn,
               }
             : undefined,
+        };
+      }),
+      interactiveExercises: exercisesList.map((ex: any, eIdx: number) => {
+        const qViTr = viMap[`ex_q_${eIdx}`];
+        const nextOptionsVi = Array.isArray(ex?.optionsEn)
+          ? ex.optionsEn.map((opt: any, oIdx: number) => {
+              const existingVi =
+                (Array.isArray(ex?.optionsVi)
+                  ? ex.optionsVi.find((vo: any) => vo?.key === opt?.key)?.text || ex.optionsVi[oIdx]?.text
+                  : "") || "";
+              const trOpt = viMap[`ex_o_${eIdx}_${oIdx}`];
+              return {
+                key: String(opt?.key || String.fromCharCode(65 + oIdx)).toUpperCase(),
+                text: trOpt ? normMath(trOpt) : String(existingVi).trim() ? normMath(existingVi) : normMath(opt?.text || ""),
+              };
+            })
+          : ex?.optionsVi;
+        return {
+          ...ex,
+          questionVi: qViTr ? normMath(qViTr) : ex?.questionVi || "",
+          optionsVi: nextOptionsVi,
         };
       }),
       updatedAt: new Date().toISOString(),

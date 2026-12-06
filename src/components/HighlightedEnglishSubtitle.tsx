@@ -129,6 +129,7 @@ export const HighlightedEnglishSubtitle: React.FC<HighlightedEnglishSubtitleProp
       nodes.push(
         <span
           key={`${segIdx}-hl-${matchIdx++}`}
+          data-preserve-color="true"
           className={
             darkSurface
               ? 'font-extrabold text-amber-300 bg-amber-500/20 px-1 py-0.5 rounded-md'

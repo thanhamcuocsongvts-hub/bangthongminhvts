@@ -148,7 +148,7 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
               <span>Ngân Hàng Từ Vựng & Ký Hiệu Chuyên Ngành ({SUBJECT_ENGLISH_GLOSSARY.length} thuật ngữ)</span>
             </div>
             <h2 className="text-lg sm:text-xl font-black text-white truncate">
-              {selectedSubject} · {subjectTerms.length} thuật ngữ đa cấp độ (Đọc chậm · Nghỉ 3s · Example)
+              {selectedSubject} · {subjectTerms.length} thuật ngữ đa cấp độ (Đọc 2 lần cách 2s · Nghỉ 3s · Example)
             </h2>
           </div>
 
@@ -229,12 +229,16 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
               {filteredTerms.map((item, idx) => {
                 const isSp = speakingTermId === item.id;
                 const phaseText =
-                  isSp && speechPhase === 'waiting'
+                  isSp && speechPhase === 'repeat_waiting'
+                    ? 'Nghỉ 2s...'
+                    : isSp && speechPhase === 'term_repeat'
+                    ? 'Đọc lần 2...'
+                    : isSp && speechPhase === 'waiting'
                     ? 'Nghỉ 3s...'
                     : isSp && speechPhase === 'example'
                     ? 'Đang đọc Ví dụ'
                     : isSp
-                    ? 'Đang đọc từ...'
+                    ? 'Đọc lần 1...'
                     : 'Nghe AI';
 
                 return (
@@ -292,7 +296,7 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
                             ? 'bg-rose-600 border-rose-600 text-white'
                             : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                         }`}
-                        title="Đọc từ → Nghỉ 3s → Nói Example → Đọc chậm ví dụ"
+                        title="Đọc từ lần 1 → Nghỉ 2s → Đọc từ lần 2 → Nghỉ 3s → Nói Example → Đọc chậm ví dụ"
                       >
                         {isSp ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
                         <span>{phaseText}</span>

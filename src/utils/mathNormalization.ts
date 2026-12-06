@@ -515,6 +515,14 @@ export function sanitizeMathExpression(raw: string): string {
   };
   math = math.replace(/\\text\s*\{[^{}]*\}/g, holdText);
 
+  // Convert single-column \begin{bmatrix} ... \end{bmatrix} containing equations/conditions ("hoặc") into SGK left-only bracket
+  math = math.replace(/\\begin\{bmatrix\}([\s\S]*?)\\end\{bmatrix\}/g, (full, body) => {
+    if (!body.includes('&') && /(?:\\\\|\n)/.test(body) && /(?:=|<|>|\\le|\\ge|\\neq|\\in)/.test(body)) {
+      return `\\left[\\begin{array}{l} ${body.trim()} \\end{array}\\right.`;
+    }
+    return full;
+  });
+
   // Normalize accents, vec(...), sqrt(...), frac(...), unicode scripts & set difference
   math = normalizeAccentsAndUnicodeScripts(math);
   math = formatUnitVectorsInMath(math);

@@ -22,6 +22,7 @@ import {
   Mic,
   Minimize,
   Minimize2,
+  Palette,
   Play,
   RotateCcw,
   Sparkles,
@@ -63,6 +64,11 @@ import {
   SlideTransitionMode,
   SlideTransitionSpeed,
 } from '../utils/slideTransitions';
+import {
+  getSavedStringPref,
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 interface TeachingMethodPresentationProps {
   plan: TeachingMethodPlan;
@@ -81,6 +87,7 @@ type PresentationFontId =
   | 'lexend'
   | 'plus_jakarta'
   | 'lora'
+  | 'times'
   | 'nunito'
   | 'handwriting';
 
@@ -127,6 +134,13 @@ const PRESENTATION_FONT_OPTIONS: PresentationFontOption[] = [
     shortLabel: 'Lora Serif',
     description: 'Chữ có chân trang trọng kiểu tạp chí tri thức',
     css: "'Lora', 'Merriweather', serif",
+  },
+  {
+    id: 'times',
+    label: 'Times New Roman',
+    shortLabel: 'Times',
+    description: 'Font chữ chuẩn văn bản & đề thi chính quy',
+    css: "'Times New Roman', Times, serif",
   },
   {
     id: 'nunito',
@@ -557,6 +571,9 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
     } catch (_) {}
     return 'theme_default';
   });
+  const [textColor, setTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_method_stage_text_color', '')
+  );
   const [transitionMode, setTransitionMode] = useState<SlideTransitionMode>(() =>
     getSavedSlideTransition('smartboard_method_slide_transition', 'slide')
   );
@@ -1321,11 +1338,17 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                 setShowTemplateGallery(false);
               }}
               className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${theme.btnSecondary}`}
-              title="Chỉnh cỡ chữ & kiểu font chữ trình chiếu"
+              title="Chỉnh cỡ chữ, kiểu font chữ & màu chữ trình chiếu"
             >
               <Type className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="hidden xl:inline max-w-[95px] truncate">{activeFontOption.shortLabel}</span>
               <span className="tabular-nums opacity-85">{Math.round(fontScale * 100)}%</span>
+              {textColor && (
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/80 shrink-0"
+                  style={{ backgroundColor: textColor }}
+                />
+              )}
               <ChevronDown className="w-3 h-3 opacity-80" />
             </button>
 
@@ -1334,7 +1357,7 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                 <div className="flex items-center justify-between pb-1.5 border-b border-current/15">
                   <span className="text-xs font-bold flex items-center gap-1.5">
                     <Type className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Cỡ chữ &amp; Font chữ trình chiếu</span>
+                    <span>Cỡ chữ, Font chữ &amp; Màu chữ</span>
                   </span>
                   <button
                     type="button"
@@ -1402,10 +1425,76 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
                   </div>
                 </div>
 
+                {/* Text Color Selector */}
+                <div className="pt-2 border-t border-current/15 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold opacity-85">
+                    <span className="flex items-center gap-1.5">
+                      <Palette className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Màu chữ trình chiếu:</span>
+                    </span>
+                    {textColor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTextColor('');
+                          saveStringPref('smartboard_method_stage_text_color', '');
+                        }}
+                        className="text-amber-400 hover:underline cursor-pointer"
+                      >
+                        Mặc định
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PRESENTATION_TEXT_COLOR_CHOICES.map((c) => {
+                      const active = textColor === c.value;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setTextColor(c.value);
+                            saveStringPref('smartboard_method_stage_text_color', c.value);
+                          }}
+                          title={c.label}
+                          className={`w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer transition-transform ${
+                            active ? 'ring-2 ring-amber-400 scale-110 border-white' : 'border-current/25 hover:scale-105'
+                          }`}
+                          style={{ background: c.swatch }}
+                        >
+                          {active && (
+                            <Check
+                              className={`w-3 h-3 ${
+                                c.value === '#ffffff' || c.value === '#fde047' || c.value === '#34d399' || c.value === '#38bdf8'
+                                  ? 'text-slate-950'
+                                  : 'text-white'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      className="w-6 h-6 rounded-full border border-current/30 bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 flex items-center justify-center cursor-pointer overflow-hidden"
+                      title="Tự chọn màu chữ tùy ý"
+                    >
+                      <input
+                        type="color"
+                        value={textColor || (theme.isLight ? '#0f172a' : '#ffffff')}
+                        onChange={(e) => {
+                          setTextColor(e.target.value);
+                          saveStringPref('smartboard_method_stage_text_color', e.target.value);
+                        }}
+                        className="opacity-0 w-full h-full cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 {/* Font Family Selector */}
                 <div className="pt-2 border-t border-current/15 space-y-1.5">
                   <div className="text-[11px] font-bold opacity-80">Kiểu Font chữ bài giảng:</div>
-                  <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                  <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
                     {PRESENTATION_FONT_OPTIONS.map((f) => {
                       const active = fontId === f.id;
                       return (
@@ -1503,7 +1592,13 @@ export const TeachingMethodPresentation: React.FC<TeachingMethodPresentationProp
       <main className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll p-2.5 sm:p-4 md:p-6 flex items-start sm:items-center justify-center relative">
         <div
           key={`${currentSlide.id}_${themeId}_${transitionMode}`}
-          className={`w-full max-w-7xl rounded-3xl border p-5 sm:p-8 md:p-10 space-y-6 relative overflow-hidden ${theme.cardClass} ${slideAnimClass}`}
+          className={`w-full max-w-7xl rounded-3xl border p-5 sm:p-8 md:p-10 space-y-6 relative overflow-hidden ${theme.cardClass} ${slideAnimClass} ${
+            activeFontOption.css ? 'presentation-font-scope' : ''
+          } ${textColor ? 'presentation-color-scope' : ''}`}
+          style={{
+            ...(activeFontOption.css ? ({ '--presentation-font-family': activeFontOption.css } as React.CSSProperties) : {}),
+            ...(textColor ? ({ '--presentation-text-color': textColor } as React.CSSProperties) : {}),
+          }}
         >
           {/* Architectural / Geometric Stage Accents (tailored to template) */}
           {theme.frameOrnament === 'blueprint' && (

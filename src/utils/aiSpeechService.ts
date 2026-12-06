@@ -3762,18 +3762,26 @@ export function speakSimpleEnglishFeedback(
   });
 }
 
-export type DelayedTermSpeechPhase = 'term' | 'waiting' | 'example';
+export type DelayedTermSpeechPhase =
+  | 'term'
+  | 'repeat_waiting'
+  | 'term_repeat'
+  | 'waiting'
+  | 'example';
 
 export interface DelayedTermSpeechOptions extends SpeakOptions {
   pauseMs?: number;
+  repeatCount?: number;
+  repeatPauseMs?: number;
   onPhaseChange?: (phase: DelayedTermSpeechPhase) => void;
 }
 
 /**
  * Đọc chậm & rõ 1 thuật ngữ Tiếng Anh:
- * 1) Đọc từ vựng chậm rãi
- * 2) Nghỉ im lặng 3 giây (mặc định 3000ms) để học sinh nghe thấm và lặp lại
- * 3) Nói "Example." rồi đọc ví dụ cụ thể thật chậm, rõ lời cho người mới học
+ * 1) Đọc từ vựng lần 1
+ * 2) Nghỉ 2 giây (mặc định 2000ms), sau đó đọc lại từ vựng lần 2
+ * 3) Nghỉ im lặng 3 giây (mặc định 3000ms) để học sinh nghe thấm và lặp lại
+ * 4) Nói "Example." rồi đọc ví dụ cụ thể thật chậm, rõ lời cho người mới học
  */
 export function speakTermWithDelayedExample(
   termText: string,
@@ -3785,6 +3793,10 @@ export function speakTermWithDelayedExample(
 
   const cleanExample = cleanMathForVietnameseTTS(exampleText || '', true);
   const pauseMs = typeof options.pauseMs === 'number' ? Math.max(0, options.pauseMs) : 3000;
+  const repeatCount =
+    typeof options.repeatCount === 'number' ? Math.max(1, Math.round(options.repeatCount)) : 2;
+  const repeatPauseMs =
+    typeof options.repeatPauseMs === 'number' ? Math.max(0, options.repeatPauseMs) : 2000;
 
   unlockWebAudio();
   stopAllSpeech();
@@ -3855,6 +3867,16 @@ export function speakTermWithDelayedExample(
       options.onPhaseChange?.('term');
       await speakUtteranceAsync(cleanTerm, termRate);
       if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+
+      for (let rep = 2; rep <= repeatCount; rep++) {
+        options.onPhaseChange?.('repeat_waiting');
+        await sleepCancellable(repeatPauseMs);
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+
+        options.onPhaseChange?.('term_repeat');
+        await speakUtteranceAsync(cleanTerm, termRate);
+        if (isSpeechCancelled || mySession !== activeSpeechSessionId) return;
+      }
 
       if (cleanExample) {
         options.onPhaseChange?.('waiting');

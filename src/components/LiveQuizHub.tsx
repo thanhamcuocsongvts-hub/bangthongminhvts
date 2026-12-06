@@ -182,6 +182,11 @@ import {
   getLiveExamStorageKeys,
   normalizeTeacherOwnerId,
 } from '../utils/teacherPrivacy';
+import {
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  getSavedStringPref,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 if (typeof window !== 'undefined' && 'Worker' in window && pdfjsLib) {
   try {
@@ -246,6 +251,13 @@ const PRESENTATION_FONTS: PresentationFontOption[] = [
     subtitle: 'Chuẩn mực đề thi & sách giáo khoa',
     cssFamily: "'Times New Roman', Times, serif",
     badgeText: 'Chuẩn SGK',
+  },
+  {
+    id: 'handwriting',
+    name: 'Chữ viết tay phấn bảng',
+    subtitle: 'Mô phỏng nét chữ giáo viên viết bảng',
+    cssFamily: "'Playpen Sans', 'Patrick Hand', cursive, sans-serif",
+    badgeText: 'Viết bảng',
   },
 ];
 
@@ -968,6 +980,77 @@ interface UploadedMatrixFile {
   extractedText?: string;
 }
 
+interface PromptTopicTextareaProps {
+  initialValue: string;
+  syncTick: number;
+  valueRef: React.MutableRefObject<string>;
+  onCommit: (val: string) => void;
+}
+
+const PromptTopicTextarea: React.FC<PromptTopicTextareaProps> = React.memo(
+  ({ initialValue, syncTick, valueRef, onCommit }) => {
+    const [localValue, setLocalValue] = useState<string>(initialValue);
+    const isComposingRef = useRef<boolean>(false);
+    const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+      setLocalValue(valueRef.current || initialValue);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [syncTick]);
+
+    useEffect(() => {
+      return () => {
+        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      };
+    }, []);
+
+    const scheduleCommit = (nextVal: string) => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        React.startTransition(() => {
+          onCommit(nextVal);
+        });
+      }, 650);
+    };
+
+    const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const nextVal = e.target.value;
+      setLocalValue(nextVal);
+      valueRef.current = nextVal;
+      if (!isComposingRef.current) {
+        scheduleCommit(nextVal);
+      }
+    };
+
+    return (
+      <textarea
+        value={localValue}
+        onChange={handleChange}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+          if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+        }}
+        onCompositionEnd={(e) => {
+          isComposingRef.current = false;
+          const nextVal = e.currentTarget.value;
+          setLocalValue(nextVal);
+          valueRef.current = nextVal;
+          scheduleCommit(nextVal);
+        }}
+        onBlur={(e) => {
+          if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+          const nextVal = e.currentTarget.value;
+          valueRef.current = nextVal;
+          onCommit(nextVal);
+        }}
+        placeholder="Ví dụ: Tạo 4 câu Toán 12 Khảo sát hàm số, 2 câu mức nhận biết, 1 câu thông hiểu, 1 câu vận dụng có bảng xét dấu..."
+        rows={3}
+        className="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 resize-none transition-colors placeholder:text-slate-400"
+      />
+    );
+  }
+);
+
 export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
   roomState,
   textScale,
@@ -1040,6 +1123,9 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
       return 26;
     }
   });
+  const [boardTextColor, setBoardTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_presentation_text_color', '')
+  );
   const [boardLayout, setBoardLayout] = useState<PresentationLayoutMode>(() => {
     try {
       const saved = localStorage.getItem('smartboard_presentation_layout');
@@ -1102,6 +1188,11 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
       localStorage.setItem('smartboard_presentation_font_size', String(clamped));
     } catch (_) {}
   };
+  const handleSelectBoardTextColor = (color: string) => {
+    setBoardTextColor(color);
+    saveStringPref('smartboard_presentation_text_color', color);
+  };
+  const hasCustomBoardTextColor = Boolean(boardTextColor && boardTextColor.trim().length > 0);
   const handleSelectBoardLayout = (layout: PresentationLayoutMode) => {
     setBoardLayout(layout);
     try {
@@ -1247,6 +1338,16 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
   // Creator state
   const [promptTopic, setPromptTopic] = useState<string>('');
+  const promptTopicRef = useRef<string>('');
+  const [promptSyncTick, setPromptSyncTick] = useState<number>(0);
+  const handleCommitPromptTopic = React.useCallback((val: string) => {
+    setPromptTopic(val);
+  }, []);
+  const setProgrammaticPrompt = React.useCallback((val: string) => {
+    promptTopicRef.current = val;
+    setPromptTopic(val);
+    setPromptSyncTick((t) => t + 1);
+  }, []);
   const [uploadedFile, setUploadedFile] = useState<UploadedMatrixFile | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<string>('Toán học');
   const [selectedGrade, setSelectedGrade] = useState<string>('Lớp 12');
@@ -2089,7 +2190,11 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
     try {
       const clientApiKey = getGeminiApiKey();
-      const trimmedPrompt = promptTopic.trim();
+      const currentPromptText = promptTopicRef.current || promptTopic;
+      if (currentPromptText !== promptTopic) {
+        setPromptTopic(currentPromptText);
+      }
+      const trimmedPrompt = currentPromptText.trim();
       const effectivePrompt = uploadedFile
         ? trimmedPrompt
         : trimmedPrompt || currentLesson?.title || `${selectedSubject} ${selectedGrade}`;
@@ -2182,9 +2287,10 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
       setGenerationTimeMs(elapsed);
 
       if (questions && questions.length > 0) {
+        const currentPromptForSeed = promptTopicRef.current || promptTopic;
         const balancedQuestions = balanceQuizAnswerDistribution(
           questions,
-          `${promptTopic || selectedGrade}_${Date.now()}`
+          `${currentPromptForSeed || selectedGrade}_${Date.now()}`
         );
         setGeneratedQuestions(balancedQuestions);
         setCreatorMobilePane('questions');
@@ -2216,8 +2322,9 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
     if (questionsToDeploy.length === 0) return;
 
     const cleanMatrixTitle = uploadedFile?.name ? uploadedFile.name.replace(/\.[^/.]+$/, '') : '';
-    const resolvedTitle = promptTopic
-      ? `Đề thi: ${promptTopic}`
+    const latestPromptTopic = (promptTopicRef.current || promptTopic).trim();
+    const resolvedTitle = latestPromptTopic
+      ? `Đề thi: ${latestPromptTopic}`
       : cleanMatrixTitle
         ? `Đề theo ma trận: ${cleanMatrixTitle}`
         : `${selectedSubject} - ${selectedGrade}`;
@@ -2282,8 +2389,9 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
     setStatusMessage('📄 Đang xử lý công thức OMML & khởi tạo tệp Word (.docx)...');
 
     try {
+      const latestPromptTitle = (promptTopicRef.current || promptTopic).trim();
       await exportExamToWordDocx({
-        title: promptTopic || currentLesson?.title || `ĐỀ KIỂM TRA ĐỊNH KỲ ${selectedSubject.toUpperCase()}`,
+        title: latestPromptTitle || currentLesson?.title || `ĐỀ KIỂM TRA ĐỊNH KỲ ${selectedSubject.toUpperCase()}`,
         subject: selectedSubject,
         grade: selectedGrade,
         questions: questionsToExport,
@@ -2410,7 +2518,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
         localStorage.setItem(liveStorageKeys.questionsKey, JSON.stringify(nextLive));
       } catch (_) {}
       if (onApplyQuestions) {
-        onApplyQuestions(nextLive, activeQuizTitle || promptTopic || `${selectedSubject} - ${selectedGrade}`);
+        onApplyQuestions(nextLive, activeQuizTitle || promptTopicRef.current || promptTopic || `${selectedSubject} - ${selectedGrade}`);
       }
     }
   };
@@ -3163,7 +3271,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
           {(generatedQuestions.length > 0 || questions.length > 0) && (
             <button
               onClick={() => {
-                setSaveQuizTitle(promptTopic || currentLesson?.title || `Bài tập trắc nghiệm ${selectedSubject} - ${new Date().toLocaleDateString('vi-VN')}`);
+                setSaveQuizTitle(promptTopicRef.current || promptTopic || currentLesson?.title || `Bài tập trắc nghiệm ${selectedSubject} - ${new Date().toLocaleDateString('vi-VN')}`);
                 setSaveQuizSubject(selectedSubject);
                 setSaveQuizGrade(selectedGrade);
                 setShowSaveQuizModal(true);
@@ -3344,12 +3452,11 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                 <span>1. Nhập yêu cầu tạo câu hỏi / Chủ đề bài học:</span>
                 <span className="text-[11px] text-indigo-600 font-semibold">Tự do hoặc theo ma trận</span>
               </label>
-              <textarea
-                value={promptTopic}
-                onChange={(e) => setPromptTopic(e.target.value)}
-                placeholder="Ví dụ: Tạo 4 câu Toán 12 Khảo sát hàm số, 2 câu mức nhận biết, 1 câu thông hiểu, 1 câu vận dụng có bảng xét dấu..."
-                rows={3}
-                className="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 resize-none transition-all placeholder:text-slate-400"
+              <PromptTopicTextarea
+                initialValue={promptTopic}
+                syncTick={promptSyncTick}
+                valueRef={promptTopicRef}
+                onCommit={handleCommitPromptTopic}
               />
 
               {/* Quick suggestion chips */}
@@ -3358,7 +3465,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => setPromptTopic(pr.prompt)}
+                    onClick={() => setProgrammaticPrompt(pr.prompt)}
                     className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 text-[11px] font-semibold transition-all"
                   >
                     {pr.label}
@@ -4010,7 +4117,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                             content={q.question}
                             diagramType={q.diagramType}
                             diagramData={q.diagramData}
-                            textClassName="text-base font-bold text-slate-900 leading-relaxed mb-3"
+                            textClassName="text-lg font-bold text-slate-900 leading-relaxed mb-3"
                           />
                         </div>
 
@@ -4032,7 +4139,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                                       <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0">
                                         {subKey}
                                       </span>
-                                      <div className="text-sm font-semibold text-slate-800 pt-0.5">
+                                      <div className="text-base font-semibold text-slate-800 pt-0.5">
                                         <MathFormulaRenderer content={subText} />
                                       </div>
                                     </div>
@@ -4075,7 +4182,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                               <Sparkles className="w-4 h-4 text-amber-600" />
                               <span>Hướng Dẫn Chấm Tự Luận & Thang Điểm:</span>
                             </div>
-                            <div className="text-xs text-slate-800 leading-relaxed font-medium bg-white/80 p-3 rounded-xl border border-amber-200/60">
+                            <div className="text-sm text-slate-800 leading-relaxed font-medium bg-white/80 p-3 rounded-xl border border-amber-200/60">
                               <MathFormulaRenderer content={q.essayRubric || q.explanation || 'Xem hướng dẫn giải chi tiết bên dưới.'} />
                             </div>
                           </div>
@@ -4102,7 +4209,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                                   >
                                     {opt.key}
                                   </span>
-                                  <div className="flex-1 text-sm font-semibold pt-0.5">
+                                  <div className="flex-1 text-base font-semibold pt-0.5">
                                     <MathFormulaRenderer content={opt.text} />
                                   </div>
                                   {isCorrect && (
@@ -4116,7 +4223,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
                         {/* Explanation */}
                         {q.explanation && (
-                          <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 text-xs text-amber-950 flex items-start gap-2.5">
+                          <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 text-sm text-amber-950 leading-relaxed flex items-start gap-2.5">
                             <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                             <div>
                               <span className="font-bold text-amber-900">Giải thích chi tiết: </span>
@@ -4945,11 +5052,17 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                       setShowBoardTransitionMenu(false);
                     }}
                     className="px-2.5 py-2 border-x border-current/15 font-bold text-xs md:text-sm flex items-center gap-1.5 hover:bg-black/10 transition-colors cursor-pointer whitespace-nowrap"
-                    title={`Chọn Font chữ (${currentBoardFont.name}) & Cỡ chữ (${boardFontSize}px)`}
+                    title={`Chọn Font (${currentBoardFont.name}), Cỡ (${boardFontSize}px) & Màu chữ`}
                   >
                     <Type className="w-3.5 h-3.5 shrink-0" />
                     <span className="hidden lg:inline max-w-[100px] truncate">{currentBoardFont.name}</span>
                     <span className="font-mono text-[11px] font-black opacity-85 tabular-nums">{boardFontSize}px</span>
+                    {hasCustomBoardTextColor && (
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/75 shrink-0"
+                        style={{ backgroundColor: boardTextColor }}
+                      />
+                    )}
                     <ChevronDown className="w-3 h-3 opacity-80" />
                   </button>
                   <button
@@ -4965,13 +5078,13 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
                 {showBoardFontMenu && (
                   <div
-                    className={`absolute right-0 top-full mt-2 w-80 sm:w-[400px] rounded-2xl border p-4 z-50 space-y-4 ${currentBoardTheme.popoverClass}`}
+                    className={`absolute right-0 top-full mt-2 w-80 sm:w-[400px] max-h-[82vh] overflow-y-auto rounded-2xl border p-4 z-50 space-y-4 ${currentBoardTheme.popoverClass}`}
                   >
                     <div className="flex items-center justify-between pb-2 border-b border-current/15">
                       <div className="flex items-center gap-2">
                         <Type className="w-4 h-4 text-amber-500" />
                         <span className="text-xs font-black uppercase tracking-wider">
-                          Font Chữ &amp; Kích Thước Trình Chiếu
+                          Font, Cỡ Chữ &amp; Màu Chữ Slide
                         </span>
                       </div>
                       <button
@@ -5055,7 +5168,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                     {/* Font Family Selector */}
                     <div className="space-y-1.5">
                       <div className="text-xs font-bold opacity-85">Kiểu Font chữ Slide:</div>
-                      <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                      <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
                         {PRESENTATION_FONTS.map((font) => {
                           const isSel = currentBoardFont.id === font.id;
                           return (
@@ -5099,6 +5212,69 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                             </button>
                           );
                         })}
+                      </div>
+                    </div>
+
+                    {/* Text Color Selector */}
+                    <div className="space-y-2 pt-2 border-t border-current/15">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold opacity-85 flex items-center gap-1.5">
+                          <Palette className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Màu chữ trình chiếu:</span>
+                        </span>
+                        {hasCustomBoardTextColor && (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectBoardTextColor('')}
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-lg cursor-pointer ${
+                              currentBoardTheme.isLight
+                                ? 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                                : 'bg-white/15 hover:bg-white/25 text-amber-200'
+                            }`}
+                          >
+                            Mặc định
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {PRESENTATION_TEXT_COLOR_CHOICES.map((preset) => {
+                          const selected = boardTextColor === preset.value;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleSelectBoardTextColor(preset.value)}
+                              title={preset.label}
+                              className={`w-7 h-7 rounded-full border flex items-center justify-center transition-transform cursor-pointer ${
+                                selected
+                                  ? 'ring-2 ring-amber-400 scale-110 border-white'
+                                  : 'border-black/25 hover:scale-105'
+                              }`}
+                              style={{ background: preset.swatch }}
+                            >
+                              {selected && (
+                                <Check
+                                  className={`w-3.5 h-3.5 ${
+                                    preset.value === '#ffffff' || preset.value === '#fde047'
+                                      ? 'text-slate-900'
+                                      : 'text-white drop-shadow'
+                                  }`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                        <label
+                          className="w-7 h-7 rounded-full border border-dashed border-current/40 flex items-center justify-center cursor-pointer overflow-hidden bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500"
+                          title="Tự chọn bảng màu tùy ý"
+                        >
+                          <input
+                            type="color"
+                            value={hasCustomBoardTextColor ? boardTextColor : currentBoardTheme.isLight ? '#0f172a' : '#ffffff'}
+                            onChange={(e) => handleSelectBoardTextColor(e.target.value)}
+                            className="opacity-0 w-full h-full cursor-pointer"
+                          />
+                        </label>
                       </div>
                     </div>
                   </div>
@@ -5625,7 +5801,16 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                     boardLayout === 'split'
                       ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start flex-1'
                       : 'space-y-5 flex-1 flex flex-col justify-center'
-                  } ${getSlideTransitionClass(boardTransitionMode, boardSlideDirection, boardTransitionsEnabled)}`}
+                  } ${hasCustomBoardTextColor ? 'presentation-color-scope' : ''} ${getSlideTransitionClass(
+                    boardTransitionMode,
+                    boardSlideDirection,
+                    boardTransitionsEnabled
+                  )}`}
+                  style={
+                    hasCustomBoardTextColor
+                      ? ({ '--presentation-text-color': boardTextColor } as React.CSSProperties)
+                      : undefined
+                  }
                 >
                   {/* 1. Clear & Prominent Question Card (ĐỀ BÀI) */}
                   <div className={boardLayout === 'split' ? 'lg:col-span-6' : 'w-full'}>
@@ -5651,7 +5836,10 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                           <div className="p-6 md:p-8">
                             <div className={`flex items-center justify-between pb-3.5 mb-4 border-b flex-wrap gap-3 ${currentBoardTheme.questionDividerClass}`}>
                               <div className="flex items-center gap-3 flex-wrap">
-                                <span className={`px-3.5 py-1.5 rounded-xl font-black text-xs md:text-sm uppercase tracking-wide flex items-center gap-1.5 shadow-sm tabular-nums ${currentBoardTheme.questionBadgeClass}`}>
+                                <span
+                                  data-preserve-color="true"
+                                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs md:text-sm uppercase tracking-wide flex items-center gap-1.5 shadow-sm tabular-nums ${currentBoardTheme.questionBadgeClass}`}
+                                >
                                   <FileText className="w-4 h-4" />
                                   <span>ĐỀ BÀI CÂU {activeIndex + 1}/{questions.length}</span>
                                 </span>
@@ -5752,10 +5940,12 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                                 return (
                                   <div
                                     key={sIdx}
+                                    data-preserve-color={boardTfRevealed && (isSubRight || isSubWrong) ? 'true' : undefined}
                                     className={`p-4 md:p-5 rounded-2xl border-2 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${rowCardClass}`}
                                   >
                                     <div className="flex items-start gap-3.5 flex-1 min-w-0">
                                       <div
+                                        data-preserve-color="true"
                                         className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-lg shrink-0 border shadow-sm ${
                                           boardTfRevealed && isSubRight
                                             ? 'bg-emerald-300 text-slate-950 border-emerald-200'
@@ -5866,6 +6056,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
                             {boardShortAnswerRevealed ? (
                               <div
+                                data-preserve-color="true"
                                 className="px-7 py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-black shadow-xl border-2 border-emerald-200 tabular-nums"
                                 style={{ fontSize: `${boardShortAnswerFontSize}px` }}
                               >
@@ -5963,14 +6154,17 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                                 type="button"
                                 onClick={() => handleBoardOptionClick(opt.key)}
                                 disabled={hasAnswered}
+                                data-preserve-color={hasAnswered && (isSelected || isCorrect) ? 'true' : undefined}
                                 className={`p-4 md:p-5 rounded-2xl border-2 transition-all duration-150 flex items-center gap-4 text-left cursor-pointer active:scale-[0.985] select-none relative group min-h-[64px] md:min-h-[72px] ${cardClass}`}
                               >
                                 <div
+                                  data-preserve-color="true"
                                   className={`w-10 h-10 md:w-11 md:h-11 rounded-xl flex items-center justify-center font-black text-lg shrink-0 border transition-all shadow-sm ${badgeClass}`}
                                 >
                                   {opt.key}
                                 </div>
                                 <div
+                                  data-preserve-color={hasAnswered && (isSelected || isCorrect) ? 'true' : undefined}
                                   className={`flex-1 font-bold leading-snug ${optTextClass}`}
                                   style={{
                                     fontFamily: currentBoardFont.cssFamily,
@@ -5981,21 +6175,21 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                                 </div>
 
                                 {hasAnswered && isSelected && isCorrect && (
-                                  <div className="p-1.5 px-3 rounded-xl bg-emerald-300 text-slate-950 font-black flex items-center gap-1 shadow-md text-xs shrink-0">
+                                  <div data-preserve-color="true" className="p-1.5 px-3 rounded-xl bg-emerald-300 text-slate-950 font-black flex items-center gap-1 shadow-md text-xs shrink-0">
                                     <CheckCircle2 className="w-4 h-4" />
                                     <span>ĐÚNG</span>
                                   </div>
                                 )}
 
                                 {hasAnswered && isSelected && !isCorrect && (
-                                  <div className="p-1.5 px-3 rounded-xl bg-rose-300 text-slate-950 font-black flex items-center gap-1 shadow-md text-xs shrink-0">
+                                  <div data-preserve-color="true" className="p-1.5 px-3 rounded-xl bg-rose-300 text-slate-950 font-black flex items-center gap-1 shadow-md text-xs shrink-0">
                                     <X className="w-4 h-4" />
                                     <span>CHƯA ĐÚNG</span>
                                   </div>
                                 )}
 
                                 {hasAnswered && !isSelected && isCorrect && (
-                                  <div className="p-1.5 px-3 rounded-xl bg-emerald-400 text-slate-950 font-black flex items-center gap-1 shadow-md text-xs shrink-0">
+                                  <div data-preserve-color="true" className="p-1.5 px-3 rounded-xl bg-emerald-400 text-slate-950 font-black flex items-center gap-1 shadow-md text-xs shrink-0">
                                     <CheckCircle2 className="w-4 h-4" />
                                     <span>ĐÁP ÁN ĐÚNG</span>
                                   </div>
@@ -6009,7 +6203,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
                     {/* 3. Celebration / Encouragement Feedback Card */}
                     {boardAnswerResult === 'correct' && (
-                      <div className="p-5 md:p-6 rounded-3xl bg-gradient-to-r from-emerald-600 via-teal-600 to-green-700 text-white shadow-2xl flex flex-col md:flex-row items-center justify-between gap-4 border-2 border-emerald-300 animate-fade-in">
+                      <div data-preserve-color="true" className="p-5 md:p-6 rounded-3xl bg-gradient-to-r from-emerald-600 via-teal-600 to-green-700 text-white shadow-2xl flex flex-col md:flex-row items-center justify-between gap-4 border-2 border-emerald-300 animate-fade-in">
                         <div className="flex items-center gap-4">
                           <div className="w-14 h-14 md:w-16 md:h-16 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-3xl shadow-inner shrink-0">
                             🎉
@@ -6052,7 +6246,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                     )}
 
                     {boardAnswerResult === 'wrong' && (
-                      <div className="p-5 md:p-6 rounded-3xl bg-gradient-to-r from-amber-600 via-orange-600 to-rose-700 text-white shadow-2xl flex flex-col md:flex-row items-center justify-between gap-4 border-2 border-amber-300 animate-fade-in">
+                      <div data-preserve-color="true" className="p-5 md:p-6 rounded-3xl bg-gradient-to-r from-amber-600 via-orange-600 to-rose-700 text-white shadow-2xl flex flex-col md:flex-row items-center justify-between gap-4 border-2 border-amber-300 animate-fade-in">
                         <div className="flex items-center gap-4">
                           <div className="w-14 h-14 md:w-16 md:h-16 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-3xl shadow-inner shrink-0">
                             💡
@@ -7144,6 +7338,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
           defaultTitle={
             homeworkCustomTitle ||
             activeQuizTitle ||
+            promptTopicRef.current ||
             promptTopic ||
             currentLesson?.title ||
             `Đề online ${selectedSubject}`

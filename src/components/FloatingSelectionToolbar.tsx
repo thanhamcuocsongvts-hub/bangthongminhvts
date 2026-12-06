@@ -24,6 +24,7 @@ import {
   Square,
   X,
   Check,
+  TrendingUp,
 } from 'lucide-react';
 import { VOICE_TONE_PRESETS, VoiceTonePreset } from '../utils/aiSpeechService';
 
@@ -40,6 +41,8 @@ export interface FloatingSelectionToolbarProps {
   setCalligraphyFont: (font: any) => void;
   isConvertingCalligraphy: boolean;
   onConvert: () => void;
+  isPlottingGraph?: boolean;
+  onPlotGraph?: () => void;
   isSpeakingTTS: boolean;
   ttsVoicePreset: VoiceTonePreset;
   setTtsVoicePreset: (preset: VoiceTonePreset) => void;
@@ -58,6 +61,8 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
   setCalligraphyFont,
   isConvertingCalligraphy,
   onConvert,
+  isPlottingGraph = false,
+  onPlotGraph,
   isSpeakingTTS,
   ttsVoicePreset,
   setTtsVoicePreset,
@@ -109,14 +114,14 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
         onTouchStart={(e) => e.stopPropagation()}
         className={
           isMobile
-            ? 'fixed bottom-20 left-2 right-2 z-50 flex items-center justify-between gap-1.5 bg-slate-950/98 backdrop-blur-2xl border-2 border-purple-400/80 rounded-2xl p-2 shadow-2xl text-white animate-in slide-in-from-bottom-4 duration-200 pointer-events-auto'
+            ? 'fixed bottom-20 left-2 right-2 z-50 flex flex-wrap items-center justify-between gap-1.5 bg-slate-950/98 backdrop-blur-2xl border-2 border-purple-400/80 rounded-2xl p-2 shadow-2xl text-white animate-in slide-in-from-bottom-4 duration-200 pointer-events-auto'
             : 'absolute z-50 flex flex-wrap items-center gap-2 bg-slate-950/95 backdrop-blur-2xl border-2 border-purple-400/80 rounded-2xl p-2 md:p-2.5 shadow-2xl text-white animate-in zoom-in-95 duration-150 pointer-events-auto'
         }
         style={
           isMobile
             ? undefined
             : {
-                left: `${Math.max(12, Math.min(window.innerWidth - 440, sweptSelection.box.minX - boardScrollX))}px`,
+                left: `${Math.max(12, Math.min(window.innerWidth - 580, sweptSelection.box.minX - boardScrollX))}px`,
                 top: `${Math.max(
                   12,
                   sweptSelection.box.minY - boardScrollY > 64
@@ -154,7 +159,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
             e.stopPropagation();
             onConvert();
           }}
-          disabled={isConvertingCalligraphy}
+          disabled={isConvertingCalligraphy || isPlottingGraph}
           className="flex-1 sm:flex-none px-3.5 py-2 bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 hover:brightness-110 active:scale-95 text-white font-black text-xs rounded-xl shadow-xl flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all ring-2 ring-purple-300/50 shrink-0"
         >
           {isConvertingCalligraphy ? (
@@ -170,11 +175,39 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           )}
         </button>
 
+        {/* Action Button: Vẽ Đồ Thị ngay lập tức từ công thức viết tay */}
+        {onPlotGraph && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlotGraph();
+            }}
+            disabled={isPlottingGraph || isConvertingCalligraphy}
+            className="px-3.5 py-2 bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:brightness-110 active:scale-95 text-slate-950 font-black text-xs rounded-xl shadow-xl flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all ring-2 ring-amber-300/60 shrink-0"
+            title="Nhận diện công thức hàm số trong vùng chọn và vẽ đồ thị ngay lên bảng xanh"
+          >
+            {isPlottingGraph ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-950" />
+                <span>Đang vẽ...</span>
+              </>
+            ) : (
+              <>
+                <TrendingUp className="w-3.5 h-3.5 text-slate-950" />
+                <span>{isMobile ? 'Đồ Thị' : '📈 Vẽ Đồ Thị'}</span>
+              </>
+            )}
+          </button>
+        )}
+
         {/* Nút [🔊 Đọc AI] và Menu chọn 4 sắc thái giọng ngay cạnh */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => onSpeak()}
-            disabled={isSpeakingTTS || isConvertingCalligraphy}
+            disabled={isSpeakingTTS || isConvertingCalligraphy || isPlottingGraph}
             className={`px-3 py-2 rounded-xl text-white font-black text-xs shadow-xl flex items-center justify-center gap-1.5 cursor-pointer transition-all shrink-0 ${
               isSpeakingTTS
                 ? 'bg-emerald-600 animate-pulse ring-2 ring-emerald-300'

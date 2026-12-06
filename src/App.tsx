@@ -529,7 +529,20 @@ export default function App() {
 
   // Active Tab & Display Settings (Defaults to Classroom Blackboard on TV, PC and Mobile)
   const [activeTab, setActiveTab] = useState<ActiveTab>('whiteboard');
-  const [textScale, setTextScale] = useState<TextScale>('large'); // Default 125% for 75" TV
+  const [textScale, setTextScale] = useState<TextScale>(() => {
+    try {
+      const saved = localStorage.getItem('smartboard_ui_text_scale');
+      if (saved === 'normal' || saved === 'large' || saved === 'huge') return saved;
+    } catch {}
+    return 'large';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.textScale = textScale;
+    try {
+      localStorage.setItem('smartboard_ui_text_scale', textScale);
+    } catch {}
+  }, [textScale]);
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const lastRoomMutationAtRef = useRef<number>(0);
   const prevSyncedLessonIdRef = useRef<string>('');

@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Maximize2,
   Minimize2,
   Moon,
+  Palette,
   Sun,
+  Type,
   Volume2,
   VolumeX,
   X,
@@ -21,6 +25,13 @@ import {
   unlockWebAudio,
   VOICE_TONE_PRESETS,
 } from '../utils/aiSpeechService';
+import {
+  getSavedStringPref,
+  PRESENTATION_FONT_CHOICES,
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  resolveFontCssById,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 export interface SpotlightTermItem {
   id: string;
@@ -51,6 +62,13 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
   const [currentIndex, setCurrentIndex] = useState<number>(initialIndex);
   const [zoomScale, setZoomScale] = useState<number>(1.05);
   const [darkBoard, setDarkBoard] = useState<boolean>(false);
+  const [fontId, setFontId] = useState<string>(() =>
+    getSavedStringPref('smartboard_spotlight_font', 'plus_jakarta')
+  );
+  const [textColor, setTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_spotlight_text_color', '')
+  );
+  const [showStyleMenu, setShowStyleMenu] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [speechPhase, setSpeechPhase] = useState<DelayedTermSpeechPhase | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -155,13 +173,19 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
 
   if (!isOpen || !current) return null;
 
+  const activeFontCss = resolveFontCssById(fontId);
+
   const phaseLabel =
     speechPhase === 'term'
-      ? 'Bước 1/3 · Đang phát âm từ vựng'
+      ? 'Bước 1/4 · Đang phát âm từ vựng (Lần 1)'
+      : speechPhase === 'repeat_waiting'
+      ? 'Bước 2/4 · Nghỉ 2 giây (Chuẩn bị đọc lại lần 2)'
+      : speechPhase === 'term_repeat'
+      ? 'Bước 3/4 · Đang phát âm từ vựng (Lần 2)'
       : speechPhase === 'waiting'
-      ? 'Bước 2/3 · Nghỉ 3 giây (Học sinh lặp lại)'
+      ? 'Nghỉ 3 giây trước ví dụ (Học sinh lặp lại)'
       : speechPhase === 'example'
-      ? 'Bước 3/3 · Example & Đọc chậm ví dụ'
+      ? 'Bước 4/4 · Example & Đọc chậm ví dụ'
       : null;
 
   return (
@@ -170,7 +194,7 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
       className={`fixed inset-0 z-[120] flex flex-col select-none overflow-hidden ${
         darkBoard ? 'bg-slate-950 text-slate-100' : 'bg-slate-900/95 text-slate-900'
       }`}
-      style={{ fontFamily: "'Plus Jakarta Sans', 'Be Vietnam Pro', sans-serif" }}
+      style={{ fontFamily: activeFontCss || "'Plus Jakarta Sans', 'Be Vietnam Pro', sans-serif" }}
     >
       {/* TOP BAR */}
       <header className="px-4 sm:px-6 py-3 bg-slate-950/90 border-b border-slate-800 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -185,7 +209,7 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
             onClick={() => setDarkBoard((d) => !d)}
@@ -195,6 +219,134 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
             {darkBoard ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-300" />}
             <span className="hidden sm:inline">{darkBoard ? 'Nền sáng' : 'Nền tối'}</span>
           </button>
+
+          {/* Font Family & Text Color Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowStyleMenu((v) => !v)}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Chọn font chữ & màu chữ trình chiếu"
+            >
+              <Type className="w-4 h-4 text-sky-400" />
+              <span className="hidden md:inline">Font &amp; Màu</span>
+              {textColor && (
+                <span
+                  className="w-3 h-3 rounded-full border border-white/70 shrink-0"
+                  style={{ backgroundColor: textColor }}
+                />
+              )}
+              <ChevronDown className="w-3.5 h-3.5 opacity-75" />
+            </button>
+
+            {showStyleMenu && (
+              <div className="absolute right-0 top-full mt-2 w-80 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-3.5 z-50 space-y-3 text-white">
+                <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">
+                  <span className="text-xs font-bold flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Font chữ &amp; Màu chữ trình chiếu</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowStyleMenu(false)}
+                    className="p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Text Color Picker */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                    <span>Màu chữ hiển thị:</span>
+                    {textColor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTextColor('');
+                          saveStringPref('smartboard_spotlight_text_color', '');
+                        }}
+                        className="text-amber-400 hover:underline cursor-pointer"
+                      >
+                        Mặc định
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PRESENTATION_TEXT_COLOR_CHOICES.map((c) => {
+                      const active = textColor === c.value;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setTextColor(c.value);
+                            saveStringPref('smartboard_spotlight_text_color', c.value);
+                          }}
+                          title={c.label}
+                          className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-transform ${
+                            active ? 'ring-2 ring-amber-400 scale-110 border-white' : 'border-slate-600 hover:scale-105'
+                          }`}
+                          style={{ background: c.swatch }}
+                        >
+                          {active && (
+                            <Check
+                              className={`w-3.5 h-3.5 ${
+                                c.value === '#ffffff' || c.value === '#fde047' || c.value === '#34d399' || c.value === '#38bdf8'
+                                  ? 'text-slate-950'
+                                  : 'text-white'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      className="w-7 h-7 rounded-full border border-slate-500 bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 flex items-center justify-center cursor-pointer overflow-hidden"
+                      title="Tự chọn màu chữ tùy ý"
+                    >
+                      <input
+                        type="color"
+                        value={textColor || (darkBoard ? '#ffffff' : '#0f172a')}
+                        onChange={(e) => {
+                          setTextColor(e.target.value);
+                          saveStringPref('smartboard_spotlight_text_color', e.target.value);
+                        }}
+                        className="opacity-0 w-full h-full cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Font Family Selector */}
+                <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-300">Kiểu font chữ:</div>
+                  <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+                    {PRESENTATION_FONT_CHOICES.map((f) => {
+                      const active = fontId === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => {
+                            setFontId(f.id);
+                            saveStringPref('smartboard_spotlight_font', f.id);
+                          }}
+                          style={{ fontFamily: f.css || undefined }}
+                          className={`w-full px-3 py-1.5 rounded-xl text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                            active ? 'bg-emerald-600 text-white' : 'bg-slate-800/70 hover:bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          <span className="truncate">{f.label}</span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-xl px-2 py-1">
             <button
@@ -210,7 +362,7 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setZoomScale((z) => Math.min(1.5, +(z + 0.1).toFixed(2)))}
+              onClick={() => setZoomScale((z) => Math.min(1.8, +(z + 0.1).toFixed(2)))}
               className="p-1 text-slate-300 hover:text-white cursor-pointer"
               title="Phóng to chữ"
             >
@@ -248,8 +400,12 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
             darkBoard
               ? 'bg-slate-900 border-slate-700 text-slate-100'
               : 'bg-white border-slate-200 text-slate-900'
-          }`}
-          style={{ fontSize: `${Math.round(zoomScale * 100)}%` }}
+          } ${activeFontCss ? 'presentation-font-scope' : ''} ${textColor ? 'presentation-color-scope' : ''}`}
+          style={{
+            fontSize: `${Math.round(zoomScale * 100)}%`,
+            ...(activeFontCss ? ({ '--presentation-font-family': activeFontCss } as React.CSSProperties) : {}),
+            ...(textColor ? ({ '--presentation-text-color': textColor } as React.CSSProperties) : {}),
+          }}
         >
           {/* Term Headline */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 border-b pb-6 border-slate-200/40">
@@ -295,18 +451,18 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
                   ? 'bg-rose-600 border-rose-500 text-white'
                   : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
               }`}
-              title="Đọc từ → Nghỉ 3 giây → Nói Example → Đọc chậm ví dụ"
+              title="Đọc từ 2 lần (cách 2 giây) → Nghỉ 3 giây → Nói Example → Đọc chậm ví dụ"
             >
               {isSpeaking ? <VolumeX className="w-6 h-6" /> : <Volume2 className="w-6 h-6" />}
-              <span>{isSpeaking ? 'Dừng đọc' : 'Nghe AI (Từ · Nghỉ 3s · Ví dụ)'}</span>
+              <span>{isSpeaking ? 'Dừng đọc' : 'Nghe AI (Đọc 2 lần · Ví dụ)'}</span>
             </button>
           </div>
 
-          {/* Live 3-step Speech Guidance Bar */}
+          {/* Live Step Speech Guidance Bar */}
           {phaseLabel && (
             <div
               className={`px-5 py-3.5 rounded-2xl border text-base sm:text-lg font-bold flex flex-wrap items-center justify-between gap-3 ${
-                speechPhase === 'waiting'
+                speechPhase === 'waiting' || speechPhase === 'repeat_waiting'
                   ? darkBoard
                     ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
                     : 'bg-amber-50 border-amber-300 text-amber-900'
@@ -317,7 +473,7 @@ export const TermSpotlightModal: React.FC<TermSpotlightModalProps> = ({
             >
               <span>{phaseLabel}</span>
               <span className="text-xs sm:text-sm font-medium opacity-80">
-                Từ vựng → Nghỉ 3s → Example → Đọc chậm ví dụ
+                Từ x2 (cách 2s) → Nghỉ 3s → Example → Đọc chậm ví dụ
               </span>
             </div>
           )}

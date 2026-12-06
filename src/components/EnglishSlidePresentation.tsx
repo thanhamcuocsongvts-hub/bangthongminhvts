@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -18,6 +19,7 @@ import {
   Mic,
   Minimize2,
   MonitorPlay,
+  Palette,
   Play,
   Sparkles,
   Type,
@@ -70,6 +72,12 @@ import {
   SlideTransitionMode,
   SlideTransitionSpeed,
 } from '../utils/slideTransitions';
+import {
+  getSavedStringPref,
+  PRESENTATION_FONT_CHOICES,
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 function splitHeadingAndBody(
   rawText: string,
@@ -284,14 +292,7 @@ interface EnglishSlidePresentationProps {
   onPackageUpdated?: (nextPkg: EnglishTeachingPackage) => void;
 }
 
-type DeckFontId = 'be_vietnam' | 'lexend' | 'plus_jakarta' | 'lora' | 'nunito';
-const FONT_OPTIONS: Array<{ id: DeckFontId; label: string; css: string }> = [
-  { id: 'plus_jakarta', label: 'Plus Jakarta Sans', css: "'Plus Jakarta Sans', 'Be Vietnam Pro', sans-serif" },
-  { id: 'lexend', label: 'Lexend (Dễ đọc xa)', css: "'Lexend', 'Be Vietnam Pro', sans-serif" },
-  { id: 'be_vietnam', label: 'Be Vietnam Pro', css: "'Be Vietnam Pro', sans-serif" },
-  { id: 'lora', label: 'Lora Serif', css: "'Lora', Georgia, serif" },
-  { id: 'nunito', label: 'Nunito', css: "'Nunito', sans-serif" },
-];
+const FONT_OPTIONS = PRESENTATION_FONT_CHOICES.filter((f) => f.id !== 'default');
 
 type ThemeId = 'emerald_clil' | 'midnight_oxford' | 'swiss_clean' | 'warm_chalkboard';
 const THEMES: Record<
@@ -346,7 +347,12 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
   const [isNormalizingSubtitles, setIsNormalizingSubtitles] = useState<boolean>(false);
   const [currentIdx, setCurrentIdx] = useState<number>(initialSlideIndex);
   const [fontScale, setFontScale] = useState<number>(1.35);
-  const [fontId, setFontId] = useState<DeckFontId>('plus_jakarta');
+  const [fontId, setFontId] = useState<string>(() =>
+    getSavedStringPref('smartboard_eng_slide_font', 'plus_jakarta')
+  );
+  const [textColor, setTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_eng_slide_text_color', '')
+  );
   const [themeId, setThemeId] = useState<ThemeId>('emerald_clil');
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [showFontMenu, setShowFontMenu] = useState(false);
@@ -1210,15 +1216,27 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
             )}
           </div>
 
-          {/* Font Family + Size */}
+          {/* Font Family + Size + Text Color */}
           <div className="relative flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-xl px-1.5 py-0.5">
             <button
               type="button"
-              onClick={() => setShowFontMenu((p) => !p)}
+              onClick={() => {
+                setShowFontMenu((p) => !p);
+                setShowThemeMenu(false);
+                setShowTransitionMenu(false);
+                setShowVoiceMenu(false);
+              }}
               className="px-1.5 py-1 text-xs font-bold text-slate-200 hover:text-white flex items-center gap-1 cursor-pointer"
-              title="Đổi kiểu chữ"
+              title="Đổi kiểu chữ & màu chữ trình chiếu"
             >
               <Type className="w-3.5 h-3.5 text-sky-400" />
+              {textColor && (
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/80 shrink-0"
+                  style={{ backgroundColor: textColor }}
+                />
+              )}
+              <ChevronDown className="w-3 h-3 opacity-75" />
             </button>
             <button
               type="button"
@@ -1233,7 +1251,7 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
             </span>
             <button
               type="button"
-              onClick={() => setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(2)))}
+              onClick={() => setFontScale((s) => Math.min(2.2, +(s + 0.1).toFixed(2)))}
               className="p-1 text-slate-300 hover:text-white cursor-pointer"
               title="Tăng cỡ chữ"
             >
@@ -1241,23 +1259,106 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
             </button>
 
             {showFontMenu && (
-              <div className="absolute right-0 top-full mt-2 w-48 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-2 z-50 space-y-1">
-                {FONT_OPTIONS.map((f) => (
+              <div className="absolute right-0 top-full mt-2 w-80 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-3 z-50 space-y-3 text-white">
+                <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">
+                  <span className="text-xs font-bold flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Kiểu chữ &amp; Màu chữ trình chiếu</span>
+                  </span>
                   <button
-                    key={f.id}
                     type="button"
-                    onClick={() => {
-                      setFontId(f.id);
-                      setShowFontMenu(false);
-                    }}
-                    className={`w-full px-3 py-1.5 rounded-xl text-left text-xs font-semibold cursor-pointer ${
-                      fontId === f.id ? 'bg-sky-600 text-white' : 'hover:bg-slate-800 text-slate-200'
-                    }`}
-                    style={{ fontFamily: f.css }}
+                    onClick={() => setShowFontMenu(false)}
+                    className="p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
                   >
-                    {f.label}
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                ))}
+                </div>
+
+                {/* Text Color Picker */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                    <span>Màu chữ hiển thị:</span>
+                    {textColor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTextColor('');
+                          saveStringPref('smartboard_eng_slide_text_color', '');
+                        }}
+                        className="text-amber-400 hover:underline cursor-pointer"
+                      >
+                        Mặc định
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PRESENTATION_TEXT_COLOR_CHOICES.map((c) => {
+                      const active = textColor === c.value;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setTextColor(c.value);
+                            saveStringPref('smartboard_eng_slide_text_color', c.value);
+                          }}
+                          title={c.label}
+                          className={`w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer transition-transform ${
+                            active ? 'ring-2 ring-amber-400 scale-110 border-white' : 'border-slate-600 hover:scale-105'
+                          }`}
+                          style={{ background: c.swatch }}
+                        >
+                          {active && (
+                            <Check
+                              className={`w-3 h-3 ${
+                                c.value === '#ffffff' || c.value === '#fde047' || c.value === '#34d399' || c.value === '#38bdf8'
+                                  ? 'text-slate-950'
+                                  : 'text-white'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      className="w-6 h-6 rounded-full border border-slate-500 bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 flex items-center justify-center cursor-pointer overflow-hidden"
+                      title="Tự chọn màu chữ tùy ý"
+                    >
+                      <input
+                        type="color"
+                        value={textColor || (theme.darkSurface ? '#ffffff' : '#0f172a')}
+                        onChange={(e) => {
+                          setTextColor(e.target.value);
+                          saveStringPref('smartboard_eng_slide_text_color', e.target.value);
+                        }}
+                        className="opacity-0 w-full h-full cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Font Family Picker */}
+                <div className="pt-2 border-t border-slate-800 space-y-1 max-h-48 overflow-y-auto pr-1">
+                  <div className="text-[11px] font-bold text-slate-300 mb-1">Kiểu font chữ:</div>
+                  {FONT_OPTIONS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setFontId(f.id);
+                        saveStringPref('smartboard_eng_slide_font', f.id);
+                        setShowFontMenu(false);
+                      }}
+                      className={`w-full px-3 py-1.5 rounded-xl text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                        fontId === f.id ? 'bg-sky-600 text-white' : 'hover:bg-slate-800 text-slate-200'
+                      }`}
+                      style={{ fontFamily: f.css }}
+                    >
+                      <span>{f.label}</span>
+                      {fontId === f.id && <Check className="w-3.5 h-3.5" />}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -1310,8 +1411,14 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
       <main className="flex-1 min-h-0 overflow-y-auto p-2 sm:p-3 flex flex-col">
         <div
           key={`slide-${clampedIdx}`}
-          className={`w-full max-w-none min-h-full rounded-2xl border shadow-2xl px-6 py-5 sm:px-10 sm:py-7 flex flex-col justify-between gap-5 ${theme.cardBg} ${transitionAnimClass}`}
-          style={{ fontSize: `${Math.round(fontScale * 100)}%` }}
+          className={`w-full max-w-none min-h-full rounded-2xl border shadow-2xl px-6 py-5 sm:px-10 sm:py-7 flex flex-col justify-between gap-5 ${theme.cardBg} ${transitionAnimClass} presentation-font-scope ${
+            textColor ? 'presentation-color-scope' : ''
+          }`}
+          style={{
+            fontSize: `${Math.round(fontScale * 100)}%`,
+            '--presentation-font-family': fontCss,
+            ...(textColor ? ({ '--presentation-text-color': textColor } as React.CSSProperties) : {}),
+          } as React.CSSProperties}
         >
           {clampedIdx === 0 ? (
             /* SLIDE 0: COVER & ACADEMIC GLOSSARY (PROGRESSIVE DISCLOSURE) */
@@ -1590,7 +1697,7 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
 
                     <div className="lg:col-span-7 space-y-3.5">
                       <div className={`text-sm font-extrabold uppercase tracking-wider ${theme.accentText}`}>
-                        Key Academic Vocabulary (Bấm thuật ngữ để mở nghĩa & ví dụ · Nghe AI: đọc từ → nghỉ 3s → Example chậm)
+                        Key Academic Vocabulary (Bấm thuật ngữ để mở nghĩa & ví dụ · Nghe AI: đọc từ 2 lần cách 2s → nghỉ 3s → Example chậm)
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         {displayPkg.vocabulary.slice(0, 8).map((v, idx) => {
@@ -1600,12 +1707,16 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
                           const isVocabSpeaking = speakingLineKey === vKey;
                           const exVi = v.exampleSentenceVi || findGlossaryExampleVi(v.term, v.exampleSentence);
                           const phaseLabel =
-                            isVocabSpeaking && delayedPhase === 'waiting'
+                            isVocabSpeaking && delayedPhase === 'repeat_waiting'
+                              ? 'Nghỉ 2s'
+                              : isVocabSpeaking && delayedPhase === 'term_repeat'
+                              ? 'Lần 2'
+                              : isVocabSpeaking && delayedPhase === 'waiting'
                               ? 'Nghỉ 3s'
                               : isVocabSpeaking && delayedPhase === 'example'
                               ? 'Example'
                               : isVocabSpeaking
-                              ? 'Dừng'
+                              ? 'Lần 1'
                               : 'Nghe AI';
                           return (
                             <div
@@ -1659,7 +1770,7 @@ export const EnglishSlidePresentation: React.FC<EnglishSlidePresentationProps> =
                                         ? 'bg-rose-600 border-rose-500 text-white'
                                         : 'bg-emerald-600/15 border-emerald-500/30 hover:bg-emerald-600 hover:text-white text-emerald-500'
                                     }`}
-                                    title={`Nghe AI đọc "${v.term}", nghỉ 3s rồi đọc chậm Example`}
+                                    title={`Nghe AI đọc "${v.term}" 2 lần (cách 2s), nghỉ 3s rồi đọc chậm Example`}
                                   >
                                     {isVocabSpeaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                                     <span>{phaseLabel}</span>

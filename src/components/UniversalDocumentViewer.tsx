@@ -3,7 +3,7 @@ import {
   X, ZoomIn, ZoomOut, Search, Info,
   FileText, ChevronRight, Download, MonitorPlay,
   Share2, Maximize, FileSpreadsheet, RotateCw, Layers, Pen, Check, Copy, ExternalLink, Table,
-  FolderOpen, ChevronDown, Upload, FileUp, Sparkles, BookOpen, AlertCircle, Loader2
+  FolderOpen, ChevronDown, Upload, FileUp, Sparkles, BookOpen, AlertCircle, Loader2, Type, Palette
 } from 'lucide-react';
 import { LessonDoc } from '../types';
 import { MathFormulaRenderer } from './MathFormulaRenderer';
@@ -14,6 +14,13 @@ import { DocxViewer } from './DocxViewer';
 import { TouchWhiteboard } from './TouchWhiteboard';
 import { exportOriginalLessonFile } from '../utils/exportUtils';
 import { fetchFileFromCloudStore } from '../utils/storageUtils';
+import {
+  PRESENTATION_FONT_CHOICES,
+  PRESENTATION_TEXT_COLOR_CHOICES,
+  resolveFontCssById,
+  getSavedStringPref,
+  saveStringPref,
+} from '../utils/presentationTypography';
 
 interface UniversalDocumentViewerProps {
   lesson: LessonDoc;
@@ -183,7 +190,18 @@ export const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = (
   const [tableSearch, setTableSearch] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
   const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg' | 'xl'>('md');
+  const [textFontId, setTextFontId] = useState<string>(() =>
+    getSavedStringPref('smartboard_udv_font_id', 'default')
+  );
+  const [textColor, setTextColor] = useState<string>(() =>
+    getSavedStringPref('smartboard_udv_text_color', '')
+  );
+  const [showTextColorMenu, setShowTextColorMenu] = useState<boolean>(false);
   const [internalAnnotating, setInternalAnnotating] = useState<boolean>(false);
+
+  const activeTextFontCss = resolveFontCssById(textFontId);
+  const hasCustomTextFont = Boolean(activeTextFontCss);
+  const hasCustomTextColor = Boolean(textColor && textColor.trim().length > 0);
 
   const effectiveAnnotating = propIsAnnotating !== undefined ? propIsAnnotating : internalAnnotating;
   const toggleAnnotating = onToggleAnnotating || (() => setInternalAnnotating((prev) => !prev));
@@ -430,20 +448,116 @@ export const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = (
             </button>
           )}
 
-          {/* Font Size for Text */}
-          {(fileType === 'text' || fileType === 'other') && (
-            <div className="flex items-center gap-0.5 bg-white/10 p-0.5 rounded-lg">
-              {(['sm', 'md', 'lg', 'xl'] as const).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setFontSize(s)}
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                    fontSize === s ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
+          {/* Font Size, Font Family & Text Color for Text */}
+          {(fileType === 'text' || fileType === 'other' || (!isExcel && !isPdf && !isImage && !isDocx && !isPptx)) && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-0.5 bg-white/10 p-0.5 rounded-lg">
+                {(['sm', 'md', 'lg', 'xl'] as const).map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => setFontSize(s)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      fontSize === s ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {s.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1 bg-white/10 px-1.5 py-0.5 rounded-lg">
+                <Type className="w-3 h-3 text-slate-300 shrink-0" />
+                <select
+                  value={textFontId}
+                  onChange={(e) => {
+                    setTextFontId(e.target.value);
+                    saveStringPref('smartboard_udv_font_id', e.target.value);
+                  }}
+                  className="bg-transparent text-slate-200 text-[10px] font-bold outline-none cursor-pointer"
+                  title="Chọn font chữ tài liệu"
                 >
-                  {s.toUpperCase()}
+                  {PRESENTATION_FONT_CHOICES.map((f) => (
+                    <option key={f.id} value={f.id} className="bg-slate-900 text-white">
+                      {f.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowTextColorMenu((v) => !v)}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                    hasCustomTextColor
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                  }`}
+                  title="Chọn màu chữ tài liệu"
+                >
+                  <Palette className="w-3 h-3" />
+                  <span>Màu chữ</span>
                 </button>
-              ))}
+
+                {showTextColorMenu && (
+                  <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-slate-700 bg-slate-900 text-white p-2.5 shadow-2xl z-50 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
+                      <span>Màu chữ trình chiếu</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowTextColorMenu(false)}
+                        className="p-0.5 rounded hover:bg-slate-800 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PRESENTATION_TEXT_COLOR_CHOICES.map((preset) => {
+                        const selected = textColor === preset.value;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setTextColor(preset.value);
+                              saveStringPref('smartboard_udv_text_color', preset.value);
+                            }}
+                            title={preset.label}
+                            className={`w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer ${
+                              selected ? 'ring-2 ring-amber-400 border-white scale-110' : 'border-slate-600'
+                            }`}
+                            style={{ background: preset.swatch }}
+                          >
+                            {selected && (
+                              <Check
+                                className={`w-3 h-3 ${
+                                  preset.value === '#ffffff' || preset.value === '#fde047'
+                                    ? 'text-slate-900'
+                                    : 'text-white drop-shadow'
+                                }`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                      <label
+                        className="w-6 h-6 rounded-full border border-dashed border-slate-400 flex items-center justify-center cursor-pointer overflow-hidden bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500"
+                        title="Tự chọn bảng màu"
+                      >
+                        <input
+                          type="color"
+                          value={hasCustomTextColor ? textColor : '#e2e8f0'}
+                          onChange={(e) => {
+                            setTextColor(e.target.value);
+                            saveStringPref('smartboard_udv_text_color', e.target.value);
+                          }}
+                          className="opacity-0 w-full h-full cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -737,9 +851,20 @@ export const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = (
         {!isExcel && !isPdf && !isImage && cleanDocumentText(lesson.rawText) && lesson.id !== 'empty_lesson' && (
           <div className="flex-1 w-full h-full overflow-y-auto p-4 md:p-8 flex justify-center bg-slate-950">
             <div
-              className={`w-full max-w-4xl bg-slate-900 text-slate-200 rounded-2xl p-6 md:p-8 shadow-2xl border border-slate-800 font-mono leading-relaxed ${fontSizeClasses[fontSize]}`}
+              className={`w-full max-w-4xl bg-slate-900 text-slate-200 rounded-2xl p-6 md:p-8 shadow-2xl border border-slate-800 font-mono leading-relaxed ${
+                fontSizeClasses[fontSize]
+              } ${hasCustomTextFont ? 'presentation-font-scope' : ''} ${
+                hasCustomTextColor ? 'presentation-color-scope' : ''
+              }`}
+              style={{
+                ...(hasCustomTextFont ? { '--presentation-font-family': activeTextFontCss } : {}),
+                ...(hasCustomTextColor ? { '--presentation-text-color': textColor } : {}),
+              } as React.CSSProperties}
             >
-              <div className="pb-4 mb-4 border-b border-slate-800 flex items-center justify-between font-sans">
+              <div
+                data-preserve-color="true"
+                className="pb-4 mb-4 border-b border-slate-800 flex items-center justify-between font-sans"
+              >
                 <span className="text-xs font-bold text-slate-400 uppercase">
                   Văn Bản Tài Liệu: {lesson.title}
                 </span>

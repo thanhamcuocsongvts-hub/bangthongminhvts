@@ -114,73 +114,133 @@ function parseEmbeddedDiagram(content: string): {
 } {
   if (!content) return { cleanContent: content };
 
-  // 1. Nhận diện Bảng xét dấu dạng markdown hoặc text
-  const signTableMatch = content.match(/\|?\s*x\s*\|([^\n]+)\n\s*\|?\s*(?:f'\(x\)|y'|f\(x\)|y)\s*\|([^\n]+)/i);
-  if (signTableMatch) {
-    const rawX = signTableMatch[1].split('|').map((s) => s.trim()).filter(Boolean);
-    const rawSigns = signTableMatch[2].split('|').map((s) => s.trim()).filter(Boolean);
+  // 1a. Nhận diện mọi bảng Markdown thực tế (Bảng biến thiên, Bảng xét dấu, hoặc Bảng số liệu thống kê)
+  const mdLines = content.split(/\r?\n/);
+  for (let start = 0; start < mdLines.length - 1; start++) {
+    const line = mdLines[start].trim();
+    if (line.includes('|') && (line.startsWith('|') || line.split('|').length >= 3)) {
+      let end = start;
+      while (end < mdLines.length && mdLines[end].trim().includes('|')) {
+        end++;
+      }
+      const tableLines = mdLines.slice(start, end).map((l) => l.trim());
+      if (tableLines.length >= 2) {
+        const parsedRows = tableLines
+          .filter((l) => !/^\|?[\s:\-|]+\|?$/.test(l))
+          .map((l) =>
+            l
+              .replace(/^\|/, '')
+              .replace(/\|$/, '')
+              .split('|')
+              .map((c) => c.trim())
+          )
+          .filter((cells) => cells.length >= 2);
 
-    if (rawX.length > 0 && rawSigns.length > 0) {
-      const clean = content.replace(signTableMatch[0], '').trim();
-      return {
-        cleanContent: clean,
-        detectedType: 'sign_table',
-        detectedData: {
-          title: 'Bảng xét dấu của hàm số',
-          x: rawX,
-          rows: [
-            {
-              label: "f'(x)",
-              signs: rawSigns,
+        if (parsedRows.length >= 2) {
+          const cleanContent = [...mdLines.slice(0, start), ...mdLines.slice(end)].join('\n').trim();
+          const firstColLower = (parsedRows[0][0] || '').toLowerCase();
+          const secondColLower = (parsedRows[1]?.[0] || '').toLowerCase();
+
+          if (
+            firstColLower === 'x' &&
+            (secondColLower.includes("y'") || secondColLower.includes("f'") || secondColLower.includes('f(x)') || secondColLower === 'y')
+          ) {
+            const xVals = parsedRows[0].slice(1).filter(Boolean);
+            const row2Signs = parsedRows[1].slice(1).filter((s) => s !== '');
+            if (parsedRows.length >= 3 && (parsedRows[2][0] || '').toLowerCase().includes('y')) {
+              const row3Vals = parsedRows[2].slice(1).filter(Boolean);
+              const arrows: any[] = [];
+              for (let k = 0; k < Math.max(0, xVals.length - 1); k++) {
+                const sign = row2Signs[k * 2 + 1] || row2Signs[k] || '+';
+                const isUp = !sign.includes('-');
+                arrows.push({
+                  start: row3Vals[k] || (isUp ? '-\\infty' : '+\\infty'),
+                  end: row3Vals[k + 1] || (isUp ? '+\\infty' : '-\\infty'),
+                  dir: isUp ? 'up' : 'down',
+                });
+              }
+              return {
+                cleanContent,
+                detectedType: 'variation_table',
+                detectedData: {
+                  title: 'Bảng biến thiên của hàm số',
+                  x: xVals,
+                  yPrime: row2Signs,
+                  yArrows: arrows,
+                },
+              };
+            }
+            return {
+              cleanContent,
+              detectedType: 'sign_table',
+              detectedData: {
+                title: 'Bảng xét dấu',
+                x: xVals,
+                rows: parsedRows.slice(1).map((r) => ({
+                  label: r[0] || "f'(x)",
+                  signs: r.slice(1),
+                })),
+              },
+            };
+          }
+
+          return {
+            cleanContent,
+            detectedType: 'data_table',
+            detectedData: {
+              title: '',
+              headers: parsedRows[0],
+              tableRows: parsedRows.slice(1),
             },
-          ],
-        },
-      };
+          };
+        }
+      }
     }
   }
 
-  // 1b. Nhận diện Bảng xét dấu dạng LaTeX \begin{array} (Khắc phục triệt để lỗi hiển thị raw code)
-  const latexArrayMatch = content.match(/\\begin\{array\}(?:\{[^}]*\})?([\s\S]*?)\\end\{array\}/i);
+  // 1b. Nhận diện Bảng LaTeX \begin{array} hoặc \begin{tabular} (cho cả bảng xét dấu và bảng số liệu thống kê)
+  const latexArrayMatch = content.match(/\\begin\{(array|tabular)\}(?:\{[^}]*\})?([\s\S]*?)\\end\{\1\}/i);
   if (latexArrayMatch) {
-    const inner = latexArrayMatch[1];
-    const lines = inner.split(/\\\\/g).map((l) => l.trim()).filter(Boolean);
-    if (lines.length >= 2) {
-      const xParts = lines[0].split('&').map((p) => p.trim()).filter(Boolean);
-      const secondLineClean = lines[1].replace(/\\hline/g, '').trim();
-      const signParts = secondLineClean.split('&').map((p) => p.trim()).filter(Boolean);
+    const inner = latexArrayMatch[2];
+    const clean = content.replace(latexArrayMatch[0], ' ').replace(/\s{2,}/g, ' ').trim();
+    const rawRows = inner
+      .split(/\\\\/g)
+      .map((l) => l.replace(/\\hline/g, '').trim())
+      .filter(Boolean)
+      .map((l) => l.split('&').map((p) => p.trim()));
 
-      const xVals = xParts.slice(1);
-      const signLabel = signParts[0] || "f'(x)";
-      const signVals = signParts.slice(1);
+    if (rawRows.length >= 2) {
+      const r0Lower = (rawRows[0][0] || '').toLowerCase();
+      const r1Lower = (rawRows[1][0] || '').toLowerCase();
+      if (r0Lower === 'x' && (r1Lower.includes("y'") || r1Lower.includes("f'") || r1Lower === 'y')) {
+        const xVals = rawRows[0].slice(1).filter(Boolean);
+        const signLabel = rawRows[1][0] || "f'(x)";
+        const signVals = rawRows[1].slice(1).filter(Boolean);
+        if (xVals.length > 0 && signVals.length > 0) {
+          return {
+            cleanContent: clean,
+            detectedType: 'sign_table',
+            detectedData: {
+              title: 'Bảng xét dấu của đạo hàm ' + (signLabel.includes('f') ? "f'(x)" : "y'"),
+              x: xVals,
+              rows: rawRows.slice(1).map((r) => ({ label: r[0] || signLabel, signs: r.slice(1) })),
+            },
+          };
+        }
+      }
 
-      if (xVals.length > 0 && signVals.length > 0) {
-        const clean = content.replace(latexArrayMatch[0], ' ').replace(/\s{2,}/g, ' ').trim();
+      if (rawRows[0].length >= 2) {
         return {
           cleanContent: clean,
-          detectedType: 'sign_table',
+          detectedType: 'data_table',
           detectedData: {
-            title: 'Bảng xét dấu của đạo hàm ' + (signLabel.includes('f') ? "f'(x)" : "y'"),
-            x: xVals,
-            rows: [
-              {
-                label: signLabel,
-                signs: signVals,
-              },
-            ],
+            title: '',
+            headers: rawRows[0],
+            tableRows: rawRows.slice(1),
           },
         };
       }
     }
-    const clean = content.replace(latexArrayMatch[0], ' ').replace(/\s{2,}/g, ' ').trim();
-    return {
-      cleanContent: clean,
-      detectedType: 'sign_table',
-      detectedData: {
-        title: 'Bảng xét dấu',
-        x: ['-\\infty', '-1', '2', '+\\infty'],
-        rows: [{ label: "f'(x)", signs: ['+', '0', '-', '0', '+'] }],
-      },
-    };
   }
 
   const lower = content.toLowerCase();
@@ -299,25 +359,7 @@ function parseEmbeddedDiagram(content: string): {
     };
   }
 
-  // 5. Nhận diện Bảng thống kê số liệu
-  if (lower.includes('bảng thống kê') || lower.includes('tần số') || lower.includes('tần suất')) {
-    return {
-      cleanContent: content,
-      detectedType: 'data_table',
-      detectedData: {
-        title: 'Bảng phân bố tần số - tần suất ghép nhóm',
-        headers: ['Khoảng giá trị [a; b)', 'Giá trị đại diện', 'Tần số (n_i)', 'Tần suất (%)'],
-        tableRows: [
-          ['[0; 2)', '1', '5', '10%'],
-          ['[2; 4)', '3', '12', '24%'],
-          ['[4; 6)', '5', '18', '36%'],
-          ['[6; 8)', '7', '10', '20%'],
-          ['[8; 10]', '9', '5', '10%'],
-          ['Tổng cộng', '—', 'n = 50', '100%'],
-        ],
-      },
-    };
-  }
+  // 5. Không tự ý chèn bảng số liệu giả cố định khi AI đã có diagramData hoặc câu hỏi không đính kèm bảng thực tế
 
   // 6. Nhận diện Đồ thị hàm số (bảo đảm 100% câu hỏi có đồ thị đều được vẽ)
   const hasGraphKeywords =
@@ -386,7 +428,7 @@ function parseEmbeddedDiagram(content: string): {
   return { cleanContent: content };
 }
 
-export const QuizRichContentRenderer: React.FC<QuizRichContentRendererProps> = ({
+const QuizRichContentRendererBase: React.FC<QuizRichContentRendererProps> = ({
   content,
   diagramType: initialType,
   diagramData: initialData,
@@ -395,7 +437,10 @@ export const QuizRichContentRenderer: React.FC<QuizRichContentRendererProps> = (
   textStyle,
   isPresentationMode = false,
 }) => {
-  const parsed = parseEmbeddedDiagram(content);
+  const parsed = React.useMemo(
+    () => (initialType && initialData ? { cleanContent: content, detectedType: undefined, detectedData: undefined } : parseEmbeddedDiagram(content)),
+    [content, initialType, initialData]
+  );
   const displayContent = initialType ? content : parsed.cleanContent;
   const diagramType = initialType || parsed.detectedType;
   const diagramData = initialData || parsed.detectedData;
@@ -958,36 +1003,55 @@ export const QuizRichContentRenderer: React.FC<QuizRichContentRendererProps> = (
           )}
 
           {/* ========================================================= */}
-          {/* 7. BẢNG SỐ LIỆU THỐNG KÊ (Địa lý, Lịch sử, Sinh học)     */}
+          {/* 7. BẢNG SỐ LIỆU THỐNG KÊ (Toán, Địa lý, Lịch sử, Sinh)    */}
           {/* ========================================================= */}
-          {diagramType === 'data_table' && diagramData.headers && (diagramData.tableRows || diagramData.rows) && (
-            <div className="w-full max-w-lg bg-white rounded-lg p-2 text-xs font-serif">
-              <table className="w-full border-collapse border-[1.5px] border-slate-900 text-center">
-                <thead>
-                  <tr className="bg-white border-b border-slate-900">
-                    {diagramData.headers.map((h, i) => (
-                      <th key={i} className="p-2 border-r border-slate-900 last:border-r-0 font-bold text-slate-900">
-                        <MathFormulaRenderer content={h} />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {(diagramData.tableRows || []).map((row: string[], rIdx: number) => (
-                    <tr key={rIdx} className="border-b border-slate-900 last:border-b-0 bg-white">
-                      {row.map((cell, cIdx) => (
-                        <td key={cIdx} className="p-1.5 border-r border-slate-900 last:border-r-0 text-slate-900">
-                          <MathFormulaRenderer content={cell} />
-                        </td>
+          {diagramType === 'data_table' &&
+            Array.isArray(diagramData.headers) &&
+            diagramData.headers.length > 0 &&
+            (() => {
+              const bodyRows: string[][] =
+                Array.isArray(diagramData.tableRows) && diagramData.tableRows.length > 0
+                  ? diagramData.tableRows
+                  : Array.isArray(diagramData.rows)
+                    ? (diagramData.rows as any)
+                    : [];
+              if (bodyRows.length === 0) return null;
+              return (
+                <div className="w-full max-w-2xl bg-white rounded-xl p-2.5 text-sm font-sans overflow-x-auto">
+                  {diagramData.title && (
+                    <div className="text-center font-bold text-slate-800 text-xs mb-2">
+                      <MathFormulaRenderer content={diagramData.title} />
+                    </div>
+                  )}
+                  <table className="w-full border-collapse border border-slate-800 text-center">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-800">
+                        {diagramData.headers.map((h: string, i: number) => (
+                          <th key={i} className="px-3 py-2 border-r border-slate-800 last:border-r-0 font-bold text-slate-900">
+                            <MathFormulaRenderer content={String(h ?? '')} />
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bodyRows.map((row: string[], rIdx: number) => (
+                        <tr key={rIdx} className="border-b border-slate-300 last:border-b-0 bg-white">
+                          {(Array.isArray(row) ? row : []).map((cell: string, cIdx: number) => (
+                            <td key={cIdx} className="px-3 py-2 border-r border-slate-300 last:border-r-0 text-slate-900 font-medium">
+                              <MathFormulaRenderer content={String(cell ?? '')} />
+                            </td>
+                          ))}
+                        </tr>
                       ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
         </div>
       )}
     </div>
   );
 };
+
+export const QuizRichContentRenderer = React.memo(QuizRichContentRendererBase);

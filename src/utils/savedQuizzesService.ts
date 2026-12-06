@@ -288,7 +288,7 @@ export const INITIAL_SAVED_ITEMS: SavedEducationalItem[] = [
   },
   {
     id: 'saved_game_race_history',
-    title: 'Game Đường Đua Tri Thức: Lịch Sử Việt Nam Thời Kỳ Kháng Chiến',
+    title: 'Game Đối Kháng Tri Thức: Lịch Sử Việt Nam Thời Kỳ Kháng Chiến',
     type: 'game',
     gameType: 'race',
     subject: 'Lịch sử',
@@ -296,7 +296,7 @@ export const INITIAL_SAVED_ITEMS: SavedEducationalItem[] = [
     questionCount: 4,
     createdAt: STARTER_TIMESTAMP,
     updatedAt: STARTER_TIMESTAMP,
-    notes: 'Trò chơi đua xe chia đội tranh tài giữa các tổ trong lớp.',
+    notes: 'Trò chơi đối kháng 1v1 trực tiếp trên màn hình cảm ứng cho học sinh.',
     questions: [
       {
         id: 'sh1',

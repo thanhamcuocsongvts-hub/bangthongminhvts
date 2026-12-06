@@ -660,6 +660,13 @@ export const HomeworkTrackerView: React.FC<HomeworkTrackerViewProps> = ({
                                     {sub.studentClassName ? `Lớp ${sub.studentClassName} · ` : ''}
                                     Lần {sub.attemptNumber}
                                     {totalChanges > 0 ? ` · Sửa đáp án ${totalChanges} lần` : ''}
+                                    {(sub.activityLog || []).some(
+                                      (ev) => ev.type === 'submit' && String(ev.detail || '').toLowerCase().includes('hết thời gian')
+                                    ) && (
+                                      <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                        Tự động nộp khi hết giờ
+                                      </span>
+                                    )}
                                   </div>
                                 </td>
                                 <td className="py-3 px-3 tabular-nums">

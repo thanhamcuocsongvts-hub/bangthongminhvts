@@ -16,6 +16,8 @@ interface MathFormulaRendererProps {
   className?: string;
   isBlock?: boolean;
   breakOnEquivalence?: boolean;
+  preserveLineBreaks?: boolean;
+  disableAutoEquivalenceBreak?: boolean;
 }
 
 // Convert simple science / chemistry notations like H2O, CO2, C6H12O6, Fe2+, SO4^2-, -> into clean LaTeX
@@ -48,12 +50,14 @@ export function normalizeVectorSyntax(text: string): string {
   return normalizeAccentsAndUnicodeScripts(text);
 }
 
-export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
+const MathFormulaRendererBase: React.FC<MathFormulaRendererProps> = ({
   content,
   text,
   className = '',
   isBlock = false,
   breakOnEquivalence = false,
+  preserveLineBreaks = false,
+  disableAutoEquivalenceBreak = false,
 }) => {
   const { renderedHtml, useBlockWrapper } = useMemo(() => {
     const rawInput = content ?? text ?? '';
@@ -68,12 +72,17 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
     const isSingleMathOnly =
       segments.length === 1 && (segments[0].type === 'math' || segments[0].type === 'display');
 
+    const formatPlain = (val: string) =>
+      preserveLineBreaks ? escapeHtml(val).replace(/\r?\n/g, '<br />') : escapeHtml(val);
+
     if (hasMathDelimiters) {
       const html = segments
         .map((seg) => {
           if (seg.type === 'display') {
             const cleanMath = sanitizeMathExpression(seg.inner);
-            const formattedMath = formatLatexEquivalenceLineBreaks(cleanMath, 16);
+            const formattedMath = disableAutoEquivalenceBreak
+              ? cleanMath
+              : formatLatexEquivalenceLineBreaks(cleanMath, 16);
             try {
               return katex.renderToString(formattedMath, {
                 displayMode: true,
@@ -87,10 +96,9 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
           }
           if (seg.type === 'math') {
             const cleanMath = sanitizeMathExpression(seg.inner);
-            const formattedMath = formatLatexEquivalenceLineBreaks(
-              cleanMath,
-              breakOnEquivalence ? 16 : 36
-            );
+            const formattedMath = disableAutoEquivalenceBreak
+              ? cleanMath
+              : formatLatexEquivalenceLineBreaks(cleanMath, breakOnEquivalence ? 16 : 36);
             const didBreakMultiline = formattedMath !== cleanMath;
             const shouldDisplayMode =
               isBlock || didBreakMultiline || (breakOnEquivalence && isSingleMathOnly);
@@ -105,7 +113,7 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
               return `<span class="font-mono text-indigo-700 bg-indigo-50/50 px-1 py-0.5 rounded font-medium">${escapeHtml(seg.inner)}</span>`;
             }
           }
-          return escapeHtml(seg.value);
+          return formatPlain(seg.value);
         })
         .join('');
 
@@ -119,7 +127,9 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
     if (isBlock || breakOnEquivalence) {
       const latex = formatScienceFormulaToLatex(normalized);
       const cleanMath = sanitizeMathExpression(latex);
-      const formattedMath = formatLatexEquivalenceLineBreaks(cleanMath, 16);
+      const formattedMath = disableAutoEquivalenceBreak
+        ? cleanMath
+        : formatLatexEquivalenceLineBreaks(cleanMath, 16);
       try {
         return {
           renderedHtml: katex.renderToString(formattedMath, {
@@ -131,12 +141,12 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
           useBlockWrapper: true,
         };
       } catch {
-        return { renderedHtml: escapeHtml(normalized), useBlockWrapper: false };
+        return { renderedHtml: formatPlain(normalized), useBlockWrapper: false };
       }
     }
 
-    return { renderedHtml: escapeHtml(normalized), useBlockWrapper: false };
-  }, [content, text, isBlock, breakOnEquivalence]);
+    return { renderedHtml: formatPlain(normalized), useBlockWrapper: false };
+  }, [content, text, isBlock, breakOnEquivalence, preserveLineBreaks, disableAutoEquivalenceBreak]);
 
   return (
     <span
@@ -145,6 +155,8 @@ export const MathFormulaRenderer: React.FC<MathFormulaRendererProps> = ({
     />
   );
 };
+
+export const MathFormulaRenderer = React.memo(MathFormulaRendererBase);
 
 function escapeHtml(text: string): string {
   return text
