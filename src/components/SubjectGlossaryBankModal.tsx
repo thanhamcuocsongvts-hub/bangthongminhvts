@@ -58,6 +58,18 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
   }, [isOpen, defaultSubject]);
 
   useEffect(() => {
+    if (!isOpen || spotlightIndex !== null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        stopAllSpeech();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, spotlightIndex, onClose]);
+
+  useEffect(() => {
     setSelectedCategory('Tất cả');
     setSearchQuery('');
   }, [selectedSubject]);
@@ -141,39 +153,56 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
     >
       <div className="w-full max-w-6xl h-[92dvh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
         {/* HEADER */}
-        <header className="px-5 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-2 text-emerald-400 text-xs font-extrabold uppercase tracking-wider">
-              <BookOpen className="w-4 h-4 shrink-0" />
-              <span>Ngân Hàng Từ Vựng & Ký Hiệu Chuyên Ngành ({SUBJECT_ENGLISH_GLOSSARY.length} thuật ngữ)</span>
+        <header className="px-4 sm:px-5 py-3.5 sm:py-4 bg-slate-900 text-white flex flex-col gap-2.5 shrink-0">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-0.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-emerald-400 text-xs font-extrabold uppercase tracking-wider">
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  Ngân Hàng Từ Vựng &amp; Ký Hiệu Chuyên Ngành ({SUBJECT_ENGLISH_GLOSSARY.length} thuật ngữ)
+                </span>
+              </div>
+              <h2 className="text-base sm:text-xl font-black text-white truncate">
+                {selectedSubject} · {subjectTerms.length} thuật ngữ đa cấp độ (Đọc 2 lần cách 2s · Nghỉ 3s · Example)
+              </h2>
             </div>
-            <h2 className="text-lg sm:text-xl font-black text-white truncate">
-              {selectedSubject} · {subjectTerms.length} thuật ngữ đa cấp độ (Đọc 2 lần cách 2s · Nghỉ 3s · Example)
-            </h2>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="relative hidden md:block">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm ký hiệu, từ vựng, ví dụ..."
+                  className="pl-9 pr-3 py-2 rounded-xl border border-slate-700 bg-slate-800 text-sm text-white placeholder:text-slate-400 w-56 lg:w-64 focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllSpeech();
+                  onClose();
+                }}
+                aria-label="Đóng hộp thoại"
+                title="Đóng (Esc)"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-sm active:scale-95 transition-all"
+              >
+                <X className="w-4 h-4" />
+                <span>Đóng</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm ký hiệu, từ vựng, ví dụ..."
-                className="pl-9 pr-3 py-2 rounded-xl border border-slate-700 bg-slate-800 text-sm text-white placeholder:text-slate-400 w-52 sm:w-64 focus:outline-none focus:border-emerald-400"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                stopAllSpeech();
-                onClose();
-              }}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <X className="w-4 h-4" />
-              <span>Đóng</span>
-            </button>
+          <div className="relative md:hidden">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm ký hiệu, từ vựng, ví dụ..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-700 bg-slate-800 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-400"
+            />
           </div>
         </header>
 

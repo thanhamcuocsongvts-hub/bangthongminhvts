@@ -66,6 +66,8 @@ import {
   ClipboardList,
   Calculator,
   Wrench,
+  ScanSearch,
+  MoreHorizontal,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { QRCodeSVG } from 'qrcode.react';
@@ -76,6 +78,8 @@ import { extractCleanPdfText } from '../utils/pdfTextExtractor';
 import { exportExamToWordDocx } from '../utils/docxExportService';
 import { QuizQuestion, QuizCritiqueItem, RoomState, StudentSubmission, TextScale, ActiveStudent, ClassRoom } from '../types';
 import { QuizRichContentRenderer } from './QuizRichContentRenderer';
+import { ExamRecreatorView } from './ExamRecreatorView';
+import { RecreatedExamQuestion } from '../utils/examRecreator';
 import { MathFormulaRenderer } from './MathFormulaRenderer';
 import { AnalyticsDashboard } from './AnalyticsDashboard';
 import { HomeworkAssignModal } from './HomeworkAssignModal';
@@ -1081,9 +1085,29 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
     [currentLesson, teacher?.name]
   );
 
-  // Mode: Default to 'creator' or switch to 'live', 'presentation', 'exam', 'analytics', or 'homework'
-  const [activeMode, setActiveMode] = useState<'creator' | 'live' | 'presentation' | 'exam' | 'analytics' | 'homework'>('creator');
+  // Mode: Primary ('creator' | 'presentation' | 'recreate') + Mở rộng ('live' | 'exam' | 'analytics' | 'homework')
+  const [activeMode, setActiveMode] = useState<'creator' | 'presentation' | 'recreate' | 'live' | 'exam' | 'analytics' | 'homework'>('creator');
+  const [showMoreModesMenu, setShowMoreModesMenu] = useState<boolean>(false);
+  const moreModesMenuRef = useRef<HTMLDivElement>(null);
   const [creatorMobilePane, setCreatorMobilePane] = useState<'setup' | 'questions'>('setup');
+
+  useEffect(() => {
+    if (!showMoreModesMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreModesMenuRef.current && !moreModesMenuRef.current.contains(e.target as Node)) {
+        setShowMoreModesMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMoreModesMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showMoreModesMenu]);
 
   // Presentation Mode & Gọi học sinh lên bảng State
   const [boardSelectedStudent, setBoardSelectedStudent] = useState<string>('');
@@ -3008,6 +3032,56 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
     setTimeout(() => setQuizToast(null), 3500);
   };
 
+  const applyRecreatedQuestions = async (
+    recreatedQuestions: RecreatedExamQuestion[],
+    examTitle: string,
+    subjectName: string,
+    targetMode: 'creator' | 'presentation' | 'live'
+  ) => {
+    if (!recreatedQuestions || recreatedQuestions.length === 0) return;
+    lastManualQuizLaunchAtRef.current = Date.now();
+    const cleanTitle = (examTitle || '').trim() || `Đề tái tạo ${subjectName || selectedSubject}`;
+
+    setGeneratedQuestions(recreatedQuestions);
+    setLiveExamQuestions(recreatedQuestions);
+    setActiveQuizTitle(cleanTitle);
+    setPromptTopic(cleanTitle);
+    if (subjectName) setSelectedSubject(subjectName);
+    setLocalActiveIndex(0);
+    setCritiqueResults([]);
+    setCritiqueTimeMs(null);
+    resetBoardQuestionInteractions();
+
+    try {
+      localStorage.setItem(liveStorageKeys.questionsKey, JSON.stringify(recreatedQuestions));
+      localStorage.setItem(liveStorageKeys.titleKey, cleanTitle);
+    } catch (_) {}
+
+    if (onApplyQuestions) {
+      await onApplyQuestions(recreatedQuestions, cleanTitle);
+    }
+
+    if (targetMode === 'live' || targetMode === 'presentation') {
+      onControlRoom(0, true);
+      if (targetMode === 'live') {
+        setTimeLeft(recreatedQuestions[0]?.timeLimit || 30);
+        setIsTimerRunning(true);
+        setIsRevealed(false);
+      }
+    }
+
+    setActiveMode(targetMode);
+    gameSounds.playCorrectChime();
+    setQuizToast(
+      targetMode === 'presentation'
+        ? `Đã đưa ${recreatedQuestions.length} câu hỏi tái tạo vào Trình Chiếu!`
+        : targetMode === 'live'
+        ? `Đã phát ${recreatedQuestions.length} câu hỏi tái tạo vào Phòng Thi!`
+        : `Đã nạp ${recreatedQuestions.length} câu hỏi tái tạo vào Soạn Đề AI!`
+    );
+    setTimeout(() => setQuizToast(null), 3500);
+  };
+
   const handleDeleteSavedQuiz = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (window.confirm('Thầy/Cô có chắc chắn muốn xóa bài tập trắc nghiệm này không?')) {
@@ -3130,11 +3204,14 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
       {/* Top Universal Mode Switcher & Room Status Bar (Ẩn hoàn toàn khi trình chiếu câu hỏi Toàn Màn Hình) */}
       {!isScopedPresentationFS && (
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 px-2.5 sm:px-4 lg:px-6 py-2 lg:py-3.5 bg-slate-900 text-white z-20 shrink-0">
-        {/* Left: View Mode Navigation Toggle */}
-        <div className="flex items-center gap-2 min-w-0 w-full lg:w-auto">
-          <div className="bg-slate-800 p-1 rounded-2xl flex items-center gap-1 border border-slate-700 overflow-x-auto scrollbar-none w-full lg:w-auto">
+        {/* Left: View Mode Navigation Toggle (Soạn Đề AI -> Trình Chiếu -> Tái Tạo Đề -> Mở Rộng) */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0 w-full lg:w-auto">
+          <div className="bg-slate-800 p-1 rounded-2xl flex flex-wrap sm:flex-nowrap items-center gap-1 border border-slate-700 w-full sm:w-auto">
             <button
-              onClick={() => setActiveMode('creator')}
+              onClick={() => {
+                setShowMoreModesMenu(false);
+                setActiveMode('creator');
+              }}
               className={`min-h-[38px] px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl text-xs lg:text-sm font-bold flex items-center gap-1.5 lg:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 activeMode === 'creator'
                   ? 'bg-indigo-600 text-white shadow-md'
@@ -3151,25 +3228,9 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
             </button>
 
             <button
-              onClick={() => setActiveMode('live')}
-              className={`min-h-[38px] px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl text-xs lg:text-sm font-bold flex items-center gap-1.5 lg:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                activeMode === 'live'
-                  ? 'bg-emerald-600 text-white shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-              }`}
-            >
-              <Play className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span>Phòng Thi</span>
-              {questions.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-emerald-800 text-[11px] text-emerald-200">
-                  {questions.length}
-                </span>
-              )}
-            </button>
-
-            <button
               id="presentation-mode-nav-btn"
               onClick={() => {
+                setShowMoreModesMenu(false);
                 setActiveMode('presentation');
                 resetBoardQuestionInteractions();
               }}
@@ -3180,63 +3241,163 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
               }`}
               title="Trình chiếu câu hỏi lên màn hình 75 inch và gọi học sinh lên bảng làm bài ngay"
             >
-              <Tv className="w-4 h-4 text-amber-300 shrink-0" />
+              <Tv className={`w-4 h-4 shrink-0 ${activeMode === 'presentation' ? 'text-slate-950' : 'text-amber-300'}`} />
               <span>Trình Chiếu</span>
             </button>
 
             <button
-              id="exam-mode-nav-btn"
-              onClick={() => setActiveMode('exam')}
+              id="recreate-mode-nav-btn"
+              onClick={() => {
+                setShowMoreModesMenu(false);
+                setActiveMode('recreate');
+              }}
               className={`min-h-[38px] px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl text-xs lg:text-sm font-bold flex items-center gap-1.5 lg:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                activeMode === 'exam'
-                  ? 'bg-rose-600 text-white shadow-md'
+                activeMode === 'recreate'
+                  ? 'bg-violet-600 text-white shadow-md'
                   : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
               }`}
+              title="Tải file Word, PDF hoặc Ảnh đề thi để tái tạo nguyên văn kèm hình ảnh minh họa gốc"
             >
-              <ShieldCheck className="w-4 h-4 text-rose-300 shrink-0" />
-              <span>Chế Độ Thi</span>
-              {isExamActive ? (
-                <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-400"></span>
-                </span>
-              ) : (
-                <span className="hidden sm:inline px-1.5 py-0.5 rounded-full bg-slate-700 text-[11px] text-slate-300">
-                  Khóa MH
-                </span>
-              )}
+              <ScanSearch className="w-4 h-4 text-violet-300 shrink-0" />
+              <span>Tái Tạo Đề</span>
             </button>
 
-            <button
-              id="analytics-mode-nav-btn"
-              onClick={() => setActiveMode('analytics')}
-              className={`min-h-[38px] px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl text-xs lg:text-sm font-bold flex items-center gap-1.5 lg:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                activeMode === 'analytics'
-                  ? 'bg-teal-600 text-white shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4 text-teal-300 shrink-0" />
-              <span>Phân Tích</span>
-            </button>
+            {/* Mở Rộng Dropdown: Phòng Thi, Chế Độ Thi, Phân Tích, Đề Online */}
+            <div ref={moreModesMenuRef} className="relative shrink-0">
+              {(() => {
+                const isExpandedModeActive =
+                  activeMode === 'live' ||
+                  activeMode === 'exam' ||
+                  activeMode === 'analytics' ||
+                  activeMode === 'homework';
+                const expandedLabel =
+                  activeMode === 'live'
+                    ? 'Phòng Thi'
+                    : activeMode === 'exam'
+                    ? 'Chế Độ Thi'
+                    : activeMode === 'analytics'
+                    ? 'Phân Tích'
+                    : activeMode === 'homework'
+                    ? 'Đề Online'
+                    : '';
+                return (
+                  <button
+                    type="button"
+                    id="more-modes-nav-btn"
+                    onClick={() => setShowMoreModesMenu((prev) => !prev)}
+                    className={`min-h-[38px] px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl text-xs lg:text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      isExpandedModeActive
+                        ? activeMode === 'live'
+                          ? 'bg-emerald-600 text-white shadow-md'
+                          : activeMode === 'exam'
+                          ? 'bg-rose-600 text-white shadow-md'
+                          : activeMode === 'analytics'
+                          ? 'bg-teal-600 text-white shadow-md'
+                          : 'bg-cyan-600 text-white shadow-md'
+                        : showMoreModesMenu
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+                    }`}
+                  >
+                    <MoreHorizontal className="w-4 h-4 shrink-0" />
+                    <span>{expandedLabel ? `Mở Rộng · ${expandedLabel}` : 'Mở Rộng'}</span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform shrink-0 ${showMoreModesMenu ? 'rotate-180' : ''}`} />
+                  </button>
+                );
+              })()}
 
-            <button
-              id="homework-mode-nav-btn"
-              onClick={() => setActiveMode('homework')}
-              className={`min-h-[38px] px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl text-xs lg:text-sm font-bold flex items-center gap-1.5 lg:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                activeMode === 'homework'
-                  ? 'bg-emerald-600 text-white shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-              }`}
-            >
-              <ClipboardList className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span>Đề Online</span>
-              {homeworkAssignmentsCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-emerald-800 text-[11px] text-emerald-100 tabular-nums">
-                  {homeworkAssignmentsCount}
-                </span>
+              {showMoreModesMenu && (
+                <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-64 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 z-50 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMode('live');
+                      setShowMoreModesMenu(false);
+                    }}
+                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      activeMode === 'live'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Play className="w-4 h-4 text-emerald-300 shrink-0" />
+                      <span>Phòng Thi</span>
+                    </span>
+                    {questions.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-900/80 text-[11px] text-emerald-200">
+                        {questions.length} câu
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    id="exam-mode-nav-btn"
+                    onClick={() => {
+                      setActiveMode('exam');
+                      setShowMoreModesMenu(false);
+                    }}
+                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      activeMode === 'exam'
+                        ? 'bg-rose-600 text-white'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-rose-300 shrink-0" />
+                      <span>Chế Độ Thi</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-800 text-[11px] text-slate-300 border border-slate-700">
+                      {isExamActive ? 'Đang thi' : 'Khóa MH'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    id="analytics-mode-nav-btn"
+                    onClick={() => {
+                      setActiveMode('analytics');
+                      setShowMoreModesMenu(false);
+                    }}
+                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      activeMode === 'analytics'
+                        ? 'bg-teal-600 text-white'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <BarChart3 className="w-4 h-4 text-teal-300 shrink-0" />
+                      <span>Phân Tích</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    id="homework-mode-nav-btn"
+                    onClick={() => {
+                      setActiveMode('homework');
+                      setShowMoreModesMenu(false);
+                    }}
+                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      activeMode === 'homework'
+                        ? 'bg-cyan-600 text-white'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <ClipboardList className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span>Đề Online</span>
+                    </span>
+                    {homeworkAssignmentsCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-cyan-900/80 text-[11px] text-cyan-100 tabular-nums">
+                        {homeworkAssignmentsCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
               )}
-            </button>
+            </div>
           </div>
 
           <div className="hidden xl:flex items-center gap-2 text-xs text-slate-400 pl-2 shrink-0">
@@ -4117,6 +4278,8 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                             content={q.question}
                             diagramType={q.diagramType}
                             diagramData={q.diagramData}
+                            imageUrl={q.imageUrl}
+                            imageCaption={q.imageCaption}
                             textClassName="text-lg font-bold text-slate-900 leading-relaxed mb-3"
                           />
                         </div>
@@ -4485,6 +4648,8 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                       }
                       diagramType={currentQ.diagramType}
                       diagramData={currentQ.diagramData}
+                      imageUrl={currentQ.imageUrl}
+                      imageCaption={currentQ.imageCaption}
                       textClassName="text-slate-900 font-bold text-lg md:text-xl lg:text-2xl"
                     />
                   </div>
@@ -5885,6 +6050,8 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                                 content={presentationQuestionText || 'Chưa có nội dung đề bài.'}
                                 diagramType={currentQ.diagramType}
                                 diagramData={currentQ.diagramData}
+                                imageUrl={currentQ.imageUrl}
+                                imageCaption={currentQ.imageCaption}
                                 textClassName={`${currentBoardTheme.questionTextClass} font-bold`}
                                 textStyle={{
                                   fontFamily: currentBoardFont.cssFamily,
@@ -6979,6 +7146,51 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
           </div>
         );
       })()}
+
+      {/* Recreate Exam Mode ("Tái Tạo Đề") */}
+      {activeMode === 'recreate' && (
+        <ExamRecreatorView
+          defaultSubject={selectedSubject}
+          apiKey={getGeminiApiKey()}
+          isExportingDocx={isExportingDocx}
+          onSyncQuestionsToCreator={(qs, title, subj) => applyRecreatedQuestions(qs, title, subj, 'creator')}
+          onPresentQuestions={(qs, title, subj) => applyRecreatedQuestions(qs, title, subj, 'presentation')}
+          onDeployQuestionsToLive={(qs, title, subj) => applyRecreatedQuestions(qs, title, subj, 'live')}
+          onAssignHomework={(qs, title) => {
+            setGeneratedQuestions(qs);
+            setHomeworkCustomQuestions(qs);
+            setHomeworkCustomTitle(title || `Đề tái tạo ${selectedSubject}`);
+            setShowHomeworkAssignModal(true);
+          }}
+          onOpenSaveQuiz={(qs, title, subj) => {
+            setGeneratedQuestions(qs);
+            setSaveQuizTitle(title || `Đề tái tạo ${subj || selectedSubject}`);
+            setSaveQuizSubject(subj || selectedSubject);
+            setSaveQuizGrade(selectedGrade);
+            setShowSaveQuizModal(true);
+          }}
+          onExportWordDocx={async (qs, title, subj) => {
+            if (!qs || qs.length === 0) return;
+            setIsExportingDocx(true);
+            try {
+              await exportExamToWordDocx({
+                title: title || `ĐỀ TÁI TẠO ${String(subj || selectedSubject).toUpperCase()}`,
+                subject: subj || selectedSubject,
+                grade: selectedGrade,
+                questions: qs,
+                teacherName: teacher?.name || 'Thầy Trịnh Tuấn',
+                examCode: roomState?.pin?.slice(-3) || '101',
+              });
+              setQuizToast(`Đã xuất file Word (.docx) gồm ${qs.length} câu hỏi & hình ảnh minh họa!`);
+              setTimeout(() => setQuizToast(null), 3500);
+            } catch (err: any) {
+              setStatusMessage(`Lỗi xuất Word: ${err?.message || 'Không thể tạo tệp .docx'}`);
+            } finally {
+              setIsExportingDocx(false);
+            }
+          }}
+        />
+      )}
 
       {/* Analytics Dashboard Mode */}
       {activeMode === 'analytics' && (

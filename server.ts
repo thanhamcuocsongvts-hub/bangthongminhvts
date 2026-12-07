@@ -3228,6 +3228,272 @@ Yêu cầu:
   });
 });
 
+// Faithful Exam Reconstruction ("Tái Tạo Đề") from Word (.docx), PDF pages, or Exam Photos
+app.post("/api/ai/recreate-exam", async (req, res) => {
+  const customApiKey = (req.headers["x-gemini-api-key"] as string) || undefined;
+  const {
+    mode = "vision_pages",
+    fileName = "Đề thi gốc",
+    subject = "Toán học",
+    structuredText = "",
+    mediaImages = [],
+    pages = [],
+  } = req.body || {};
+
+  if (mode === "docx_structured" && !String(structuredText || "").trim()) {
+    return res.status(400).json({ error: "Không đọc được nội dung văn bản từ file Word." });
+  }
+  if (mode !== "docx_structured" && (!Array.isArray(pages) || pages.length === 0)) {
+    return res.status(400).json({ error: "Chưa có trang PDF hoặc hình ảnh đề thi nào được gửi lên." });
+  }
+
+  const normalizeFaithfulQuestions = (rawList: any[]): any[] => {
+    if (!Array.isArray(rawList)) return [];
+    return rawList.map((item, idx) => {
+      const q = { ...(item || {}) };
+      const rawPt = String(q.partType || "").trim().toLowerCase();
+      let partType: "part_1_choice" | "part_2_true_false" | "part_3_short_answer" | "part_4_essay" = "part_1_choice";
+      if (rawPt.includes("true_false") || rawPt === "part_2_true_false" || (Array.isArray(q.subStatements) && q.subStatements.length > 0)) {
+        partType = "part_2_true_false";
+      } else if (rawPt.includes("short_answer") || rawPt === "part_3_short_answer" || Boolean(q.shortAnswerKey)) {
+        partType = "part_3_short_answer";
+      } else if (rawPt.includes("essay") || rawPt === "part_4_essay" || Boolean(q.essayRubric)) {
+        partType = "part_4_essay";
+      }
+
+      const cleanStem = normalizeMathInText(String(q.question || "")).replace(/^(?:Câu|Bài)\s+\d+[\.\:\)]\s*/i, "").trim();
+      const options = Array.isArray(q.options)
+        ? q.options.map((opt: any, oIdx: number) => {
+            const key = String(opt?.key || String.fromCharCode(65 + oIdx)).trim().toUpperCase().replace(/[\.\)]$/, "");
+            const rawOpt = typeof opt === "string" ? opt : String(opt?.text || "");
+            const stripped = rawOpt.replace(/^\s*[A-D]\s*[\.\)\:]\s+(?=\S)/, "").trim();
+            return { key, text: normalizeMathInText(stripped || rawOpt) };
+          })
+        : [];
+
+      const subStatements = Array.isArray(q.subStatements)
+        ? q.subStatements.map((sub: any, sIdx: number) => {
+            const label = String(sub?.label || sub?.key || ["a", "b", "c", "d"][sIdx] || `${sIdx + 1}`).replace(/[\)\.]$/, "").trim();
+            const stmt = normalizeMathInText(String(sub?.statement || sub?.text || "").replace(/^\s*[a-d]\s*[\)\.]\s+/i, "").trim());
+            const isCorrect = typeof sub?.correct === "boolean" ? sub.correct : Boolean(sub?.isCorrect);
+            return { key: label, label, statement: stmt, text: stmt, correct: isCorrect, isCorrect };
+          })
+        : undefined;
+
+      // Validate normalized 0..1000 figureBox [ymin, xmin, ymax, xmax]
+      let figureBox: [number, number, number, number] | undefined = undefined;
+      if (Array.isArray(q.figureBox) && q.figureBox.length === 4) {
+        const nums = q.figureBox.map((n: any) => Number(n));
+        if (nums.every((n: number) => Number.isFinite(n))) {
+          const ymin = Math.max(0, Math.min(990, nums[0]));
+          const xmin = Math.max(0, Math.min(990, nums[1]));
+          const ymax = Math.max(ymin + 10, Math.min(1000, nums[2]));
+          const xmax = Math.max(xmin + 10, Math.min(1000, nums[3]));
+          if (ymax - ymin >= 12 && xmax - xmin >= 12) {
+            figureBox = [ymin, xmin, ymax, xmax];
+          }
+        }
+      }
+
+      return {
+        id: String(q.id || `recreate_q_${Date.now()}_${idx + 1}`),
+        questionNumber: q.questionNumber ?? idx + 1,
+        partType,
+        partLabel: q.partLabel || (partType === "part_1_choice" ? "PHẦN I" : partType === "part_2_true_false" ? "PHẦN II" : partType === "part_3_short_answer" ? "PHẦN III" : "PHẦN IV"),
+        question: cleanStem,
+        options,
+        subStatements,
+        shortAnswerKey: q.shortAnswerKey ? normalizeMathInText(String(q.shortAnswerKey)) : undefined,
+        essayRubric: q.essayRubric ? normalizeMathInText(String(q.essayRubric)) : undefined,
+        correctAnswer: String(q.correctAnswer || (partType === "part_3_short_answer" ? q.shortAnswerKey || "" : "A")).trim(),
+        explanation: normalizeMathInText(String(q.explanation || "")),
+        difficulty: q.difficulty || "Thông hiểu",
+        timeLimit: Number(q.timeLimit) || (partType === "part_1_choice" ? 45 : 90),
+        imageId: q.imageId ? String(q.imageId).trim() : undefined,
+        hasFigure: Boolean(q.hasFigure || figureBox || q.imageId),
+        figurePageIndex: typeof q.figurePageIndex === "number" ? q.figurePageIndex : undefined,
+        figureBox,
+        figureCaption: q.figureCaption ? String(q.figureCaption).trim() : undefined,
+      };
+    });
+  };
+
+  try {
+    const ai = getGeminiClient(customApiKey);
+    const parts: any[] = [];
+
+    if (mode === "docx_structured") {
+      const prompt = `Nhiệm vụ: TÁI TẠO Y NHƯ ĐỀ GỐC từ tài liệu Word (.docx/.doc) "${fileName}" (Môn dự kiến: ${subject}).
+
+QUY TẮC TUYỆT ĐỐI:
+1. BẢO TOÀN NGUYÊN VẸN 100% nội dung đề bài, số liệu, lời văn, thứ tự câu hỏi và thứ tự các phương án A, B, C, D (TUYỆT ĐỐI KHÔNG tự ý xáo trộn thứ tự A/B/C/D hay bịa/đổi số liệu).
+2. Phân loại chính xác dạng câu hỏi theo cấu trúc GDPT 2018:
+   - "part_1_choice": Trắc nghiệm 4 lựa chọn A, B, C, D.
+   - "part_2_true_false": Trắc nghiệm Đúng/Sai gồm các mệnh đề nhỏ a), b), c), d) đưa vào "subStatements": [{ "label": "a", "statement": "...", "correct": true/false }].
+   - "part_3_short_answer": Trả lời ngắn (điền số/đáp số) đưa vào "shortAnswerKey".
+   - "part_4_essay": Tự luận (nêu hướng dẫn giải vào "essayRubric").
+3. Mọi công thức toán/lý/hóa chuyển sang LaTeX chuẩn và bọc trong dấu $ ... $ (giữ nguyên các công thức đã chuyển sẵn trong văn bản).
+4. ĐẶC BIỆT CHÚ Ý HÌNH ẢNH MINH HỌA:
+   - Trong văn bản có các thẻ đánh dấu hình trích xuất từ file Word dạng [[IMAGE_ID: media_X]].
+   - Nếu một câu hỏi sử dụng hình ảnh minh họa [[IMAGE_ID: media_X]] (đồ thị hàm số, hình học không gian, mạch điện, bảng biến thiên ảnh, hình thí nghiệm...), BẮT BUỘC điền đúng "imageId": "media_X" vào object của câu hỏi đó và mô tả ngắn "figureCaption" (vd: "Đồ thị hàm số", "Hình chóp S.ABCD").
+   - Nếu văn bản câu hỏi có dòng như [[IMAGE_ID: ...]] ở trong đề, HÃY XÓA token [[IMAGE_ID: ...]] khỏi chuỗi "question" sau khi đã gán "imageId".
+5. ĐÁP ÁN & LỜI GIẢI:
+   - Nếu cuối tài liệu có bảng đáp án hoặc chữ được tô đậm/gạch chân chỉ đáp án, hãy điền chính xác đáp án đó vào "correctAnswer" (hoặc subStatements[].correct / shortAnswerKey) và đưa bảng tra vào "answerKeys".
+   - Nếu tài liệu chưa kèm đáp án, hãy giải cẩn thận để điền "correctAnswer" chính xác và giải thích ngắn gọn trong "explanation".
+
+VĂN BẢN ĐỀ THI TỪ WORD:
+${String(structuredText).slice(0, 48000)}
+
+Trả về DUY NHẤT 1 JSON object hợp lệ (không markdown):
+{
+  "examTitle": "Tên đề thi nếu đọc được",
+  "subject": "Toán học | Vật lý | Hóa học | Sinh học | Tiếng Anh | Ngữ văn | Lịch sử | Địa lý | Tin học | Khác",
+  "questions": [
+    {
+      "questionNumber": 1,
+      "partType": "part_1_choice",
+      "partLabel": "PHẦN I",
+      "question": "Nội dung câu hỏi (đã bỏ nhãn 'Câu 1:' và đã bỏ [[IMAGE_ID: ...]])",
+      "options": [
+        { "key": "A", "text": "..." },
+        { "key": "B", "text": "..." },
+        { "key": "C", "text": "..." },
+        { "key": "D", "text": "..." }
+      ],
+      "subStatements": [],
+      "shortAnswerKey": "",
+      "essayRubric": "",
+      "correctAnswer": "A",
+      "explanation": "Lời giải chi tiết ngắn gọn...",
+      "imageId": "media_1",
+      "figureCaption": "Mô tả hình minh họa (nếu có)"
+    }
+  ],
+  "answerKeys": [
+    { "questionNumber": 1, "answer": "A" }
+  ]
+}`;
+
+      parts.push({ text: prompt });
+
+      if (Array.isArray(mediaImages)) {
+        for (const img of mediaImages.slice(0, 12)) {
+          if (img?.id && img?.base64 && img?.mimeType) {
+            parts.push({ text: `Xem nội dung hình [[IMAGE_ID: ${img.id}]]:` });
+            parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } });
+          }
+        }
+      }
+    } else {
+      const pageListStr = pages.map((p: any) => p.pageIndex).join(", ");
+      const prompt = `Nhiệm vụ: TÁI TẠO Y NHƯ ĐỀ GỐC từ các trang ảnh PDF / ảnh chụp đề thi (${fileName}, môn dự kiến: ${subject}).
+
+QUY TẮC TUYỆT ĐỐI:
+1. Đọc kỹ TỪNG TRANG theo đúng thứ tự, trích xuất TOÀN BỘ các câu hỏi nhìn thấy ở các trang này (${pageListStr}).
+2. BẢO TOÀN NGUYÊN VẸN 100% lời văn câu hỏi, số liệu, các biểu thức toán/lý/hóa (viết bằng LaTeX chuẩn bọc trong $ ... $), và ĐÚNG THỨ TỰ phương án A, B, C, D của đề gốc (KHÔNG xáo trộn đáp án).
+3. Phân loại chính xác:
+   - "part_1_choice": Trắc nghiệm 4 lựa chọn A, B, C, D.
+   - "part_2_true_false": Câu Đúng/Sai gồm ý a), b), c), d) -> "subStatements": [{ "label": "a", "statement": "...", "correct": true/false }].
+   - "part_3_short_answer": Trả lời ngắn -> "shortAnswerKey".
+   - "part_4_essay": Tự luận -> "essayRubric".
+4. ĐẶC BIỆT QUAN TRỌNG — BÓC TÁCH TỌA ĐỘ HÌNH ẢNH MINH HỌA ĐỂ CẮT ẢNH GỐC:
+   - Với MỌI câu hỏi có hình minh họa trên trang (đồ thị hàm số, bảng biến thiên vẽ dạng ảnh, hình học phẳng/không gian, mạch điện, biểu đồ, bản đồ, hình thí nghiệm, ảnh thực tế...):
+     + Đặt "hasFigure": true
+     + Đặt "figurePageIndex": đúng số pageIndex của trang chứa hình đó (thuộc danh sách [${pageListStr}])
+     + Đặt "figureBox": [ymin, xmin, ymax, xmax] là khung chữ nhật tọa độ chuẩn hóa 0..1000 trên trang ảnh đó, bao trọn ĐÚNG phần hình minh họa + nhãn trục/đỉnh (O, x, y, S, A, B, C...), KHÔNG cắt lẹm vào dòng chữ đề bài hay phương án trả lời bên trên/dưới!
+     + Đặt "figureCaption": chú thích ngắn (vd: "Đồ thị hàm số", "Hình lăng trụ đứng", "Mạch điện").
+   - Nếu câu hỏi KHÔNG có hình vẽ minh họa: đặt "hasFigure": false và không cần "figureBox".
+5. Nếu trang ảnh là BẢNG ĐÁP ÁN cuối đề (ví dụ: 1.A 2.B 3.C...), hãy trích xuất toàn bộ vào mảng "answerKeys": [{ "questionNumber": 1, "answer": "A" }, ...].
+6. Nếu câu hỏi có đáp án đánh dấu sẵn hoặc tự giải được chính xác, điền vào "correctAnswer" và "explanation".
+
+Trả về DUY NHẤT 1 JSON object hợp lệ (không markdown):
+{
+  "examTitle": "Tiêu đề đề thi (nếu thấy ở trang đầu)",
+  "subject": "Tên môn học",
+  "questions": [
+    {
+      "questionNumber": 1,
+      "partType": "part_1_choice",
+      "partLabel": "PHẦN I",
+      "question": "Nội dung câu hỏi (không kèm chữ 'Câu 1:')",
+      "options": [
+        { "key": "A", "text": "..." },
+        { "key": "B", "text": "..." },
+        { "key": "C", "text": "..." },
+        { "key": "D", "text": "..." }
+      ],
+      "subStatements": [],
+      "shortAnswerKey": "",
+      "essayRubric": "",
+      "correctAnswer": "A",
+      "explanation": "Lời giải...",
+      "hasFigure": true,
+      "figurePageIndex": 0,
+      "figureBox": [180, 560, 410, 920],
+      "figureCaption": "Đồ thị hàm số"
+    }
+  ],
+  "answerKeys": [
+    { "questionNumber": 1, "answer": "A" }
+  ]
+}`;
+
+      parts.push({ text: prompt });
+
+      for (const p of pages) {
+        const textHint = String(p?.extractedText || "").trim();
+        parts.push({
+          text: `=== TRANG (pageIndex = ${p.pageIndex}, Trang số ${Number(p.pageIndex) + 1}) ===${
+            textHint ? `\nVăn bản text layer tham khảo từ PDF (ưu tiên đối chiếu chính tả & ký tự Việt):\n${textHint.slice(0, 6000)}` : ""
+          }`,
+        });
+        if (p?.base64 && p?.mimeType) {
+          parts.push({
+            inlineData: {
+              mimeType: p.mimeType,
+              data: p.base64,
+            },
+          });
+        }
+      }
+    }
+
+    const response = await generateWithGemini(ai, {
+      contents: [{ role: "user", parts }],
+      timeoutMs: 65000,
+      maxAttempts: 2,
+      config: {
+        responseMimeType: "application/json",
+        systemInstruction:
+          "Bạn là chuyên gia số hóa & tái tạo đề thi Việt Nam chính xác tuyệt đối. Luôn giữ nguyên văn đề gốc, trích xuất LaTeX chuẩn xác và trả về tọa độ figureBox [ymin, xmin, ymax, xmax] (0..1000) chuẩn xác quanh từng hình minh họa.",
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const rawText = (response?.text || "").trim();
+    const parsed = safeParseJsonWithLatex(rawText);
+    const rawQuestions = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.questions)
+      ? parsed.questions
+      : [];
+    const answerKeys = Array.isArray(parsed?.answerKeys) ? parsed.answerKeys : [];
+
+    return res.json({
+      success: true,
+      examTitle: typeof parsed?.examTitle === "string" ? parsed.examTitle : "",
+      subject: typeof parsed?.subject === "string" ? parsed.subject : subject,
+      questions: normalizeFaithfulQuestions(rawQuestions),
+      answerKeys,
+    });
+  } catch (err: any) {
+    console.error("[recreate-exam error]", err?.message || err);
+    return res.status(502).json({
+      error: err?.message || "Không thể tái tạo đề từ tệp tải lên. Vui lòng thử lại hoặc kiểm tra chất lượng ảnh/PDF.",
+    });
+  }
+});
+
 // AI Ultra-Fast Matrix & Prompt Quiz Generation (2-Phase Parallel Batched Engine)
 app.post("/api/ai/fast-matrix-quiz", async (req, res) => {
   const {

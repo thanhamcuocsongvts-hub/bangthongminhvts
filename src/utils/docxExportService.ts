@@ -1995,8 +1995,19 @@ function buildDocxMcqOptionsElements(options: any[]): (Paragraph | Table)[] {
  * and renders crisp SGK visual diagrams (PNG ImageRun) or native OpenXML Tables.
  */
 function resolveAndRenderQuestionContentAndDiagram(
-  q: QuizQuestion
+  q: QuizQuestion,
+  customImageMap?: Map<string, { pngBytes: Uint8Array; width: number; height: number }>
 ): { cleanQuestionText: string; diagramElements: (Paragraph | Table)[] } {
+  const authenticSrc = (q.imageUrl || q.diagramData?.imageUrl || '').trim();
+  if (authenticSrc && customImageMap?.has(authenticSrc)) {
+    const png = customImageMap.get(authenticSrc)!;
+    const caption = (q.imageCaption || q.diagramData?.caption || '').trim() || undefined;
+    return {
+      cleanQuestionText: q.question || '',
+      diagramElements: createCenteredDiagramImageParagraph(png, caption),
+    };
+  }
+
   const extracted = extractEmbeddedDiagramAndCleanText(q.question || '');
   const cleanQuestionText = q.diagramType ? q.question || '' : extracted.cleanContent;
   const diagramType = q.diagramType || extracted.detectedType;
@@ -2098,6 +2109,7 @@ export function buildExamDocxDocument(params: {
   questions: QuizQuestion[];
   teacherName?: string;
   examCode?: string;
+  customImageMap?: Map<string, { pngBytes: Uint8Array; width: number; height: number }>;
 }): Document {
   const {
     title = 'ĐỀ KIỂM TRA ĐỊNH KỲ',
@@ -2106,6 +2118,7 @@ export function buildExamDocxDocument(params: {
     questions = [],
     teacherName = 'Tổ Bộ Môn',
     examCode = '101',
+    customImageMap,
   } = params;
 
   if (!questions || questions.length === 0) {
@@ -2234,7 +2247,7 @@ export function buildExamDocxDocument(params: {
     );
 
     for (const q of part1Questions) {
-      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q);
+      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q, customImageMap);
 
       children.push(
         new Paragraph({
@@ -2292,7 +2305,7 @@ export function buildExamDocxDocument(params: {
 
     let part2Index = 1;
     for (const q of part2Questions) {
-      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q);
+      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q, customImageMap);
 
       children.push(
         new Paragraph({
@@ -2349,7 +2362,7 @@ export function buildExamDocxDocument(params: {
 
     let part3Index = 1;
     for (const q of part3Questions) {
-      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q);
+      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q, customImageMap);
 
       children.push(
         new Paragraph({
@@ -2406,7 +2419,7 @@ export function buildExamDocxDocument(params: {
 
     let part4Index = 1;
     for (const q of part4Questions) {
-      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q);
+      const { cleanQuestionText, diagramElements } = resolveAndRenderQuestionContentAndDiagram(q, customImageMap);
 
       children.push(
         new Paragraph({
@@ -2505,6 +2518,50 @@ export function buildExamDocxDocument(params: {
   });
 }
 
+async function convertDataUrlToDocxPng(
+  dataUrl: string
+): Promise<{ pngBytes: Uint8Array; width: number; height: number } | null> {
+  if (!dataUrl || typeof document === 'undefined') return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || 360;
+        const natH = img.naturalHeight || 220;
+        const maxDisplayW = 360;
+        const maxDisplayH = 260;
+        const scale = Math.min(1, maxDisplayW / natW, maxDisplayH / natH);
+        const displayW = Math.max(80, Math.round(natW * scale));
+        const displayH = Math.max(50, Math.round(natH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(natW, displayW * 2);
+        canvas.height = Math.max(natH, displayH * 2);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(async (blob) => {
+          if (!blob) {
+            resolve(null);
+            return;
+          }
+          const ab = await blob.arrayBuffer();
+          resolve({ pngBytes: new Uint8Array(ab), width: displayW, height: displayH });
+        }, 'image/png');
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
 /**
  * Main function to export questions to a standardized, publication-grade Word .docx document.
  */
@@ -2516,7 +2573,23 @@ export async function exportExamToWordDocx(params: {
   teacherName?: string;
   examCode?: string;
 }): Promise<void> {
-  const doc = buildExamDocxDocument(params);
+  const customImageMap = new Map<string, { pngBytes: Uint8Array; width: number; height: number }>();
+  const uniqueUrls = Array.from(
+    new Set(
+      (params.questions || [])
+        .map((q) => (q.imageUrl || q.diagramData?.imageUrl || '').trim())
+        .filter(Boolean)
+    )
+  );
+  if (uniqueUrls.length > 0) {
+    await Promise.all(
+      uniqueUrls.map(async (url) => {
+        const png = await convertDataUrlToDocxPng(url);
+        if (png) customImageMap.set(url, png);
+      })
+    );
+  }
+  const doc = buildExamDocxDocument({ ...params, customImageMap });
   const blob = await Packer.toBlob(doc);
   const subject = params.subject || 'Toán học';
   const grade = params.grade || 'Lớp 12';

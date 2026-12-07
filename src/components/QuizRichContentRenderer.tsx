@@ -95,8 +95,11 @@ interface QuizRichContentRendererProps {
     | 'physics_circuit'
     | 'chemistry_diagram'
     | 'data_table'
+    | 'image'
     | string;
   diagramData?: QuizDiagramData;
+  imageUrl?: string;
+  imageCaption?: string;
   className?: string;
   textClassName?: string;
   textStyle?: React.CSSProperties;
@@ -432,17 +435,26 @@ const QuizRichContentRendererBase: React.FC<QuizRichContentRendererProps> = ({
   content,
   diagramType: initialType,
   diagramData: initialData,
+  imageUrl,
+  imageCaption,
   className = '',
   textClassName = '',
   textStyle,
   isPresentationMode = false,
 }) => {
+  const resolvedImageUrl = (imageUrl || initialData?.imageUrl || '').trim();
+  const resolvedImageCaption = (imageCaption || initialData?.caption || initialData?.title || '').trim();
+  const hasAuthenticImage = Boolean(resolvedImageUrl);
+
   const parsed = React.useMemo(
-    () => (initialType && initialData ? { cleanContent: content, detectedType: undefined, detectedData: undefined } : parseEmbeddedDiagram(content)),
-    [content, initialType, initialData]
+    () =>
+      hasAuthenticImage || (initialType && initialData)
+        ? { cleanContent: content, detectedType: undefined, detectedData: undefined }
+        : parseEmbeddedDiagram(content),
+    [content, initialType, initialData, hasAuthenticImage]
   );
-  const displayContent = initialType ? content : parsed.cleanContent;
-  const diagramType = initialType || parsed.detectedType;
+  const displayContent = initialType || hasAuthenticImage ? content : parsed.cleanContent;
+  const diagramType = hasAuthenticImage && initialType === 'image' ? undefined : initialType || parsed.detectedType;
   const diagramData = initialData || parsed.detectedData;
 
   return (
@@ -452,8 +464,25 @@ const QuizRichContentRendererBase: React.FC<QuizRichContentRendererProps> = ({
         <MathFormulaRenderer content={displayContent} className={textClassName} />
       </div>
 
+      {/* Authentic Extracted Exam Figure (từ Word .docx, PDF, hoặc ảnh chụp đề gốc) */}
+      {hasAuthenticImage && (
+        <div className="my-3 p-3 bg-white rounded-2xl border border-slate-200/90 shadow-sm flex flex-col items-center justify-center">
+          <img
+            src={resolvedImageUrl}
+            alt={resolvedImageCaption || 'Hình minh họa trích xuất từ đề thi gốc'}
+            className={`${isPresentationMode ? 'max-h-[340px]' : 'max-h-[260px]'} max-w-full w-auto object-contain rounded-lg select-none`}
+            loading="lazy"
+          />
+          {resolvedImageCaption && (
+            <div className="mt-1.5 text-xs font-semibold text-slate-600 text-center">
+              {resolvedImageCaption}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Render diagram theo chuẩn Sách Giáo Khoa Toán Việt Nam */}
-      {diagramType && diagramData && (
+      {!hasAuthenticImage && diagramType && diagramData && (
         <div className="my-3 p-3.5 bg-gradient-to-b from-slate-50 to-slate-100/80 rounded-2xl border border-slate-200/90 shadow-sm flex flex-col items-center justify-center overflow-x-auto select-none">
           {/* ========================================================= */}
           {/* 1. BẢNG BIẾN THIÊN HÀM SỐ CHUẨN SGK TOÁN 12 VIỆT NAM      */}

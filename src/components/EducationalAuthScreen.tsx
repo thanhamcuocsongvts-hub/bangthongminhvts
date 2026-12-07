@@ -17,6 +17,13 @@ import {
   LogOut,
   X,
   HelpCircle,
+  LineChart,
+  Volume2,
+  FileText,
+  Gamepad2,
+  Languages,
+  BookOpen,
+  Calculator,
 } from 'lucide-react';
 import { TeacherProfile, SubjectType } from '../types';
 import { useAuth } from '../lib/AuthContext';
@@ -163,7 +170,7 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
         <div className="absolute -right-16 -top-16 w-56 h-56 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
         <div className="absolute -left-16 -bottom-16 w-56 h-56 rounded-full bg-blue-500/20 blur-2xl pointer-events-none" />
 
-        <div className="relative z-10 space-y-6">
+        <div className="relative z-10 space-y-5">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white shadow-md">
               <Tv className="w-6 h-6 text-indigo-300" />
@@ -178,35 +185,104 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
             </div>
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-2">
             <h2 className="text-2xl font-black leading-tight text-white">
-              Hệ Thống Quản Lý Dạy Học & Bảng Tương Tác
+              Hệ Thống Quản Lý Dạy Học &amp; Bảng Tương Tác
             </h2>
-            <p className="text-xs text-indigo-100/80 leading-relaxed">
-              Giải pháp toàn diện cho Tivi và màn hình cảm ứng 75 inch trong lớp học: Sổ điểm điện tử, nhận diện danh sách lớp từ ảnh chụp, vòng quay gọi tên ngẫu nhiên và trợ lý soạn bài AI.
+            <p className="text-xs text-indigo-100/85 leading-relaxed">
+              Giải pháp toàn diện cho Tivi và màn hình cảm ứng 75 inch trong lớp học: Bảng tương tác thông minh, tạo đề &amp; chấm điểm tự động, trò chơi lớp học và dạy học song ngữ.
             </p>
           </div>
 
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center gap-3 text-xs text-indigo-100 font-medium">
-              <div className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              </div>
-              <span>Lưu trữ chính xác hồ sơ, lớp học & sổ điểm</span>
+          <div className="space-y-2.5 pt-1">
+            <div className="text-[11px] font-black uppercase tracking-wider text-indigo-200/90">
+              Tính Năng Nổi Bật
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-indigo-100 font-medium">
-              <div className="w-6 h-6 rounded-lg bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 shrink-0">
-                <Sparkles className="w-3.5 h-3.5" />
+            <div className="grid grid-cols-1 gap-2">
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0 mt-0.5">
+                  <LineChart className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Vẽ đồ thị &amp; Hình học 2D, 3D</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Vẽ đồ thị hàm số, hình học phẳng và hình không gian trực quan ngay trên bảng.
+                  </div>
+                </div>
               </div>
-              <span>Nhận diện danh sách học sinh từ Ảnh, Excel, Word</span>
-            </div>
 
-            <div className="flex items-center gap-3 text-xs text-indigo-100 font-medium">
-              <div className="w-6 h-6 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0">
-                <ShieldCheck className="w-3.5 h-3.5" />
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-violet-500/20 border border-violet-400/40 flex items-center justify-center text-violet-300 shrink-0 mt-0.5">
+                  <Volume2 className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Tích hợp giọng đọc AI chuẩn sư phạm</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Hỗ trợ đọc đề bài, giảng giải và gọi học sinh tự nhiên ngay trong giờ học.
+                  </div>
+                </div>
               </div>
-              <span>Bảo mật dữ liệu giảng dạy cho từng Thầy/Cô</span>
+
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0 mt-0.5">
+                  <FileText className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Tạo đề Online, đồng bộ điểm &amp; xuất Word chuẩn</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Giao đề cho học sinh làm trực tuyến đồng bộ điểm tự động và xuất file Word (.docx) chuẩn công thức.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+                  <Gamepad2 className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Kho trò chơi lớp học vui nhộn</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Ai là triệu phú, Đối kháng tri thức, Vòng quay may mắn và Mảnh ghép bí ẩn.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
+                  <Languages className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Dạy học các môn bằng Tiếng Anh (3 mức độ)</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Thiết kế bài giảng tích hợp tiếng Anh cho các môn học phân hóa theo 3 cấp độ.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0 mt-0.5">
+                  <BookOpen className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Ngân hàng từ Tiếng Anh các môn học</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Tổng hợp thuật ngữ tiếng Anh thông dụng theo từng bộ môn kèm giọng đọc AI chuẩn.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white/6 border border-white/10 text-xs text-indigo-50">
+                <div className="w-6 h-6 rounded-lg bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 shrink-0 mt-0.5">
+                  <Calculator className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-bold text-white">Máy tính Casio giả lập &amp; Sổ điểm điện tử</div>
+                  <div className="text-[11px] text-indigo-100/75 leading-snug">
+                    Máy tính Casio trực quan trên bảng cùng quản lý lớp học, hồ sơ &amp; bảo mật dữ liệu từng Thầy/Cô.
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -568,7 +644,7 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
 
         <div className={`pt-3 mt-8 border-t border-slate-100 flex items-center justify-center text-xs text-slate-500 w-full ${!isModal ? 'max-w-2xl mx-auto' : ''}`}>
           <div className="font-bold text-indigo-700 bg-indigo-50 px-4 py-1.5 rounded-full border border-indigo-100 shadow-2xs">
-            Được phát triển bởi <span className="font-black text-indigo-900">Thầy Trịnh Tuấn Kiệt</span>
+            Được phát triển bởi <span className="font-black text-indigo-900">Cô Nguyễn Lâm Như Thảo</span>
           </div>
         </div>
       </div>
