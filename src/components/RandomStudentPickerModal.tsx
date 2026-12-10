@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Dices,
   RotateCw,
@@ -303,6 +304,32 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
     setBoxes(newBoxes);
   };
 
+  const handleClose = useCallback(() => {
+    stopAllSpeech();
+    if (animationRef.current !== null) {
+      cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
+    }
+    if (jackpotIntervalRef.current) {
+      clearInterval(jackpotIntervalRef.current);
+      jackpotIntervalRef.current = null;
+    }
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, handleClose]);
+
   useEffect(() => {
     if (isOpen) {
       initializeBoxes();
@@ -317,6 +344,16 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
       setDartStage('idle');
       setWarpStage('idle');
     }
+    return () => {
+      if (animationRef.current !== null) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+      }
+      if (jackpotIntervalRef.current) {
+        clearInterval(jackpotIntervalRef.current);
+        jackpotIntervalRef.current = null;
+      }
+    };
   }, [isOpen, classroom]);
 
   // ==========================================
@@ -1162,12 +1199,12 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
     );
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 md:p-6 select-none animate-in fade-in duration-200 pb-safe">
-      <div className="w-full max-w-5xl max-h-[94dvh] flex flex-col bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+  const modalContent = (
+    <div className="fixed inset-0 z-[10050] bg-white flex flex-col select-none animate-in fade-in duration-200 pb-safe overflow-hidden">
+      <div className="w-full h-full flex flex-col bg-white overflow-hidden">
         {/* Header Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between px-3.5 py-3 sm:px-6 sm:py-4 gap-2.5 border-b border-slate-100 bg-slate-50/80 shrink-0">
-          <div className="flex items-center justify-between gap-2.5">
+        <div className="flex items-start sm:items-center justify-between px-3.5 py-3 sm:px-6 sm:py-3.5 gap-2.5 border-b border-slate-200 bg-slate-50/95 shrink-0">
+          <div className="flex-1 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-white shadow-md shadow-orange-500/20 shrink-0">
                 <Dices className="w-5 h-5" />
@@ -1176,110 +1213,105 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                 <h2 className="text-sm sm:text-lg font-black text-slate-900 truncate">
                   VÒNG QUAY &amp; GỌI HỌC SINH
                 </h2>
-                <p className="text-xs text-slate-500 font-medium hidden sm:block">
+                <p className="text-xs text-slate-500 font-medium hidden sm:block truncate">
                   10 trò chơi ngẫu nhiên sinh động cho lớp học &amp; màn hình Tivi 75 inch
                 </p>
               </div>
             </div>
-            <button
-              onClick={() => {
-                stopAllSpeech();
-                onClose();
-              }}
-              className="sm:hidden min-w-[38px] min-h-[38px] p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-all cursor-pointer flex items-center justify-center shrink-0"
-              aria-label="Đóng"
-            >
-              <X className="w-5 h-5" />
-            </button>
+
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+              {/* Classroom Selector */}
+              {allClasses && allClasses.length > 0 && (
+                <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200/90 rounded-xl px-2.5 py-1 min-h-[38px] text-blue-900 shadow-2xs max-w-full">
+                  <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span className="text-xs font-black text-blue-800 hidden sm:inline shrink-0">Lớp:</span>
+                  <select
+                    value={classroom?.id}
+                    onChange={(e) => {
+                      const found = allClasses.find((c) => c.id === e.target.value);
+                      if (found && onSelectClassroom) {
+                        onSelectClassroom(found);
+                        setSelectedStudent(null);
+                        setSelectedGroup([]);
+                      }
+                    }}
+                    className="text-xs font-black text-blue-950 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400 cursor-pointer max-w-[160px] sm:max-w-[200px] truncate"
+                    title="Chọn đúng lớp học cần gọi tên học sinh tham gia trò chơi"
+                  >
+                    {allClasses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.students?.length || 0} HS)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* AI Voice Preset Selector */}
+              <select
+                value={selectedVoice.id}
+                onChange={(e) => {
+                  const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
+                  if (found) setSelectedVoice(found);
+                }}
+                className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer max-w-[190px] sm:max-w-[230px] truncate"
+                title="Chọn phong cách giọng đọc AI"
+              >
+                {VOICE_TONE_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+
+              {/* AI Voice Toggle */}
+              <button
+                type="button"
+                onClick={() => {
+                  setVoiceEnabled((prev) => {
+                    const next = !prev;
+                    if (!next) stopAllSpeech();
+                    return next;
+                  });
+                }}
+                className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  voiceEnabled
+                    ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
+                    : 'bg-slate-100 text-slate-400 border border-slate-200'
+                }`}
+                title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
+              >
+                <Volume2 className={`w-4 h-4 shrink-0 ${voiceEnabled ? 'text-rose-600' : 'text-slate-400'}`} />
+                <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
+                <span className="md:hidden">AI</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:bg-slate-200/60 transition-all cursor-pointer flex items-center justify-center shrink-0"
+                title={soundEnabled ? 'Tắt hiệu ứng âm thanh' : 'Bật hiệu ứng âm thanh'}
+              >
+                {soundEnabled ? <Volume2 className="w-5 h-5 text-indigo-600" /> : <VolumeX className="w-5 h-5 text-slate-400" />}
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none w-full sm:w-auto pb-0.5">
-            {/* Classroom Selector */}
-            {allClasses && allClasses.length > 0 && (
-              <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200/90 rounded-xl px-2.5 py-1 min-h-[38px] text-blue-900 shadow-2xs shrink-0">
-                <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="text-xs font-black text-blue-800 hidden sm:inline">Lớp:</span>
-                <select
-                  value={classroom?.id}
-                  onChange={(e) => {
-                    const found = allClasses.find((c) => c.id === e.target.value);
-                    if (found && onSelectClassroom) {
-                      onSelectClassroom(found);
-                      setSelectedStudent(null);
-                      setSelectedGroup([]);
-                    }
-                  }}
-                  className="text-xs font-black text-blue-950 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400 cursor-pointer"
-                  title="Chọn đúng lớp học cần gọi tên học sinh tham gia trò chơi"
-                >
-                  {allClasses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.students?.length || 0} HS)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* AI Voice Preset Selector */}
-            <select
-              value={selectedVoice.id}
-              onChange={(e) => {
-                const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
-                if (found) setSelectedVoice(found);
-              }}
-              className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 focus:outline-none hidden sm:block shrink-0"
-              title="Chọn phong cách giọng đọc AI"
-            >
-              {VOICE_TONE_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-
-            {/* AI Voice Toggle */}
-            <button
-              onClick={() => {
-                setVoiceEnabled((prev) => {
-                  const next = !prev;
-                  if (!next) stopAllSpeech();
-                  return next;
-                });
-              }}
-              className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                voiceEnabled
-                  ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
-                  : 'bg-slate-100 text-slate-400 border border-slate-200'
-              }`}
-              title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
-            >
-              <Volume2 className={`w-4 h-4 ${voiceEnabled ? 'text-rose-600' : 'text-slate-400'}`} />
-              <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
-              <span className="md:hidden">AI</span>
-            </button>
-
-            <button
-              onClick={() => setSoundEnabled((prev) => !prev)}
-              className="min-w-[38px] min-h-[38px] p-2 rounded-xl text-slate-500 hover:bg-slate-200/60 transition-all cursor-pointer flex items-center justify-center shrink-0"
-              title={soundEnabled ? 'Tắt hiệu ứng âm thanh' : 'Bật hiệu ứng âm thanh'}
-            >
-              {soundEnabled ? <Volume2 className="w-5 h-5 text-indigo-600" /> : <VolumeX className="w-5 h-5 text-slate-400" />}
-            </button>
-            <button
-              onClick={() => {
-                stopAllSpeech();
-                onClose();
-              }}
-              className="hidden sm:flex min-w-[38px] min-h-[38px] p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-all cursor-pointer items-center justify-center shrink-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          {/* Pinned Top-Right Close Button */}
+          <button
+            type="button"
+            onClick={handleClose}
+            className="shrink-0 min-w-[40px] min-h-[40px] px-2.5 py-2 rounded-xl bg-slate-200/80 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-300 hover:border-rose-600 shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 font-bold text-xs active:scale-95"
+            aria-label="Đóng"
+            title="Đóng cửa sổ (Esc)"
+          >
+            <X className="w-5 h-5 shrink-0" />
+            <span className="hidden xl:inline">Đóng</span>
+          </button>
         </div>
 
         {/* 10 Games Selection Tabs Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none p-2 bg-slate-100 border-b border-slate-200 smooth-touch-scroll shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 p-2 bg-slate-100 border-b border-slate-200 shrink-0">
           {[
             { id: 'wheel' as GameType, icon: '🎡', label: '1. Vòng Quay' },
             { id: 'mystery_box' as GameType, icon: '🎁', label: '2. Hộp Quà' },
@@ -1862,4 +1894,6 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

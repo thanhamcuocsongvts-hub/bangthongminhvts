@@ -677,3 +677,412 @@ header.app-top-header .text-\[11px\] {
   font-size: 12px;
   line-height: 1.3;
 }
+
+/* ========================================================================= */
+/* Knowledge Fighter Esports Arena Continuous Motion & Combat VFX Keyframes   */
+/* ========================================================================= */
+@keyframes kf-idle-stance {
+  0% {
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(2px, -5px, 0) scaleX(0.985) scaleY(1.022) rotate(0.9deg);
+  }
+  50% {
+    transform: translate3d(0, 1px, 0) scaleX(1.018) scaleY(0.978) rotate(-0.4deg);
+  }
+  75% {
+    transform: translate3d(-2px, -4px, 0) scaleX(0.99) scaleY(1.018) rotate(-0.8deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1) rotate(0deg);
+  }
+}
+
+@keyframes kf-idle-levitate {
+  0% {
+    transform: translate3d(0, -3px, 0) rotate(-0.6deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -13px, 0) rotate(1.1deg) scale(1.025);
+  }
+  100% {
+    transform: translate3d(0, -3px, 0) rotate(-0.6deg) scale(1);
+  }
+}
+
+@keyframes kf-shadow-breathe {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleX(0.84) scaleY(0.86);
+    opacity: 0.48;
+  }
+}
+
+@keyframes kf-aura-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes kf-energy-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes kf-arena-shake {
+  0% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-6px, 3px, 0) rotate(-0.4deg); }
+  30% { transform: translate3d(6px, -4px, 0) rotate(0.4deg); }
+  45% { transform: translate3d(-5px, -2px, 0); }
+  60% { transform: translate3d(4px, 3px, 0); }
+  75% { transform: translate3d(-2px, 1px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes kf-shockwave-expand {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.95;
+  }
+  70% {
+    transform: scale(1.85);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(2.3);
+    opacity: 0;
+  }
+}
+
+@keyframes kf-slash-sweep {
+  0% {
+    transform: scaleX(0.2) scaleY(1.6) rotate(var(--kf-slash-angle, -18deg));
+    opacity: 0;
+  }
+  25% {
+    transform: scaleX(1.15) scaleY(1.1) rotate(var(--kf-slash-angle, -18deg));
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1.45) scaleY(0.4) rotate(var(--kf-slash-angle, -18deg));
+    opacity: 0;
+  }
+}
+
+@keyframes kf-ember-float {
+  0% {
+    transform: translate3d(0, 12px, 0) scale(0.5);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(var(--kf-ember-dx, 14px), -140px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes kf-damage-pop {
+  0% {
+    transform: translate(-50%, 10px) scale(0.55);
+    opacity: 0;
+  }
+  22% {
+    transform: translate(-50%, -14px) scale(1.25);
+    opacity: 1;
+  }
+  65% {
+    transform: translate(-50%, -30px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -48px) scale(0.9);
+    opacity: 0;
+  }
+}
+
+@keyframes kf-spotlight-sway {
+  0%, 100% {
+    transform: rotate(-8deg) scaleY(1);
+    opacity: 0.25;
+  }
+  50% {
+    transform: rotate(8deg) scaleY(1.06);
+    opacity: 0.45;
+  }
+}
+
+.kf-idle-stance {
+  transform-origin: bottom center;
+  animation: kf-idle-stance 1.95s ease-in-out infinite;
+  will-change: transform;
+}
+
+.kf-idle-stance-alt {
+  transform-origin: bottom center;
+  animation: kf-idle-stance 2.15s ease-in-out -0.9s infinite;
+  will-change: transform;
+}
+
+.kf-idle-levitate {
+  transform-origin: center center;
+  animation: kf-idle-levitate 2.6s ease-in-out -0.4s infinite;
+  will-change: transform;
+}
+
+.kf-shadow-breathe {
+  animation: kf-shadow-breathe 2.1s ease-in-out infinite;
+}
+
+.kf-aura-spin {
+  animation: kf-aura-spin 8s linear infinite;
+}
+
+.kf-energy-pulse {
+  animation: kf-energy-pulse 2.2s ease-in-out infinite;
+}
+
+.kf-arena-shake {
+  animation: kf-arena-shake 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.kf-shockwave {
+  animation: kf-shockwave-expand 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.kf-slash-sweep {
+  animation: kf-slash-sweep 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.kf-ember-float {
+  animation: kf-ember-float var(--kf-ember-dur, 3.6s) ease-in infinite;
+}
+
+.kf-damage-pop {
+  animation: kf-damage-pop 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.kf-spotlight-sway {
+  transform-origin: top center;
+  animation: kf-spotlight-sway 5.5s ease-in-out infinite;
+}
+
+/* Articulated Fighter Footwork (Close-in & Retreat Pacing) */
+.kf-stage-track-p1 {
+  --kf-step-a: 26px;
+  --kf-step-b: 44px;
+  --kf-step-c: 12px;
+  --kf-step-d: 52px;
+  animation: kf-footwork-p1 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.kf-stage-track-p2 {
+  --kf-step-a: -28px;
+  --kf-step-b: -46px;
+  --kf-step-c: -14px;
+  --kf-step-d: -54px;
+  animation: kf-footwork-p2 4.9s ease-in-out -1.4s infinite;
+  will-change: transform;
+}
+
+@media (min-width: 640px) {
+  .kf-stage-track-p1 {
+    --kf-step-a: 68px;
+    --kf-step-b: 108px;
+    --kf-step-c: 28px;
+    --kf-step-d: 126px;
+  }
+  .kf-stage-track-p2 {
+    --kf-step-a: -72px;
+    --kf-step-b: -112px;
+    --kf-step-c: -30px;
+    --kf-step-d: -128px;
+  }
+}
+
+.kf-stage-track-ready {
+  animation-duration: 5.6s;
+  --kf-step-a: 18px;
+  --kf-step-b: 32px;
+  --kf-step-c: 8px;
+  --kf-step-d: 36px;
+}
+
+.kf-stage-track-p2.kf-stage-track-ready {
+  --kf-step-a: -18px;
+  --kf-step-b: -32px;
+  --kf-step-c: -8px;
+  --kf-step-d: -36px;
+}
+
+@keyframes kf-footwork-p1 {
+  0%   { transform: translate3d(0, 0, 0); }
+  20%  { transform: translate3d(var(--kf-step-a), -4px, 0); }
+  36%  { transform: translate3d(var(--kf-step-b), 0, 0); }
+  54%  { transform: translate3d(var(--kf-step-c), -3px, 0); }
+  74%  { transform: translate3d(var(--kf-step-d), -5px, 0); }
+  88%  { transform: translate3d(var(--kf-step-a), 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes kf-footwork-p2 {
+  0%   { transform: translate3d(0, 0, 0); }
+  22%  { transform: translate3d(var(--kf-step-a), -4px, 0); }
+  40%  { transform: translate3d(var(--kf-step-c), 0, 0); }
+  58%  { transform: translate3d(var(--kf-step-d), -5px, 0); }
+  78%  { transform: translate3d(var(--kf-step-b), -2px, 0); }
+  90%  { transform: translate3d(var(--kf-step-c), 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+/* Split Upper-Body (Torso, Arms & Weapon) vs Lower-Body (Hips, Knees & Feet) Rig */
+.kf-rig-upper-slice {
+  clip-path: polygon(0% 0%, 100% 0%, 100% 57%, 0% 57%);
+  transform-origin: 50% 56%;
+  animation: kf-rig-upper-idle 1.85s ease-in-out infinite;
+  will-change: transform;
+}
+
+.kf-rig-lower-slice {
+  clip-path: polygon(0% 54%, 100% 54%, 100% 100%, 0% 100%);
+  transform-origin: 50% 95%;
+  animation: kf-rig-lower-idle 1.85s ease-in-out infinite;
+  will-change: transform;
+}
+
+.kf-rig-levitate .kf-rig-upper-slice {
+  animation: kf-rig-upper-levitate 2.3s ease-in-out infinite;
+}
+
+.kf-rig-levitate .kf-rig-lower-slice {
+  animation: kf-rig-lower-levitate 2.3s ease-in-out infinite;
+}
+
+.kf-rig-alt .kf-rig-upper-slice,
+.kf-rig-alt .kf-rig-lower-slice {
+  animation-delay: -0.92s;
+}
+
+.kf-rig-attacking .kf-rig-upper-slice {
+  animation: kf-rig-upper-strike 0.44s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.kf-rig-attacking .kf-rig-lower-slice {
+  animation: kf-rig-lower-strike 0.44s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.kf-rig-hurt .kf-rig-upper-slice {
+  animation: kf-rig-upper-hurt 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.kf-rig-hurt .kf-rig-lower-slice {
+  animation: kf-rig-lower-hurt 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.kf-rig-stunned .kf-rig-upper-slice {
+  animation: kf-rig-stun-sway 0.55s ease-in-out infinite;
+}
+
+@keyframes kf-rig-upper-idle {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  25%  { transform: translate3d(4px, -4px, 0) rotate(3.2deg) scale(1.018); }
+  50%  { transform: translate3d(-2px, 2px, 0) rotate(-2.2deg) scale(0.992); }
+  75%  { transform: translate3d(5px, -3px, 0) rotate(3.8deg) scale(1.02); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes kf-rig-lower-idle {
+  0%   { transform: translate3d(0, 0, 0) skewX(0deg) scaleY(1); }
+  25%  { transform: translate3d(2px, 0, 0) skewX(-3.6deg) scaleY(0.96); }
+  50%  { transform: translate3d(-2px, 0, 0) skewX(2.6deg) scaleY(1.015); }
+  75%  { transform: translate3d(3px, 0, 0) skewX(-4deg) scaleY(0.955); }
+  100% { transform: translate3d(0, 0, 0) skewX(0deg) scaleY(1); }
+}
+
+@keyframes kf-rig-upper-levitate {
+  0%, 100% { transform: translate3d(0, -3px, 0) rotate(-2deg) scale(1); }
+  50%      { transform: translate3d(4px, -11px, 0) rotate(3.5deg) scale(1.028); }
+}
+
+@keyframes kf-rig-lower-levitate {
+  0%, 100% { transform: translate3d(0, -2px, 0) skewX(2deg) scaleY(1); }
+  50%      { transform: translate3d(-2px, -10px, 0) skewX(-3.5deg) scaleY(0.975); }
+}
+
+@keyframes kf-rig-upper-strike {
+  0%   { transform: translate3d(-6px, 2px, 0) rotate(-9deg) scale(0.98); }
+  38%  { transform: translate3d(14px, -7px, 0) rotate(14deg) scale(1.1); }
+  75%  { transform: translate3d(9px, -3px, 0) rotate(8deg) scale(1.05); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes kf-rig-lower-strike {
+  0%   { transform: translate3d(-3px, 0, 0) skewX(5deg) scaleY(0.97); }
+  38%  { transform: translate3d(8px, 2px, 0) skewX(-10deg) scaleY(0.91); }
+  100% { transform: translate3d(0, 0, 0) skewX(0deg) scaleY(1); }
+}
+
+@keyframes kf-rig-upper-hurt {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg); }
+  30%  { transform: translate3d(-12px, -4px, 0) rotate(-14deg) scale(0.96); }
+  70%  { transform: translate3d(-6px, 1px, 0) rotate(-7deg); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+}
+
+@keyframes kf-rig-lower-hurt {
+  0%   { transform: translate3d(0, 0, 0) skewX(0deg); }
+  30%  { transform: translate3d(-8px, 0, 0) skewX(8deg) scaleY(0.95); }
+  100% { transform: translate3d(0, 0, 0) skewX(0deg); }
+}
+
+@keyframes kf-rig-stun-sway {
+  0%, 100% { transform: translate3d(-3px, 1px, 0) rotate(-5.5deg); }
+  50%      { transform: translate3d(3px, 3px, 0) rotate(5.5deg); }
+}
+
+@keyframes kf-afterimage-fade {
+  0%   { opacity: 0.55; transform: translate3d(0, 0, 0) scale(0.98); }
+  100% { opacity: 0; transform: translate3d(var(--kf-ghost-dx, -48px), 0, 0) scale(0.92); }
+}
+
+.kf-afterimage {
+  animation: kf-afterimage-fade 0.42s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kf-stage-track-p1,
+  .kf-stage-track-p2,
+  .kf-rig-upper-slice,
+  .kf-rig-lower-slice,
+  .kf-idle-stance,
+  .kf-idle-stance-alt,
+  .kf-idle-levitate,
+  .kf-spotlight-sway,
+  .kf-ember-float {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+

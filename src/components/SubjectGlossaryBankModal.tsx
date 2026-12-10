@@ -148,10 +148,10 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-[95] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 select-none"
+      className="fixed inset-0 z-[95] bg-white flex flex-col select-none overflow-hidden"
       style={{ fontFamily: "'Plus Jakarta Sans', 'Be Vietnam Pro', sans-serif" }}
     >
-      <div className="w-full max-w-6xl h-[92dvh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full h-full bg-white flex flex-col overflow-hidden">
         {/* HEADER */}
         <header className="px-4 sm:px-5 py-3.5 sm:py-4 bg-slate-900 text-white flex flex-col gap-2.5 shrink-0">
           <div className="flex items-start justify-between gap-3">
@@ -185,11 +185,10 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
                   onClose();
                 }}
                 aria-label="Đóng hộp thoại"
-                title="Đóng (Esc)"
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-sm active:scale-95 transition-all"
+                title="Đóng Ngân Hàng Từ (Esc)"
+                className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-rose-600 text-white border border-slate-700 hover:border-rose-500 flex items-center justify-center cursor-pointer shrink-0 shadow-sm active:scale-95 transition-all"
               >
-                <X className="w-4 h-4" />
-                <span>Đóng</span>
+                <X className="w-5 h-5" />
               </button>
             </div>
           </div>

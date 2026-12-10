@@ -50,7 +50,7 @@ import { signInAnonymously } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { safeSetDoc } from './utils/firebaseSafe';
 import { useDeviceDetection } from './hooks/useDeviceDetection';
-import { PenTool, FolderOpen, Users, CheckSquare, Trophy, LogOut, Lock, Clock, User, ShieldCheck, Mail, Phone, School, Sparkles, AlertCircle, CheckCircle2, LayoutGrid } from 'lucide-react';
+import { PenTool, FolderOpen, Users, CheckSquare, Trophy, LogOut, Lock, Clock, User, ShieldCheck, Mail, Phone, School, Sparkles, AlertCircle, CheckCircle2, LayoutGrid, X, BookOpen, Compass, Globe, Languages } from 'lucide-react';
 import { TextToSpeechFloatingTooltip } from './components/TextToSpeechFloatingTooltip';
 
 export default function App() {
@@ -991,6 +991,47 @@ export default function App() {
     setIsFeatureFullscreen(false);
   }, [activeTab]);
 
+  // Đóng mục đang mở toàn màn hình khi bấm phím Esc (trừ khi có modal con đang mở)
+  useEffect(() => {
+    if (isStudentMode || activeTab === 'whiteboard' || activeTab === 'games' || isFeatureFullscreen) return;
+    const anyGlobalModalOpen =
+      showTeacherAuthModal ||
+      showProfileModal ||
+      showAdminModal ||
+      showRandomPickerModal ||
+      showAIQuizModal ||
+      showExportModal ||
+      showAIConfigModal ||
+      showCasioModal ||
+      showStepByStepModal ||
+      showGlossaryBankModal ||
+      showQRModal;
+    if (anyGlobalModalOpen) return;
+
+    const handleEscCloseTab = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveTab('whiteboard');
+      }
+    };
+    window.addEventListener('keydown', handleEscCloseTab);
+    return () => window.removeEventListener('keydown', handleEscCloseTab);
+  }, [
+    isStudentMode,
+    activeTab,
+    isFeatureFullscreen,
+    showTeacherAuthModal,
+    showProfileModal,
+    showAdminModal,
+    showRandomPickerModal,
+    showAIQuizModal,
+    showExportModal,
+    showAIConfigModal,
+    showCasioModal,
+    showStepByStepModal,
+    showGlossaryBankModal,
+    showQRModal,
+  ]);
+
   const handleToggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
@@ -1577,11 +1618,28 @@ export default function App() {
   }
 
   const joinUrl = `${window.location.origin}/?mode=student&room=${teacherRoomPin}`;
+  const isImmersiveTab = activeTab !== 'whiteboard';
+
+  const immersiveTabInfo: Record<string, { label: string; icon: React.ReactNode }> = {
+    quiz: { label: 'Tạo Đề & Trình Chiếu', icon: <CheckSquare className="w-4 h-4 text-emerald-600" /> },
+    english_teaching: { label: 'Dạy Học Tiếng Anh', icon: <Languages className="w-4 h-4 text-cyan-600" /> },
+    documents: { label: 'Kho Lưu Trữ', icon: <FolderOpen className="w-4 h-4 text-amber-600" /> },
+    reader: { label: 'Đọc Tài Liệu', icon: <BookOpen className="w-4 h-4 text-sky-600" /> },
+    methods: { label: 'Phương Pháp Giảng Dạy', icon: <Compass className="w-4 h-4 text-teal-600" /> },
+    gradebook: { label: 'Quản Lý Lớp Học', icon: <Users className="w-4 h-4 text-blue-600" /> },
+    embed: { label: 'Nhúng Web & Mô Phỏng', icon: <Globe className="w-4 h-4 text-purple-600" /> },
+  };
+  const activeFeatureMeta = immersiveTabInfo[activeTab];
+
+  const handleCloseImmersiveTab = () => {
+    window.dispatchEvent(new CustomEvent('set-feature-fullscreen', { detail: { active: false } }));
+    setActiveTab('whiteboard');
+  };
 
   return (
     <div className="w-screen h-dvh flex flex-col bg-[#f8fafc] text-slate-800 overflow-hidden select-none">
-      {/* 75-Inch Top Navigation Header Bar (Ẩn khi phóng toàn màn hình theo từng tính năng) */}
-      {!isFeatureFullscreen && (
+      {/* 75-Inch Top Navigation Header Bar (Chỉ hiển thị ở Bảng Xanh; khi vào mục/tính năng sẽ chuyển toàn màn hình gọn mắt) */}
+      {!isFeatureFullscreen && !isImmersiveTab && (
         <HeaderBar
           syncStatus={syncStatus}
           activeTab={activeTab}
@@ -1617,9 +1675,33 @@ export default function App() {
         />
       )}
 
+      {/* Thanh tiêu đề toàn màn hình tối giản với nút X góc phải trên cùng khi mở bất kỳ mục nào */}
+      {isImmersiveTab && !isFeatureFullscreen && activeTab !== 'games' && activeFeatureMeta && (
+        <div className="h-11 sm:h-12 px-3 sm:px-5 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 z-40 shadow-2xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+              {activeFeatureMeta.icon}
+            </div>
+            <h2 className="text-sm sm:text-base font-black text-slate-800 truncate">
+              {activeFeatureMeta.label}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCloseImmersiveTab}
+            aria-label="Đóng tính năng"
+            title="Đóng mục này để quay lại Bảng Xanh & chọn mục khác (Esc)"
+            className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-200 hover:border-rose-600 flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+      )}
+
       {/* Main Interactive Screen Content */}
       <main className={`flex-1 min-h-0 ${
-        isFeatureFullscreen
+        isFeatureFullscreen || activeTab === 'games'
           ? isCasioDockedActive
             ? 'p-1.5 sm:p-2 overflow-hidden bg-slate-950'
             : 'p-0 overflow-hidden bg-slate-950'
@@ -1628,8 +1710,8 @@ export default function App() {
           : isMobile
           ? isCasioDockedActive
             ? 'p-1.5 overflow-hidden bg-[#f8fafc]'
-            : 'p-2 pb-[74px] overflow-hidden bg-[#f8fafc]'
-          : 'p-3 md:p-4 overflow-hidden bg-[#f8fafc]'
+            : 'p-1.5 overflow-hidden bg-[#f8fafc]'
+          : 'p-2 sm:p-3 overflow-hidden bg-[#f8fafc]'
       } relative`}>
         <div
           className={`w-full h-full flex flex-col ${
@@ -2017,6 +2099,7 @@ export default function App() {
                 allClasses={activeTeacher?.classes || []}
                 onSelectClassroom={(cls) => setPickerClassroom(cls)}
                 onOpenAIQuizCreator={() => setShowAIQuizModal(true)}
+                onCloseHub={handleCloseImmersiveTab}
                 onUpdateQuestions={(newQuestions) => {
                   if (
                     currentLesson.id !== 'empty_lesson' &&
@@ -2416,7 +2499,7 @@ export default function App() {
         </div>
       )}
       {/* MOBILE PHONE BOTTOM NAVIGATION BAR (< 768px) */}
-      {isMobile && !isStudentMode && !isFullscreen && !isFeatureFullscreen && !isCasioDockedActive && (
+      {isMobile && !isStudentMode && !isFullscreen && !isFeatureFullscreen && !isImmersiveTab && !isCasioDockedActive && (
         <nav
           className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-1.5 pt-1 flex items-center justify-around shadow-[0_-4px_20px_rgba(15,23,42,0.08)] select-none"
           style={{ paddingBottom: 'max(6px, env(safe-area-inset-bottom))' }}
@@ -2446,19 +2529,9 @@ export default function App() {
 
           <button
             onClick={() => window.dispatchEvent(new CustomEvent('open-mobile-more-sheet'))}
-            className={`flex-1 min-h-[54px] flex flex-col items-center justify-center py-1 rounded-xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'reader' || activeTab === 'games' || activeTab === 'embed' || activeTab === 'methods'
-                ? 'text-indigo-600 font-black'
-                : 'text-slate-400 hover:text-slate-600 font-semibold'
-            }`}
+            className="flex-1 min-h-[54px] flex flex-col items-center justify-center py-1 rounded-xl transition-all cursor-pointer active:scale-95 text-slate-400 hover:text-slate-600 font-semibold"
           >
-            <div
-              className={`px-3 py-1 rounded-xl transition-colors ${
-                activeTab === 'reader' || activeTab === 'games' || activeTab === 'embed' || activeTab === 'methods'
-                  ? 'bg-indigo-50 shadow-xs'
-                  : ''
-              }`}
-            >
+            <div className="px-3 py-1 rounded-xl transition-colors">
               <LayoutGrid className="w-5 h-5" />
             </div>
             <span className="text-[10.5px] tracking-tight mt-0.5">Thêm</span>

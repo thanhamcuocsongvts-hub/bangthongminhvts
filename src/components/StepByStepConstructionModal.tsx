@@ -933,7 +933,7 @@ export const StepByStepConstructionModal: React.FC<{
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(true);
 
   // Parameter State Map (id -> number)
   const [paramValues, setParamValues] = useState<Record<string, number>>({});
@@ -2585,10 +2585,14 @@ Khi giáo viên yêu cầu tạo một bài dựng hình hoặc thí nghiệm �
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 select-none">
+    <div
+      className={`fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center select-none ${
+        isFullscreen ? 'p-0' : 'p-2 sm:p-4'
+      }`}
+    >
       <div
-        className={`bg-slate-900 border border-slate-700/80 rounded-3xl shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${
-          isFullscreen ? 'w-full h-full rounded-none' : 'w-full max-w-6xl h-[92vh]'
+        className={`bg-slate-900 border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${
+          isFullscreen ? 'w-full h-full rounded-none border-0' : 'w-full max-w-6xl h-[92vh] rounded-3xl'
         }`}
       >
         {/* ================= HEADER BAR ================= */}

@@ -31,6 +31,10 @@ export interface GraphRenderOptions {
   hatchPattern?: boolean;
   fillColor?: string;
   axisColor?: string;
+  /** Whether to show numeric calculus result on canvas (false = hidden by default until user clicks Hiện kết quả) */
+  showResult?: boolean;
+  /** 0..1 animation progress for 360-degree revolution simulation around Ox */
+  simProgress?: number;
 }
 
 export const TEMPLATE_TOOL_EQUATIONS: Partial<Record<WhiteboardTool, string>> = {
@@ -1067,6 +1071,26 @@ function drawCalculusResultBanner(
   ctx.restore();
 }
 
+function toAlphaColor(color: string, alpha: number): string {
+  const c = (color || '').trim();
+  const hexMatch = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hexMatch) {
+    let hex = hexMatch[1];
+    if (hex.length === 3) {
+      hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+    }
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  const rgbMatch = c.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+  }
+  return `rgba(56, 189, 248, ${alpha})`;
+}
+
 function drawCalculusGraph(
   ctx: CanvasRenderingContext2D,
   config: CalculusGraphConfig,
@@ -1083,7 +1107,9 @@ function drawCalculusGraph(
   neutralAxisColor: string,
   showGrid: boolean,
   hatchFallback?: boolean,
-  fillFallback?: string
+  fillFallback?: string,
+  showResult: boolean = false,
+  simProgress?: number
 ) {
   const { width, height, cx, cy } = bounds;
   const metrics = computeCalculusMetrics(config);
@@ -1101,7 +1127,8 @@ function drawCalculusGraph(
 
   const curve1Color = config.curve1Color || color || '#38bdf8';
   const curve2Color = config.curve2Color || '#facc15';
-  const fillCol = config.fillColor || fillFallback || 'rgba(56, 189, 248, 0.28)';
+  const rawFill = config.fillColor || fillFallback || '#38bdf8';
+  const fillCol = rawFill.startsWith('#') ? toAlphaColor(rawFill, 0.34) : rawFill;
   const useHatch = config.hatchPattern ?? hatchFallback ?? true;
 
   if (config.mode === 'area') {
@@ -1248,10 +1275,14 @@ function drawCalculusGraph(
 
     const f1Label = c1.displayFormula.replace(/^(y|f\(x\))\s*=\s*/i, '');
     const f2Label = c2 ? c2.displayFormula.replace(/^(y|f\(x\)|g\(x\))\s*=\s*/i, '') : null;
-    const line1 = f2Label
-      ? `S = ∫[${aLbl}→${bLbl}] |(${f1Label}) - (${f2Label})| dx`
-      : `S = ∫[${aLbl}→${bLbl}] |${f1Label}| dx`;
-    const line2 = metrics.valid ? `Kết quả: S = ${metrics.displayValue}` : (metrics.error || null);
+    const line1 = showResult
+      ? f2Label
+        ? `S = ∫[${aLbl}→${bLbl}] |(${f1Label}) - (${f2Label})| dx`
+        : `S = ∫[${aLbl}→${bLbl}] |${f1Label}| dx`
+      : f2Label
+      ? `Hình phẳng: y = ${f1Label}; y = ${f2Label} (${aLbl} ≤ x ≤ ${bLbl})`
+      : `Hình phẳng: y = ${f1Label}, Ox (${aLbl} ≤ x ≤ ${bLbl})`;
+    const line2 = showResult && metrics.valid ? `Kết quả: S = ${metrics.displayValue}` : null;
     drawCalculusResultBanner(ctx, line1, line2, cx, bottom, width, left, right, curve1Color);
     return;
   }
@@ -1443,8 +1474,10 @@ function drawCalculusGraph(
         : shape === 'custom_area'
         ? 'Thiết diện S(x)'
         : 'Thiết diện hình vuông';
-    const line1 = `${shapeLabel} • V = ∫[${aLbl}→${bLbl}] S(x) dx`;
-    const line2 = metrics.valid ? `Thể tích: V = ${metrics.displayValue}` : (metrics.error || null);
+    const line1 = showResult
+      ? `${shapeLabel} • V = ∫[${aLbl}→${bLbl}] S(x) dx`
+      : `${shapeLabel} (${aLbl} ≤ x ≤ ${bLbl})`;
+    const line2 = showResult && metrics.valid ? `Thể tích: V = ${metrics.displayValue}` : null;
     drawCalculusResultBanner(ctx, line1, line2, cx, bottom, width, left, right, curve1Color);
     return;
   }
@@ -1493,132 +1526,243 @@ function drawCalculusGraph(
   const rOuterA = getOuterR(lo) * unitY;
   const rOuterB = getOuterR(hi) * unitY;
   const steps = 48;
+  const isAnimatingRev = simProgress !== undefined && simProgress >= 0 && simProgress < 1;
 
   ctx.save();
-  // 1. Shaded 3D Body of Revolution (outer envelope)
-  ctx.beginPath();
-  for (let i = 0; i <= steps; i++) {
-    const xv = lo + (i / steps) * spanX;
-    const px = originX + xv * unitX;
-    const py = originY - getOuterR(xv) * unitY;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.ellipse(bPx, originY, Math.max(2, rOuterB * 0.28), Math.max(1, rOuterB), 0, -Math.PI / 2, Math.PI / 2, false);
-  for (let i = steps; i >= 0; i--) {
-    const xv = lo + (i / steps) * spanX;
-    ctx.lineTo(originX + xv * unitX, originY + getOuterR(xv) * unitY);
-  }
-  ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), Math.max(1, rOuterA), 0, Math.PI / 2, -Math.PI / 2, false);
-  ctx.closePath();
 
-  const maxRPx = maxR * unitY;
-  const grad = ctx.createLinearGradient(aPx, originY - maxRPx, aPx, originY + maxRPx);
-  grad.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
-  grad.addColorStop(0.45, 'rgba(250, 204, 21, 0.18)');
-  grad.addColorStop(1, 'rgba(14, 165, 233, 0.44)');
-  ctx.fillStyle = config.fillColor || grad;
-  ctx.fill();
+  if (isAnimatingRev) {
+    // ON-DEMAND 360° REVOLUTION SIMULATION: Sweep initial 2D planar shape around Ox from 0 to theta
+    const theta = Math.max(0.02, Math.min(Math.PI * 2, simProgress * Math.PI * 2));
+    const projRev = (x: number, rSigned: number, phi: number) => ({
+      px: originX + x * unitX + rSigned * unitY * 0.28 * Math.sin(phi),
+      py: originY - rSigned * unitY * Math.cos(phi),
+    });
 
-  ctx.strokeStyle = curve1Color;
-  ctx.lineWidth = Math.max(2, size * 0.9);
-  ctx.stroke();
-
-  // Inner bore shading if hollow/washer (2 curves)
-  if (c2) {
-    const rInnerA = getInnerR(lo) * unitY;
-    const rInnerB = getInnerR(hi) * unitY;
+    // 1. Stationary initial planar region at phi = 0 (lightly ghosted)
     ctx.beginPath();
     for (let i = 0; i <= steps; i++) {
       const xv = lo + (i / steps) * spanX;
-      const px = originX + xv * unitX;
-      const py = originY - getInnerR(xv) * unitY;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      const pt = projRev(xv, getOuterR(xv), 0);
+      if (i === 0) ctx.moveTo(pt.px, pt.py);
+      else ctx.lineTo(pt.px, pt.py);
     }
-    ctx.ellipse(bPx, originY, Math.max(1, rInnerB * 0.28), Math.max(1, rInnerB), 0, -Math.PI / 2, Math.PI / 2, false);
     for (let i = steps; i >= 0; i--) {
       const xv = lo + (i / steps) * spanX;
-      ctx.lineTo(originX + xv * unitX, originY + getInnerR(xv) * unitY);
+      const pt = projRev(xv, getInnerR(xv), 0);
+      ctx.lineTo(pt.px, pt.py);
     }
-    ctx.ellipse(aPx, originY, Math.max(1, rInnerA * 0.28), Math.max(1, rInnerA), 0, Math.PI / 2, -Math.PI / 2, false);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.fillStyle = toAlphaColor(rawFill, 0.22);
     ctx.fill();
-    ctx.strokeStyle = curve2Color;
+    ctx.strokeStyle = toAlphaColor(curve1Color, 0.75);
     ctx.lineWidth = 1.4;
     ctx.setLineDash([4, 3]);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.strokeStyle = curve2Color;
-    ctx.lineWidth = 1.5;
+    // 2. Swept 3D shell strips from phi = 0 to theta
+    const phiSteps = Math.max(6, Math.ceil((theta / (Math.PI * 2)) * 36));
+    const xSteps = 26;
+    for (let p = 0; p < phiSteps; p++) {
+      const phi0 = (p / phiSteps) * theta;
+      const phi1 = ((p + 1) / phiSteps) * theta;
+      const midPhi = (phi0 + phi1) / 2;
+      const shadeAlpha = 0.22 + 0.24 * Math.abs(Math.sin(midPhi * 0.5 + 0.4));
+      for (let i = 0; i < xSteps; i++) {
+        const x0 = lo + (i / xSteps) * spanX;
+        const x1 = lo + ((i + 1) / xSteps) * spanX;
+        const r0 = getOuterR(x0);
+        const r1 = getOuterR(x1);
+        const q0 = projRev(x0, r0, phi0);
+        const q1 = projRev(x1, r1, phi0);
+        const q2 = projRev(x1, r1, phi1);
+        const q3 = projRev(x0, r0, phi1);
+
+        ctx.beginPath();
+        ctx.moveTo(q0.px, q0.py);
+        ctx.lineTo(q1.px, q1.py);
+        ctx.lineTo(q2.px, q2.py);
+        ctx.lineTo(q3.px, q3.py);
+        ctx.closePath();
+        ctx.fillStyle = toAlphaColor(rawFill, shadeAlpha);
+        ctx.fill();
+      }
+    }
+
+    // 3. Swept arc caps at x = a and x = b
+    [lo, hi].forEach((bx) => {
+      const rB = getOuterR(bx) * unitY;
+      if (rB < 2) return;
+      ctx.beginPath();
+      for (let p = 0; p <= phiSteps; p++) {
+        const phi = (p / phiSteps) * theta;
+        const pt = projRev(bx, getOuterR(bx), phi);
+        if (p === 0) ctx.moveTo(pt.px, pt.py);
+        else ctx.lineTo(pt.px, pt.py);
+      }
+      ctx.strokeStyle = toAlphaColor(curve1Color, 0.9);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    });
+
+    // 4. Glowing leading rotating planar blade at phi = theta
     ctx.beginPath();
-    ctx.ellipse(bPx, originY, Math.max(1, rInnerB * 0.28), Math.max(1, rInnerB), 0, 0, Math.PI * 2);
+    for (let i = 0; i <= steps; i++) {
+      const xv = lo + (i / steps) * spanX;
+      const pt = projRev(xv, getOuterR(xv), theta);
+      if (i === 0) ctx.moveTo(pt.px, pt.py);
+      else ctx.lineTo(pt.px, pt.py);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const xv = lo + (i / steps) * spanX;
+      const pt = projRev(xv, getInnerR(xv), theta);
+      ctx.lineTo(pt.px, pt.py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = toAlphaColor(curve2Color, 0.52);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
-  }
 
-  // 2. Representative disk/washer slice dx at sliceX
-  const sliceX = Math.max(lo, Math.min(hi, config.sliceX ?? lo + spanX * 0.55));
-  const slicePx = originX + sliceX * unitX;
-  const rSliceOuter = getOuterR(sliceX) * unitY;
-  const rSliceInner = getInnerR(sliceX) * unitY;
-
-  ctx.beginPath();
-  ctx.ellipse(slicePx, originY, Math.max(3, rSliceOuter * 0.26), Math.max(2, rSliceOuter), 0, 0, Math.PI * 2);
-  if (c2 && rSliceInner > 1) {
-    ctx.ellipse(slicePx, originY, Math.max(1.5, rSliceInner * 0.26), Math.max(1, rSliceInner), 0, 0, Math.PI * 2, true);
-  }
-  ctx.fillStyle = 'rgba(244, 63, 94, 0.42)';
-  ctx.fill('evenodd');
-  ctx.strokeStyle = '#fb7185';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  // Radius line on slice
-  ctx.setLineDash([3, 2]);
-  ctx.beginPath();
-  ctx.moveTo(slicePx, originY);
-  ctx.lineTo(slicePx, originY - rSliceOuter);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // 3. End ellipses (a: dashed back + solid front, b: full solid)
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 1.3;
-  if (rOuterA > 2) {
-    ctx.setLineDash([3, 3]);
+    // Live angle badge
+    const rotXPx = Math.min(right - 26, bPx + 28);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), rOuterA, 0, Math.PI / 2, -Math.PI / 2, false);
+    ctx.arc(rotXPx, originY, 14, -Math.PI / 2, -Math.PI / 2 + theta, false);
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`${Math.round(simProgress * 360)}°`, rotXPx - 14, originY - 18);
+  } else {
+    // COMPLETED 3D SOLID OF REVOLUTION (Static rich shaded view)
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const xv = lo + (i / steps) * spanX;
+      const px = originX + xv * unitX;
+      const py = originY - getOuterR(xv) * unitY;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.ellipse(bPx, originY, Math.max(2, rOuterB * 0.28), Math.max(1, rOuterB), 0, -Math.PI / 2, Math.PI / 2, false);
+    for (let i = steps; i >= 0; i--) {
+      const xv = lo + (i / steps) * spanX;
+      ctx.lineTo(originX + xv * unitX, originY + getOuterR(xv) * unitY);
+    }
+    ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), Math.max(1, rOuterA), 0, Math.PI / 2, -Math.PI / 2, false);
+    ctx.closePath();
+
+    const maxRPx = maxR * unitY;
+    const grad = ctx.createLinearGradient(aPx, originY - maxRPx, aPx, originY + maxRPx);
+    grad.addColorStop(0, toAlphaColor(rawFill, 0.54));
+    grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.26)');
+    grad.addColorStop(0.62, toAlphaColor(rawFill, 0.36));
+    grad.addColorStop(1, toAlphaColor(rawFill, 0.62));
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.strokeStyle = curve1Color;
+    ctx.lineWidth = Math.max(2, size * 0.9);
+    ctx.stroke();
+
+    // Inner bore shading if hollow/washer (2 curves)
+    if (c2) {
+      const rInnerA = getInnerR(lo) * unitY;
+      const rInnerB = getInnerR(hi) * unitY;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const xv = lo + (i / steps) * spanX;
+        const px = originX + xv * unitX;
+        const py = originY - getInnerR(xv) * unitY;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.ellipse(bPx, originY, Math.max(1, rInnerB * 0.28), Math.max(1, rInnerB), 0, -Math.PI / 2, Math.PI / 2, false);
+      for (let i = steps; i >= 0; i--) {
+        const xv = lo + (i / steps) * spanX;
+        ctx.lineTo(originX + xv * unitX, originY + getInnerR(xv) * unitY);
+      }
+      ctx.ellipse(aPx, originY, Math.max(1, rInnerA * 0.28), Math.max(1, rInnerA), 0, Math.PI / 2, -Math.PI / 2, false);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fill();
+      ctx.strokeStyle = curve2Color;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = curve2Color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(bPx, originY, Math.max(1, rInnerB * 0.28), Math.max(1, rInnerB), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Representative disk/washer slice dx at sliceX
+    const sliceX = Math.max(lo, Math.min(hi, config.sliceX ?? lo + spanX * 0.55));
+    const slicePx = originX + sliceX * unitX;
+    const rSliceOuter = getOuterR(sliceX) * unitY;
+    const rSliceInner = getInnerR(sliceX) * unitY;
+
+    ctx.beginPath();
+    ctx.ellipse(slicePx, originY, Math.max(3, rSliceOuter * 0.26), Math.max(2, rSliceOuter), 0, 0, Math.PI * 2);
+    if (c2 && rSliceInner > 1) {
+      ctx.ellipse(slicePx, originY, Math.max(1.5, rSliceInner * 0.26), Math.max(1, rSliceInner), 0, 0, Math.PI * 2, true);
+    }
+    ctx.fillStyle = toAlphaColor(curve2Color, 0.36);
+    ctx.fill('evenodd');
+    ctx.strokeStyle = curve2Color;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Radius line on slice
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.moveTo(slicePx, originY);
+    ctx.lineTo(slicePx, originY - rSliceOuter);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // End ellipses (a: dashed back + solid front, b: full solid)
+    ctx.strokeStyle = curve1Color;
+    ctx.lineWidth = 1.3;
+    if (rOuterA > 2) {
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), rOuterA, 0, Math.PI / 2, -Math.PI / 2, false);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), rOuterA, 0, -Math.PI / 2, Math.PI / 2, false);
+      ctx.stroke();
+    }
+    if (rOuterB > 2) {
+      ctx.beginPath();
+      ctx.ellipse(bPx, originY, Math.max(2, rOuterB * 0.28), rOuterB, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 360-degree rotation arrow near right end of Ox
+    const rotXPx = Math.min(right - 22, bPx + 26);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.ellipse(aPx, originY, Math.max(2, rOuterA * 0.28), rOuterA, 0, -Math.PI / 2, Math.PI / 2, false);
+    ctx.arc(rotXPx, originY, 12, -Math.PI * 0.75, Math.PI * 0.85);
     ctx.stroke();
-  }
-  if (rOuterB > 2) {
+    ctx.fillStyle = '#facc15';
     ctx.beginPath();
-    ctx.ellipse(bPx, originY, Math.max(2, rOuterB * 0.28), rOuterB, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.moveTo(rotXPx + 8, originY + 13);
+    ctx.lineTo(rotXPx + 1, originY + 6);
+    ctx.lineTo(rotXPx + 13, originY + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('360°', rotXPx - 12, originY - 15);
   }
 
-  // 4. 360-degree rotation arrow near right end of Ox
-  const rotXPx = Math.min(right - 22, bPx + 26);
-  ctx.strokeStyle = '#facc15';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(rotXPx, originY, 12, -Math.PI * 0.75, Math.PI * 0.85);
-  ctx.stroke();
   ctx.fillStyle = '#facc15';
-  ctx.beginPath();
-  ctx.moveTo(rotXPx + 8, originY + 13);
-  ctx.lineTo(rotXPx + 1, originY + 6);
-  ctx.lineTo(rotXPx + 13, originY + 5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.font = 'bold 10px sans-serif';
-  ctx.fillText('360°', rotXPx - 12, originY - 15);
-
   ctx.font = 'bold italic 12px "Cambria", serif';
   if (Math.abs(lo) > 0.05) ctx.fillText(aLbl, aPx - 5, originY + 16);
   if (Math.abs(hi) > 0.05) ctx.fillText(bLbl, bPx - 5, originY + 16);
@@ -1626,10 +1770,14 @@ function drawCalculusGraph(
 
   const f1Label = c1.displayFormula.replace(/^(y|f\(x\))\s*=\s*/i, '');
   const f2Label = c2 ? c2.displayFormula.replace(/^(y|f\(x\)|g\(x\))\s*=\s*/i, '') : null;
-  const line1 = f2Label
-    ? `V = π∫[${aLbl}→${bLbl}] |(${f1Label})² - (${f2Label})²| dx`
-    : `V = π∫[${aLbl}→${bLbl}] (${f1Label})² dx`;
-  const line2 = metrics.valid ? `Thể tích: V = ${metrics.displayValue}` : (metrics.error || null);
+  const line1 = showResult
+    ? f2Label
+      ? `V = π∫[${aLbl}→${bLbl}] |(${f1Label})² - (${f2Label})²| dx`
+      : `V = π∫[${aLbl}→${bLbl}] (${f1Label})² dx`
+    : f2Label
+    ? `Tròn xoay quanh Ox: y=${f1Label}, y=${f2Label} [${aLbl}; ${bLbl}]`
+    : `Tròn xoay quanh Ox: y=${f1Label} [${aLbl}; ${bLbl}]`;
+  const line2 = showResult && metrics.valid ? `Thể tích: V = ${metrics.displayValue}` : null;
   drawCalculusResultBanner(ctx, line1, line2, cx, bottom, width, left, right, curve1Color);
 }
 
@@ -1696,7 +1844,9 @@ export function drawFunctionGraph(
       neutralAxisColor,
       showGrid,
       options.hatchPattern,
-      options.fillColor
+      options.fillColor,
+      options.showResult ?? false,
+      options.simProgress
     );
     ctx.restore();
     return;
@@ -2814,216 +2964,68 @@ export function drawFunctionGraph(
     }
 
     case 'shape_curved_trapezoid_area': {
-      // Diện tích hình thang cong giới hạn bởi y = f(x), Ox, x = a, x = b
-      // Có tô sọc chéo hoặc tô màu diện tích chuẩn SGK Giải tích 12
-      const originX = left + width * 0.12 + gOffsetX;
-      const originY = bottom - height * 0.18 + gOffsetY;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 'x', 'y');
-
-      const fn = (x: number) => -0.22 * (x - 2.2) * (x - 2.2) + 2.8;
-      const a = 0.8;
-      const b = 3.6;
-      const aPx = originX + a * unitPx;
-      const bPx = originX + b * unitPx;
-      const faPx = originY - fn(a) * unitPx;
-      const fbPx = originY - fn(b) * unitPx;
-
-      // 1. Shaded & Hatched Area
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(aPx, originY);
-      ctx.lineTo(aPx, faPx);
-      // Sample curve between a and b
-      const steps = 40;
-      for (let i = 0; i <= steps; i++) {
-        const xVal = a + (i / steps) * (b - a);
-        const yVal = fn(xVal);
-        ctx.lineTo(originX + xVal * unitPx, originY - yVal * unitPx);
-      }
-      ctx.lineTo(bPx, fbPx);
-      ctx.lineTo(bPx, originY);
-      ctx.closePath();
-
-      // Translucent Color Fill
-      ctx.fillStyle = options?.fillColor || 'rgba(56, 189, 248, 0.22)';
-      ctx.fill();
-
-      // Diagonal Hatch Lines (Tô sọc chéo 45 độ chuẩn SGK)
-      if (options?.hatchPattern !== false) {
-        ctx.clip();
-        ctx.strokeStyle = options?.fillColor ? 'rgba(255, 255, 255, 0.4)' : 'rgba(56, 189, 248, 0.45)';
-        ctx.lineWidth = 1.0;
-        ctx.setLineDash([]);
-        const hatchSpacing = 8;
-        for (let hx = aPx - height; hx <= bPx + height; hx += hatchSpacing) {
-          ctx.beginPath();
-          ctx.moveTo(hx, originY + 10);
-          ctx.lineTo(hx + height + 20, originY - height - 10);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-
-      // 2. Plot Curve y = f(x) full width
-      plotAnalyticalFunction(ctx, fn, 0.2, (right - originX) / unitPx, originX, originY, unitPx, top, bottom, color, size);
-
-      // 3. Boundary vertical dashed lines x = a and x = b
-      ctx.save();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(aPx, originY);
-      ctx.lineTo(aPx, faPx);
-      ctx.moveTo(bPx, originY);
-      ctx.lineTo(bPx, fbPx);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Points & Labels a, b
-      ctx.fillStyle = '#facc15';
-      ctx.font = 'bold italic 13px "Cambria", serif';
-      ctx.fillText('a', aPx - 4, originY + 15);
-      ctx.fillText('b', bPx - 4, originY + 15);
-
-      // Area label S
-      const midXPx = (aPx + bPx) / 2;
-      const midYPx = originY - fn((a + b) / 2) * 0.48 * unitPx;
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 15px "Cambria", serif';
-      ctx.fillText('S', midXPx - 5, midYPx);
-
-      // Formula note
-      ctx.fillStyle = '#facc15';
-      ctx.font = 'bold italic 12px "Cambria", serif';
-      ctx.fillText('S = ∫[a→b] f(x) dx', right - 140, top + 20);
-      ctx.fillText('y = f(x)', originX + 2.2 * unitPx - 15, originY - fn(2.2) * unitPx - 10);
-      ctx.restore();
+      drawCalculusGraph(
+        ctx,
+        {
+          mode: 'area',
+          fn1: '-0.22*(x-2.2)^2+2.8',
+          hasFn2: false,
+          a: 0.8,
+          b: 3.6,
+          curve1Color: color || '#38bdf8',
+          fillColor: options?.fillColor || 'rgba(56, 189, 248, 0.34)',
+          hatchPattern: options?.hatchPattern ?? true,
+        },
+        b,
+        left,
+        right,
+        top,
+        bottom,
+        color,
+        size,
+        gScale,
+        gOffsetX,
+        gOffsetY,
+        neutralAxisColor,
+        showGrid,
+        options?.hatchPattern,
+        options?.fillColor,
+        options?.showResult ?? false,
+        options?.simProgress
+      );
       break;
     }
 
     case 'shape_solid_revolution_volume': {
-      // Thể tích vật thể tròn xoay quanh trục Ox: V = π ∫[a→b] f(x)^2 dx
-      const originX = left + width * 0.12 + gOffsetX;
-      const originY = cy + gOffsetY;
-      drawTextbookAxes(ctx, originX, originY, left, right, top, bottom, unitPx, neutralAxisColor, 0.4, showGrid, 'x', 'y');
-
-      const fn = (x: number) => 0.8 + 0.45 * Math.sin(0.85 * (x - 0.5));
-      const a = 0.8;
-      const b = 3.8;
-      const aPx = originX + a * unitPx;
-      const bPx = originX + b * unitPx;
-      const rA = fn(a) * unitPx;
-      const rB = fn(b) * unitPx;
-
-      ctx.save();
-      // 1. Shaded 3D Body of Revolution
-      ctx.beginPath();
-      // Top curve
-      const steps = 40;
-      for (let i = 0; i <= steps; i++) {
-        const xVal = a + (i / steps) * (b - a);
-        const yVal = fn(xVal);
-        const px = originX + xVal * unitPx;
-        const py = originY - yVal * unitPx;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      // Right boundary ellipse arc
-      ctx.ellipse(bPx, originY, rB * 0.28, rB, 0, -Math.PI / 2, Math.PI / 2, false);
-      // Bottom curve
-      for (let i = steps; i >= 0; i--) {
-        const xVal = a + (i / steps) * (b - a);
-        const yVal = -fn(xVal);
-        ctx.lineTo(originX + xVal * unitPx, originY - yVal * unitPx);
-      }
-      // Left boundary
-      ctx.ellipse(aPx, originY, rA * 0.28, rA, 0, Math.PI / 2, -Math.PI / 2, false);
-      ctx.closePath();
-
-      // 3D Metallic/Chalk gradient fill
-      const grad = ctx.createLinearGradient(aPx, originY - rA, aPx, originY + rA);
-      grad.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
-      grad.addColorStop(0.5, 'rgba(250, 204, 21, 0.2)');
-      grad.addColorStop(1, 'rgba(14, 165, 233, 0.45)');
-      ctx.fillStyle = options?.fillColor || grad;
-      ctx.fill();
-
-      // 2. Profile curves stroke
-      ctx.strokeStyle = color;
-      ctx.lineWidth = size;
-      ctx.stroke();
-
-      // 3. Representative thin slice dx at x0
-      const x0 = 2.3;
-      const x0Px = originX + x0 * unitPx;
-      const r0 = fn(x0) * unitPx;
-      const dxPx = Math.max(6, unitPx * 0.16);
-
-      // Slice disk fill
-      ctx.beginPath();
-      ctx.ellipse(x0Px + dxPx, originY, r0 * 0.26, r0, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(244, 63, 94, 0.45)';
-      ctx.fill();
-      ctx.strokeStyle = '#f43f5e';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      // Radius line on slice: from (x0, 0) to (x0, r0)
-      ctx.setLineDash([3, 2]);
-      ctx.beginPath();
-      ctx.moveTo(x0Px + dxPx, originY);
-      ctx.lineTo(x0Px + dxPx, originY - r0);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = '#facc15';
-      ctx.font = 'bold italic 11px "Cambria", serif';
-      ctx.fillText('r = f(x)', x0Px + dxPx + 4, originY - r0 * 0.5);
-      ctx.fillText('dx', x0Px + 2, originY + r0 + 14);
-
-      // 4. End ellipses
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.3;
-      // Ellipse a: rear dashed, front solid
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.ellipse(aPx, originY, rA * 0.28, rA, 0, Math.PI / 2, -Math.PI / 2, false);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.ellipse(aPx, originY, rA * 0.28, rA, 0, -Math.PI / 2, Math.PI / 2, false);
-      ctx.stroke();
-
-      // Ellipse b: full solid
-      ctx.beginPath();
-      ctx.ellipse(bPx, originY, rB * 0.28, rB, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // 5. 360-degree rotation arrow on Ox
-      const rotXPx = right - 32;
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(rotXPx, originY, 13, -Math.PI * 0.75, Math.PI * 0.85);
-      ctx.stroke();
-      // Arrowhead
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.moveTo(rotXPx + 9, originY + 14);
-      ctx.lineTo(rotXPx + 2, originY + 7);
-      ctx.lineTo(rotXPx + 14, originY + 6);
-      ctx.closePath();
-      ctx.fill();
-
-      // Labels
-      ctx.font = 'bold 10px sans-serif';
-      ctx.fillText('360°', rotXPx - 12, originY - 17);
-      ctx.font = 'bold italic 12px "Cambria", serif';
-      ctx.fillText('a', aPx - 4, originY + 16);
-      ctx.fillText('b', bPx - 4, originY + 16);
-      ctx.fillText('V = π ∫[a→b] [f(x)]² dx', right - 165, top + 18);
-      ctx.restore();
+      drawCalculusGraph(
+        ctx,
+        {
+          mode: 'solid_revolution',
+          fn1: '0.8+0.45*sin(0.85*(x-0.5))',
+          hasFn2: false,
+          a: 0.8,
+          b: 3.8,
+          curve1Color: color || '#c084fc',
+          fillColor: options?.fillColor || 'rgba(192, 132, 252, 0.36)',
+          hatchPattern: false,
+        },
+        b,
+        left,
+        right,
+        top,
+        bottom,
+        color,
+        size,
+        gScale,
+        gOffsetX,
+        gOffsetY,
+        neutralAxisColor,
+        showGrid,
+        options?.hatchPattern,
+        options?.fillColor,
+        options?.showResult ?? false,
+        options?.simProgress
+      );
       break;
     }
 

@@ -138,10 +138,20 @@ export type WhiteboardTool =
   | 'dashed_arrow'
   | 'rect'
   | 'rectangle'
+  | 'quadrilateral'
+  | 'square'
+  | 'triangle'
+  | 'right_triangle'
+  | 'equilateral_triangle'
+  | 'isosceles_triangle'
+  | 'parallelogram'
+  | 'rhombus'
+  | 'trapezoid'
   | 'circle'
   | 'ellipse'
   | 'cube'
   | 'cuboid'
+  | 'prism_tri'
   | 'pyramid_tri'
   | 'pyramid_quad'
   | 'cone'
@@ -202,6 +212,29 @@ export interface StrokeVertex {
   role?: 'apex' | 'base' | 'top' | 'control' | 'radius' | 'endpoint';
 }
 
+export interface GeometryAuxiliary {
+  id?: string;
+  type:
+    | 'altitude'
+    | 'midpoint'
+    | 'median'
+    | 'angle_bisector'
+    | 'centroid'
+    | 'segment'
+    | 'right_angle'
+    | 'diameter'
+    | 'circle_radius'
+    | 'tangent';
+  from?: string;
+  to?: string;
+  edgeStart?: string;
+  edgeEnd?: string;
+  at?: string;
+  label?: string;
+  dashed?: boolean;
+  color?: string;
+}
+
 export interface GraphFunctionSeries {
   id: string;
   equation: string;
@@ -244,6 +277,8 @@ export interface WhiteboardStroke {
   text?: string;
   timestamp?: number;
   customVertices?: StrokeVertex[];
+  showVertexLabels?: boolean;
+  auxiliaries?: GeometryAuxiliary[];
   graphOffsetX?: number; // For pan feature on graphs
   graphOffsetY?: number; // For pan feature on graphs
   graphCenterX?: number;
@@ -252,6 +287,8 @@ export interface WhiteboardStroke {
   customEquation?: string; // Math/Physics formula entered by teacher (e.g. y = 2x^3 - 3x + 1)
   extraEquations?: GraphFunctionSeries[]; // Additional curves plotted on the same coordinate axes
   calculusConfig?: CalculusGraphConfig; // Custom integral area / solid cross-section / solid of revolution config
+  calculusResultVisible?: boolean; // Toggle formatted KaTeX result on demand (hidden by default)
+  calculusSimProgress?: number;    // 0..1 animation progress for solid of revolution simulation
   hatchPattern?: boolean;  // Tô sọc chéo cho hình thang cong
   fillColor?: string;      // Màu tô diện tích / thể tích
 }

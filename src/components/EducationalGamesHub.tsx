@@ -81,6 +81,7 @@ interface EducationalGamesHubProps {
   teacher?: TeacherProfile | null;
   onOpenAIQuizCreator?: () => void;
   onUpdateQuestions?: (questions: QuizQuestion[]) => void;
+  onCloseHub?: () => void;
 }
 
 type ActiveGame = 'race' | 'wheel' | 'puzzle' | 'millionaire';
@@ -221,11 +222,27 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
   teacher,
   onOpenAIQuizCreator,
   onUpdateQuestions,
+  onCloseHub,
 }) => {
   const ownerTeacherId = useMemo(() => normalizeTeacherOwnerId(teacher?.id), [teacher?.id]);
-  const [activeGame, setActiveGame] = useState<ActiveGame>('millionaire');
+  const [activeGame, setActiveGame] = useState<ActiveGame | null>(null);
   const [localQuestions, setLocalQuestions] = useState<QuizQuestion[] | null>(null);
   const [selectedClassId, setSelectedClassId] = useState<string>(classroom?.id || '');
+
+  const handleExitActiveGame = () => {
+    stopAllSpeech();
+    gameSounds.stopBattleMusic();
+    gameSounds.stopSuspenseMusic();
+    setActiveGame(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopAllSpeech();
+      gameSounds.stopBattleMusic();
+      gameSounds.stopSuspenseMusic();
+    };
+  }, []);
 
   useEffect(() => {
     if (classroom?.id) {
@@ -345,6 +362,28 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
 
   const isUsingDefault = (!localQuestions || localQuestions.length === 0) && (!questions || questions.length === 0);
 
+  useEffect(() => {
+    const handleEscKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showAIMakerModal || showQuestionsListModal || showSaveGameModal || showSavedGamesModal) {
+        return;
+      }
+      if (activeGame !== null) {
+        stopAllSpeech();
+        gameSounds.stopBattleMusic();
+        gameSounds.stopSuspenseMusic();
+        setActiveGame(null);
+      } else {
+        stopAllSpeech();
+        gameSounds.stopBattleMusic();
+        gameSounds.stopSuspenseMusic();
+        onCloseHub?.();
+      }
+    };
+    window.addEventListener('keydown', handleEscKey);
+    return () => window.removeEventListener('keydown', handleEscKey);
+  }, [activeGame, showAIMakerModal, showQuestionsListModal, showSaveGameModal, showSavedGamesModal, onCloseHub]);
+
   const handleGenerateGameQuestions = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!gameTopic.trim()) {
@@ -433,7 +472,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
       {
         title: saveGameTitle.trim(),
         type: 'game',
-        gameType: activeGame,
+        gameType: activeGame || 'millionaire',
         subject: gameSubject,
         grade: gameGrade,
         questionCount: activeQuestions.length,
@@ -459,9 +498,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
   };
 
   const handleLaunchSavedGame = (item: SavedEducationalItem) => {
-    if (item.gameType) {
-      setActiveGame(item.gameType);
-    }
+    setActiveGame(item.gameType || 'millionaire');
     const formatted = normalizeGameQuestions(item.questions);
     setLocalQuestions(formatted);
     onUpdateQuestions?.(formatted);
@@ -481,269 +518,373 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
     }
   };
 
+  const gameMetaMap: Record<ActiveGame, { title: string; subtitle: string; badge: string; icon: React.ReactNode; accentBorder: string; accentGlow: string; buttonBg: string }> = {
+    millionaire: {
+      title: 'Ai Là Triệu Phú',
+      subtitle: 'Chinh phục 15 bậc thang tri thức cùng 4 quyền trợ giúp kinh điển',
+      badge: 'HOT',
+      icon: <Award className="w-6 h-6 text-amber-300" />,
+      accentBorder: 'border-indigo-500/45 hover:border-amber-400/80',
+      accentGlow: 'from-indigo-950/90 via-purple-950/70 to-slate-900/95',
+      buttonBg: 'from-indigo-600 via-purple-600 to-amber-500',
+    },
+    race: {
+      title: 'Đối Kháng Tri Thức',
+      subtitle: 'Đấu trí 1v1 hai học sinh hoặc đấu Bot AI với 6 chiến binh anime & nhạc nền',
+      badge: '1v1 ESPORTS',
+      icon: <Swords className="w-6 h-6 text-rose-300" />,
+      accentBorder: 'border-rose-500/45 hover:border-rose-400/80',
+      accentGlow: 'from-rose-950/85 via-slate-900/95 to-sky-950/80',
+      buttonBg: 'from-rose-600 to-sky-600',
+    },
+    wheel: {
+      title: 'Vòng Quay May Mắn',
+      subtitle: 'Quay ngẫu nhiên học sinh, câu hỏi và phần thưởng trên sân khấu trực quan',
+      badge: 'TƯƠNG TÁC',
+      icon: <Dice5 className="w-6 h-6 text-amber-300" />,
+      accentBorder: 'border-amber-500/45 hover:border-amber-400/80',
+      accentGlow: 'from-amber-950/75 via-slate-900/95 to-orange-950/75',
+      buttonBg: 'from-amber-500 to-orange-600',
+    },
+    puzzle: {
+      title: 'Mảnh Ghép Bí Ẩn',
+      subtitle: 'Lật mở từng mảnh ghép câu hỏi để giải mã bức tranh kiến thức bí ẩn',
+      badge: 'KHÁM PHÁ',
+      icon: <Sparkles className="w-6 h-6 text-emerald-300" />,
+      accentBorder: 'border-emerald-500/45 hover:border-emerald-400/80',
+      accentGlow: 'from-emerald-950/80 via-slate-900/95 to-teal-950/80',
+      buttonBg: 'from-emerald-600 to-teal-600',
+    },
+  };
+
+  const activeGameMeta = activeGame ? gameMetaMap[activeGame] : null;
+
   return (
-    <div className="w-full h-full flex flex-col bg-slate-950 text-white rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl border border-slate-800 select-none relative">
-      {/* Top Game Selection Header Bar */}
-      <div className="p-2.5 sm:p-3 md:p-4 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="p-2 sm:p-2.5 rounded-xl sm:rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0">
-            <Trophy className="w-5 h-5 sm:w-6 sm:h-6 animate-bounce" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm sm:text-base md:text-lg font-black text-white tracking-tight flex items-center gap-2 flex-wrap">
-              <span className="truncate">Đấu Trường Trò Chơi</span>
-              <span className="text-[10px] uppercase font-black px-2 sm:px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 shrink-0">
-                4-in-1
-              </span>
-            </h2>
-            <p className="text-xs text-slate-400 hidden sm:block">
-              Các hình thức ôn tập vui nhộn, hào hứng, kích thích tương tác trên màn hình TV cảm ứng 75&quot;
-            </p>
-          </div>
-        </div>
-
-        {/* Game Mode Tabs */}
-        <div className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-2xl border border-slate-700 overflow-x-auto scrollbar-none w-full lg:w-auto">
-          <button
-            onClick={() => setActiveGame('millionaire')}
-            className={`px-3 sm:px-3.5 py-1.5 min-h-[38px] rounded-xl font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              activeGame === 'millionaire'
-                ? 'bg-gradient-to-r from-indigo-600 via-purple-600 to-amber-500 text-white shadow-lg shadow-indigo-500/25 ring-2 ring-amber-400/50'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Award className="w-4 h-4 text-amber-300 animate-pulse" />
-            <span className="font-black tracking-wide">👑 Ai Là Triệu Phú</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-400/20 text-amber-300 font-bold border border-amber-400/40 hidden sm:inline">
-              HOT
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveGame('race')}
-            className={`px-3 sm:px-3.5 py-1.5 min-h-[38px] rounded-xl font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              activeGame === 'race'
-                ? 'bg-rose-600 text-white shadow-lg'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Swords className="w-4 h-4 text-amber-300" />
-            <span>⚔️ Đối Kháng Tri Thức</span>
-          </button>
-
-          <button
-            onClick={() => setActiveGame('wheel')}
-            className={`px-3 sm:px-3.5 py-1.5 min-h-[38px] rounded-xl font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              activeGame === 'wheel'
-                ? 'bg-amber-600 text-white shadow-lg'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Dice5 className="w-4 h-4 text-yellow-300" />
-            <span>🎡 Vòng Quay May Mắn</span>
-          </button>
-
-          <button
-            onClick={() => setActiveGame('puzzle')}
-            className={`px-3 sm:px-3.5 py-1.5 min-h-[38px] rounded-xl font-black text-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              activeGame === 'puzzle'
-                ? 'bg-emerald-600 text-white shadow-lg'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-emerald-300" />
-            <span>🧩 Mảnh Ghép Bí Ẩn</span>
-          </button>
-        </div>
-
-        {/* Action Buttons: Class Selector, Voice Controls, Question Inspector & AI Quiz Maker */}
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none w-full lg:w-auto pb-0.5">
-          {/* Class Selection Dropdown */}
-          {allClasses && allClasses.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-slate-800/90 border border-slate-700 rounded-xl px-2.5 py-1 min-h-[38px] text-slate-200 shrink-0">
-              <Users className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span className="text-xs font-bold text-slate-300 hidden md:inline">Lớp:</span>
-              <select
-                value={activeClassroom?.id || ''}
-                onChange={(e) => {
-                  setSelectedClassId(e.target.value);
-                  const found = allClasses.find((c) => c.id === e.target.value);
-                  if (found && onSelectClassroom) {
-                    onSelectClassroom(found);
-                  }
-                }}
-                className="text-xs font-black text-amber-300 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 cursor-pointer"
-                title="Chọn lớp học sinh tham gia trò chơi"
-              >
-                {allClasses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.students?.length || 0} HS)
-                  </option>
-                ))}
-              </select>
+    <div className="w-full h-full flex flex-col bg-slate-950 text-white overflow-hidden select-none relative">
+      {activeGame === null ? (
+        /* ================= CHẾ ĐỘ SẢNH CHỌN 4 TRÒ CHƠI GỌN MẮT ================= */
+        <>
+          <div className="px-4 sm:px-6 py-3 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0">
+                <Trophy className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-black text-white tracking-tight truncate">
+                  Đấu Trường Trò Chơi
+                </h2>
+                <p className="text-xs text-slate-400 hidden sm:block truncate">
+                  Chọn một trò chơi để mở toàn màn hình gọn mắt, không vướng thanh công cụ
+                </p>
+              </div>
             </div>
-          )}
 
-          {/* AI Voice Preset Selector */}
-          <select
-            value={selectedVoice.id}
-            onChange={(e) => {
-              const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
-              if (found) setSelectedVoice(found);
-            }}
-            className="text-xs font-bold text-slate-200 bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-2 focus:outline-none hidden xl:block shrink-0"
-            title="Chọn phong cách giọng đọc AI cho trò chơi"
-          >
-            {VOICE_TONE_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+            <div className="flex items-center gap-2 flex-wrap">
+              {allClasses && allClasses.length > 0 && (
+                <div className="flex items-center gap-1.5 bg-slate-800/90 border border-slate-700 rounded-xl px-2.5 py-1.5 text-slate-200 shrink-0">
+                  <Users className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <select
+                    value={activeClassroom?.id || ''}
+                    onChange={(e) => {
+                      setSelectedClassId(e.target.value);
+                      const found = allClasses.find((c) => c.id === e.target.value);
+                      if (found && onSelectClassroom) {
+                        onSelectClassroom(found);
+                      }
+                    }}
+                    className="text-xs font-black text-amber-300 bg-transparent focus:outline-none cursor-pointer"
+                    title="Chọn lớp học sinh tham gia trò chơi"
+                  >
+                    {allClasses.map((c) => (
+                      <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                        {c.name} ({c.students?.length || 0} HS)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
-          {/* AI Voice Toggle Button */}
-          <button
-            onClick={() => {
-              setVoiceEnabled((prev) => {
-                const next = !prev;
-                if (!next) stopAllSpeech();
-                return next;
-              });
-            }}
-            className={`px-3 py-2 min-h-[38px] rounded-2xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              voiceEnabled
-                ? 'bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/30 shadow-xs'
-                : 'bg-slate-800 text-slate-400 border border-slate-700'
-            }`}
-            title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
-          >
-            <Volume2 className={`w-4 h-4 ${voiceEnabled ? 'text-rose-400 animate-pulse' : 'text-slate-500'}`} />
-            <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVoiceEnabled((prev) => {
+                    const next = !prev;
+                    if (!next) stopAllSpeech();
+                    return next;
+                  });
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
+                  voiceEnabled
+                    ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
+              </button>
 
-          <button
-            onClick={() => {
-              setSaveGameTitle(gameTopic || `${activeGame === 'race' ? 'Đối Kháng' : activeGame === 'wheel' ? 'Vòng Quay' : activeGame === 'puzzle' ? 'Mảnh Ghép' : 'Triệu Phú'} - ${gameSubject}`);
-              setShowSaveGameModal(true);
-            }}
-            className="px-3 py-2 min-h-[38px] rounded-2xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-            title="Lưu trò chơi này vào kho để mở lại bất cứ lúc nào"
-          >
-            <Save className="w-4 h-4 text-amber-400" />
-            <span>Lưu Game</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSavedGamesModal(true);
+                  pullSavedQuizzesFromCloud(teacher?.id, teacher?.name).then((items) => {
+                    if (Array.isArray(items)) {
+                      setSavedGamesList(items.filter((x) => x.type === 'game'));
+                    }
+                  });
+                }}
+                className="px-3 py-1.5 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Đã Lưu ({savedGamesList.length})</span>
+              </button>
 
-          <button
-            onClick={() => {
-              setShowSavedGamesModal(true);
-              pullSavedQuizzesFromCloud(teacher?.id, teacher?.name).then((items) => {
-                if (Array.isArray(items)) {
-                  setSavedGamesList(items.filter((x) => x.type === 'game'));
-                }
-              });
-            }}
-            className="px-3 py-2 min-h-[38px] rounded-2xl font-bold text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-            title="Mở kho game đã lưu để học sinh chơi ngay"
-          >
-            <FolderOpen className="w-4 h-4 text-amber-400" />
-            <span>Game Đã Lưu ({savedGamesList.length})</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowQuestionsListModal(true)}
+                className="px-3 py-1.5 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ListChecks className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Đề ({activeQuestions.length})</span>
+              </button>
 
-          <button
-            onClick={() => setShowQuestionsListModal(true)}
-            className="px-3 py-2 min-h-[38px] rounded-2xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-            title="Xem danh sách câu hỏi game hiện tại"
-          >
-            <ListChecks className="w-4 h-4 text-cyan-400" />
-            <span>Đề câu hỏi ({activeQuestions.length})</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGameTopic(lessonTitle || gameTopic || '');
+                  setShowAIMakerModal(true);
+                }}
+                className="px-3.5 py-1.5 rounded-xl font-black text-xs bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 hover:opacity-95 text-white flex items-center gap-1.5 transition-all cursor-pointer border border-white/15 whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span>Soạn Đề AI</span>
+              </button>
 
-          <button
-            onClick={() => {
-              setGameTopic(lessonTitle || gameTopic || '');
-              setShowAIMakerModal(true);
-            }}
-            className="px-4 py-2 min-h-[38px] rounded-2xl font-black text-xs bg-gradient-to-r from-purple-600 via-indigo-600 to-emerald-600 hover:opacity-95 text-white shadow-lg shadow-indigo-500/20 flex items-center gap-2 transition-all cursor-pointer border border-white/20 active:scale-95 whitespace-nowrap shrink-0"
-            title="Soạn đề Game đúng theo chủ đề bài học bằng AI"
-          >
-            <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />
-            <span>Soạn đề Game AI</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Notice Banner if using default questions */}
-      {isUsingDefault && (
-        <div className="px-3 sm:px-4 py-2 bg-gradient-to-r from-amber-900/40 via-purple-900/40 to-slate-900 border-b border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-200 shrink-0">
-          <div className="flex items-start sm:items-center gap-2">
-            <span className="text-amber-400 text-sm shrink-0">💡</span>
-            <span className="leading-snug">
-              Game đang dùng 5 câu hỏi kiến thức chung. Nhấn <strong>&quot;Soạn đề Game AI&quot;</strong> để tạo bộ câu hỏi bám sát bài <strong>&quot;{lessonTitle || 'bài giảng này'}&quot;</strong>!
-            </span>
+              {onCloseHub && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopAllSpeech();
+                    gameSounds.stopBattleMusic();
+                    gameSounds.stopSuspenseMusic();
+                    onCloseHub();
+                  }}
+                  aria-label="Đóng mục Trò Chơi"
+                  title="Đóng Trò Chơi để chọn mục khác (Esc)"
+                  className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 hover:border-rose-500 flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              )}
+            </div>
           </div>
-          <button
-            onClick={() => {
-              setGameTopic(lessonTitle || '');
-              setShowAIMakerModal(true);
-            }}
-            className="px-3 py-1.5 min-h-[34px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] shrink-0 transition-all cursor-pointer shadow-md self-start sm:self-auto"
-          >
-            Tạo đề bám sát bài ngay
-          </button>
-        </div>
-      )}
 
-      {/* Main Game Arena */}
-      <div className="flex-1 w-full h-full overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 md:p-6 pb-24 sm:pb-6 bg-radial from-slate-900 to-slate-950 flex flex-col custom-scrollbar">
-        {activeGame === 'race' && (
-          <KnowledgeFighterGame
-            classroom={activeClassroom}
-            questions={activeQuestions}
-            voiceEnabled={voiceEnabled}
-            readingQId={readingQId}
-            onSpeakQuestion={handleSpeakQuestion}
-            onCheerAnswer={handleCheerAnswer}
-            onAnnounceWinner={handleAnnounceWinner}
-          />
-        )}
-        {activeGame === 'wheel' && (
-          <LuckyWheelGame
-            classroom={activeClassroom}
-            questions={activeQuestions}
-            voiceEnabled={voiceEnabled}
-            readingQId={readingQId}
-            onSpeakQuestion={handleSpeakQuestion}
-            onCheerAnswer={handleCheerAnswer}
-            onAnnounceWinner={handleAnnounceWinner}
-          />
-        )}
-        {activeGame === 'puzzle' && (
-          <MysteryPuzzleGame
-            questions={activeQuestions}
-            voiceEnabled={voiceEnabled}
-            readingQId={readingQId}
-            onSpeakQuestion={handleSpeakQuestion}
-            onCheerAnswer={handleCheerAnswer}
-            onAnnounceWinner={handleAnnounceWinner}
-          />
-        )}
-        {activeGame === 'millionaire' && (
-          <MillionaireGame
-            questions={activeQuestions}
-            voiceEnabled={voiceEnabled}
-            readingQId={readingQId}
-            onSpeakQuestion={handleSpeakQuestion}
-            onCheerAnswer={handleCheerAnswer}
-            onAnnounceWinner={handleAnnounceWinner}
-            classroom={activeClassroom}
-            selectedVoice={selectedVoice}
-          />
-        )}
-      </div>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 bg-radial from-slate-900 to-slate-950 flex flex-col items-center justify-center custom-scrollbar">
+            {isUsingDefault && (
+              <div className="mb-5 w-full max-w-5xl px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+                <span>
+                  Đang dùng 5 câu hỏi kiến thức chung. Bấm <strong>Soạn Đề AI</strong> để tạo câu hỏi bám sát bài học.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGameTopic(lessonTitle || '');
+                    setShowAIMakerModal(true);
+                  }}
+                  className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] cursor-pointer"
+                >
+                  Tạo đề bám sát bài
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 max-w-5xl w-full">
+              {(['millionaire', 'race', 'wheel', 'puzzle'] as ActiveGame[]).map((gameId) => {
+                const meta = gameMetaMap[gameId];
+                return (
+                  <button
+                    key={gameId}
+                    type="button"
+                    onClick={() => setActiveGame(gameId)}
+                    className={`group relative text-left p-5 sm:p-6 rounded-3xl border bg-gradient-to-br ${meta.accentGlow} ${meta.accentBorder} transition-all duration-200 hover:-translate-y-1 hover:shadow-2xl cursor-pointer flex flex-col justify-between gap-5`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-12 h-12 rounded-2xl bg-slate-950/80 border border-white/15 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          {meta.icon}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                              {meta.title}
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-black text-amber-200">
+                              {meta.badge}
+                            </span>
+                          </div>
+                          <p className="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
+                            {meta.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                      <span className="text-xs font-bold text-slate-400">
+                        {activeQuestions.length} câu hỏi sẵn sàng
+                      </span>
+                      <span className={`px-4 py-2 rounded-xl bg-gradient-to-r ${meta.buttonBg} text-white font-black text-xs flex items-center gap-1.5 shadow-lg group-hover:brightness-110 transition-all`}>
+                        <span>Mở Toàn Màn Hình</span>
+                        <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      ) : (
+        /* ================= CHẾ ĐỘ TOÀN MÀN HÌNH CHO TỪNG GAME (1 THANH TỐI GIẢN + DẤU X GÓC PHẢI) ================= */
+        <>
+          <div className="h-11 sm:h-12 px-3 sm:px-5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                {activeGameMeta?.icon}
+              </div>
+              <h2 className="text-sm sm:text-base font-black text-white truncate">
+                {activeGameMeta?.title}
+              </h2>
+              {activeClassroom && (
+                <span className="hidden sm:inline-flex px-2.5 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-amber-300 shrink-0">
+                  {activeClassroom.name}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setVoiceEnabled((prev) => {
+                    const next = !prev;
+                    if (!next) stopAllSpeech();
+                    return next;
+                  });
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border whitespace-nowrap ${
+                  voiceEnabled
+                    ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                    : 'bg-slate-800 border-slate-700 text-slate-400'
+                }`}
+                title={voiceEnabled ? 'Giọng MC AI: Đang BẬT' : 'Giọng MC AI: Đang TẮT'}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">{voiceEnabled ? 'MC AI' : 'Tắt MC'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowQuestionsListModal(true)}
+                className="px-2.5 py-1.5 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Xem & chỉnh danh sách câu hỏi"
+              >
+                <ListChecks className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Đề ({activeQuestions.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setGameTopic(lessonTitle || gameTopic || '');
+                  setShowAIMakerModal(true);
+                }}
+                className="px-2.5 py-1.5 rounded-xl font-black text-xs bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Soạn bộ câu hỏi mới bằng AI"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span className="hidden sm:inline">Soạn AI</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSaveGameTitle(
+                    gameTopic || `${activeGameMeta?.title || 'Game'} - ${gameSubject}`
+                  );
+                  setShowSaveGameModal(true);
+                }}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 cursor-pointer"
+                title="Lưu game hiện tại"
+              >
+                <Save className="w-4 h-4" />
+              </button>
+
+              {/* Nút Đóng X góc phải trên cùng */}
+              <button
+                type="button"
+                onClick={handleExitActiveGame}
+                aria-label="Đóng trò chơi"
+                title="Đóng trò chơi để chọn game hoặc mục khác (Esc)"
+                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 hover:border-rose-500 flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 ml-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 bg-radial from-slate-900 to-slate-950 flex flex-col custom-scrollbar">
+            {activeGame === 'race' && (
+              <KnowledgeFighterGame
+                classroom={activeClassroom}
+                questions={activeQuestions}
+                voiceEnabled={voiceEnabled}
+                readingQId={readingQId}
+                onSpeakQuestion={handleSpeakQuestion}
+                onCheerAnswer={handleCheerAnswer}
+                onAnnounceWinner={handleAnnounceWinner}
+              />
+            )}
+            {activeGame === 'wheel' && (
+              <LuckyWheelGame
+                classroom={activeClassroom}
+                questions={activeQuestions}
+                voiceEnabled={voiceEnabled}
+                readingQId={readingQId}
+                onSpeakQuestion={handleSpeakQuestion}
+                onCheerAnswer={handleCheerAnswer}
+                onAnnounceWinner={handleAnnounceWinner}
+              />
+            )}
+            {activeGame === 'puzzle' && (
+              <MysteryPuzzleGame
+                questions={activeQuestions}
+                voiceEnabled={voiceEnabled}
+                readingQId={readingQId}
+                onSpeakQuestion={handleSpeakQuestion}
+                onCheerAnswer={handleCheerAnswer}
+                onAnnounceWinner={handleAnnounceWinner}
+              />
+            )}
+            {activeGame === 'millionaire' && (
+              <MillionaireGame
+                questions={activeQuestions}
+                voiceEnabled={voiceEnabled}
+                readingQId={readingQId}
+                onSpeakQuestion={handleSpeakQuestion}
+                onCheerAnswer={handleCheerAnswer}
+                onAnnounceWinner={handleAnnounceWinner}
+                classroom={activeClassroom}
+                selectedVoice={selectedVoice}
+              />
+            )}
+          </div>
+        </>
+      )}
 
       {/* Modal 1: Dedicated AI Game Quiz Generator (Strictly on-topic) */}
       {showAIMakerModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
+        <div className="fixed inset-0 z-[75] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
           <div className="bg-slate-900 rounded-3xl w-full max-w-xl flex flex-col shadow-2xl border border-slate-700 overflow-hidden text-white">
             {/* Header */}
             <div className="px-6 py-4 bg-gradient-to-r from-purple-700 via-indigo-700 to-emerald-700 text-white flex items-center justify-between shrink-0">
@@ -903,7 +1044,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
 
       {/* Modal 2: Question List Inspector (Review active questions, math formulas, answers) */}
       {showQuestionsListModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
+        <div className="fixed inset-0 z-[75] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
           <div className="bg-slate-900 rounded-3xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl border border-slate-700 overflow-hidden text-white">
             <div className="px-6 py-4 bg-slate-800 border-b border-slate-700 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
@@ -1021,7 +1162,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
 
       {/* Modal 3: Lưu Trò Chơi Giáo Dục Hiện Tại */}
       {showSaveGameModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
+        <div className="fixed inset-0 z-[75] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
           <div className="bg-slate-900 rounded-3xl w-full max-w-lg flex flex-col shadow-2xl border border-slate-700 overflow-hidden text-white">
             <div className="px-6 py-4 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
@@ -1145,7 +1286,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
 
       {/* Modal 4: Kho Trò Chơi Đã Lưu (1-Click Play) */}
       {showSavedGamesModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
+        <div className="fixed inset-0 z-[75] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
           <div className="bg-slate-900 rounded-3xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl border border-slate-700 overflow-hidden text-white">
             <div className="px-6 py-4 bg-gradient-to-r from-amber-700 via-orange-700 to-amber-800 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">

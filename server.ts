@@ -429,16 +429,25 @@ const getGeminiClient = (customKey?: string) => {
   });
 };
 
-// Track temporary model high-demand cooldowns (e.g. 503 / 429 spikes) so we fail over immediately
-// instead of repeatedly slamming an overloaded candidate model on every request.
+// Track temporary model cooldowns (e.g. 503 transient spikes or 429 daily/RPM quota limits)
+// so exhausted models are skipped immediately instead of burning latency & duplicate calls.
 const modelCooldownUntil = new Map<string, number>();
-const HYDROGEN_COOLDOWN_MS = 90_000;
+const HYDROGEN_TRANSIENT_COOLDOWN_MS = 90_000;
+const QUOTA_EXHAUSTED_COOLDOWN_MS = 30 * 60_000;
 
 function isFatalGeminiAuthError(msg: string): boolean {
   return (
     msg.includes("API_KEY_INVALID") ||
     msg.includes("PERMISSION_DENIED") ||
     msg.includes("API key should be set")
+  );
+}
+
+function isQuotaExhaustedError(msg: string): boolean {
+  return (
+    msg.includes("429") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.toLowerCase().includes("quota exceeded")
   );
 }
 
@@ -454,17 +463,34 @@ function isTransientGeminiError(msg: string): boolean {
   );
 }
 
+function recordModelCooldown(model: string, msg: string) {
+  if (isQuotaExhaustedError(msg)) {
+    const isDaily = msg.toLowerCase().includes("per day") || msg.toLowerCase().includes("per_day") || msg.toLowerCase().includes("free_tier_requests");
+    modelCooldownUntil.set(model, Date.now() + (isDaily ? QUOTA_EXHAUSTED_COOLDOWN_MS : HYDROGEN_TRANSIENT_COOLDOWN_MS));
+  } else if (isTransientGeminiError(msg) && model === "gemini-4-hydrogen") {
+    modelCooldownUntil.set(model, Date.now() + HYDROGEN_TRANSIENT_COOLDOWN_MS);
+  }
+}
+
 function getOrderedCandidateModels(preferLite: boolean): string[] {
-  const hydrogenCoolingDown = (modelCooldownUntil.get("gemini-4-hydrogen") || 0) > Date.now();
-  return preferLite || hydrogenCoolingDown
+  const now = Date.now();
+  const hydrogenCoolingDown = (modelCooldownUntil.get("gemini-4-hydrogen") || 0) > now;
+  const liteCoolingDown = (modelCooldownUntil.get("gemini-3.1-flash-lite") || 0) > now;
+  if (hydrogenCoolingDown && !liteCoolingDown) {
+    return ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
+  }
+  if (!hydrogenCoolingDown && liteCoolingDown) {
+    return ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+  }
+  return preferLite
     ? ["gemini-3.1-flash-lite", "gemini-4-hydrogen"]
     : ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
 }
 
-function sanitizeModelConfig(model: string, rawConfig?: Record<string, any>, isFastVision = false) {
+function sanitizeModelConfig(model: string, rawConfig?: Record<string, any>, isFastVision = false, visionThinkingLevel?: ThinkingLevel) {
   if (!rawConfig) {
     return model.startsWith("gemini-4") && isFastVision
-      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+      ? { thinkingConfig: { thinkingLevel: visionThinkingLevel || ThinkingLevel.LOW } }
       : undefined;
   }
   const callConfig = { ...rawConfig };
@@ -475,7 +501,7 @@ function sanitizeModelConfig(model: string, rawConfig?: Record<string, any>, isF
     delete callConfig.topK;
     delete callConfig.candidateCount;
     if (isFastVision) {
-      callConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      callConfig.thinkingConfig = { thinkingLevel: visionThinkingLevel || ThinkingLevel.LOW };
     }
   } else if (model === "gemini-3.1-flash-lite") {
     delete callConfig.thinkingConfig;
@@ -511,73 +537,63 @@ async function generateWithGemini(ai: any, params: any) {
         if (isFatalGeminiAuthError(msg)) {
           throw err;
         }
+        recordModelCooldown(model, msg);
         const isTransient = isTransientGeminiError(msg);
-        if (isTransient && model === "gemini-4-hydrogen") {
-          modelCooldownUntil.set("gemini-4-hydrogen", Date.now() + HYDROGEN_COOLDOWN_MS);
-        }
-
         const isLastCandidate = attempt === maxAttempts - 1 && model === modelsToTry[modelsToTry.length - 1];
         if (isLastCandidate) {
-          console.error(`[AI Error] All candidate models failed (${msg.slice(0, 120)})`);
+          console.error(`[AI Error] All candidate models failed (${msg.slice(0, 140)})`);
         } else if (isTransient) {
-          const backoffMs = Math.min(300 * Math.pow(2, attempt) + Math.floor(Math.random() * 200), 1200);
+          const backoffMs = Math.min(250 * Math.pow(2, attempt), 800);
           await new Promise((r) => setTimeout(r, backoffMs));
         }
       }
     }
     if (attempt < maxAttempts - 1) {
-      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
     }
   }
   throw lastError;
 }
 
-// Ultra-low latency vision caller specifically for live classroom handwriting recognition
+// Dedicated Vision OCR caller optimized for messy Vietnamese chalkboard handwriting (zero redundant retry loops)
 async function generateFastVisionWithGemini(ai: any, params: any) {
   let lastError: any = null;
-  const maxAttempts = 2;
+  const quality = params?.quality === "fast" ? "fast" : "accurate";
+  const preferLite = quality === "fast";
+  const modelsToTry = getOrderedCandidateModels(preferLite);
+  const visionThinkingLevel = quality === "accurate" ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+  const perModelTimeoutMs = quality === "accurate" ? 13500 : 9500;
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const modelsToTry = getOrderedCandidateModels(false);
-    for (const model of modelsToTry) {
-      try {
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout after 6.5s for ${model}`)), 6500)
-        );
-        const callConfig = sanitizeModelConfig(model, params?.config, true);
-        const callPromise = ai.models.generateContent({
-          ...params,
-          ...(callConfig ? { config: callConfig } : {}),
-          model,
-        });
-        const response: any = await Promise.race([callPromise, timeoutPromise]);
-        if (!response || !(response.text || "").trim()) {
-          throw new Error(`Empty response from ${model}`);
-        }
-        return response;
-      } catch (err: any) {
-        lastError = err;
-        const msg = err?.message || String(err);
-        if (isFatalGeminiAuthError(msg)) {
-          throw err;
-        }
-        const isTransient = isTransientGeminiError(msg);
-        if (isTransient && model === "gemini-4-hydrogen") {
-          modelCooldownUntil.set("gemini-4-hydrogen", Date.now() + HYDROGEN_COOLDOWN_MS);
-        }
-        const isLastCandidate = attempt === maxAttempts - 1 && model === modelsToTry[modelsToTry.length - 1];
-        if (isLastCandidate) {
-          console.error(`[AI Error] Fast vision recognition failed across candidates: ${msg.slice(0, 120)}`);
-        } else if (isTransient) {
-          console.info(`[AI Fallback] ${model} busy (${attempt + 1}/${maxAttempts}), routing to next vision candidate.`);
-          await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
-        }
+  const { quality: _ignoreQ, ...restParams } = params || {};
+
+  for (const model of modelsToTry) {
+    try {
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`Timeout after ${Math.round(perModelTimeoutMs / 1000)}s for ${model}`)), perModelTimeoutMs)
+      );
+      const callConfig = sanitizeModelConfig(model, restParams?.config, true, visionThinkingLevel);
+      const callPromise = ai.models.generateContent({
+        ...restParams,
+        ...(callConfig ? { config: callConfig } : {}),
+        model,
+      });
+      const response: any = await Promise.race([callPromise, timeoutPromise]);
+      if (!response || !(response.text || "").trim()) {
+        throw new Error(`Empty response from ${model}`);
       }
-    }
-    if (attempt < maxAttempts - 1) {
-      await new Promise((r) => setTimeout(r, 250));
+      return response;
+    } catch (err: any) {
+      lastError = err;
+      const msg = err?.message || String(err);
+      if (isFatalGeminiAuthError(msg)) {
+        throw err;
+      }
+      recordModelCooldown(model, msg);
+      console.info(`[AI Vision Failover] ${model} failed (${msg.slice(0, 90)}), trying next candidate...`);
     }
   }
+
+  console.error(`[AI Error] Vision OCR failed across all candidates: ${(lastError?.message || String(lastError)).slice(0, 140)}`);
   throw lastError;
 }
 
@@ -1626,49 +1642,48 @@ app.delete("/api/lessons", (req, res) => {
   res.json({ success: true, lessons: [] });
 });
 
-// AI Blackboard Handwriting Recognition Endpoint (Vietnamese Handwriting to Beautiful Text) - High Speed
+// AI Blackboard Handwriting Recognition Endpoint (Vietnamese Messy/Cursive Handwriting + STEM Formulas)
 app.post("/api/ai/recognize-handwriting", async (req, res) => {
-  const { imageBase64, mimeType = "image/jpeg", context = "bài giảng lớp học" } = req.body;
+  const {
+    imageBase64,
+    mimeType = "image/png",
+    context = "",
+    quality = "accurate",
+  } = req.body || {};
   try {
     if (!imageBase64) {
       return res.status(400).json({ error: "Thiếu dữ liệu ảnh nét vẽ (imageBase64)" });
     }
 
     const ai = getGeminiClient((req.headers["x-gemini-api-key"] as string) || undefined);
-    const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+    const cleanBase64 = String(imageBase64).replace(/^data:image\/\w+;base64,/, "");
 
-    const ocrInstruction = `[NHIỆM VỤ NHẬN DIỆN CHỮ VIẾT TAY TIẾNG VIỆT, TOÁN HỌC & BẢNG BIẾN THIÊN CHUẨN SGK]:
-Bạn là chuyên gia nhận diện chữ viết tay trên bảng lớp học tại Việt Nam (chương trình GDPT 2018).
-Nhiệm vụ: Chuyển chính xác toàn bộ chữ viết tay tiếng Việt, công thức toán/lý/hóa và bảng biến thiên/bảng xét dấu thành văn bản chuẩn xác, giữ đúng bố cục từng dòng như giáo viên đã viết trên bảng.
+    const systemInstruction = `Bạn là CHUYÊN GIA ĐỌC CHỮ VIẾT TAY XẤU / VIẾT VỘI TRÊN BẢNG LỚP HỌC VIỆT NAM (GDPT 2018).
+Nhiệm vụ tối thượng: Chữ viết bằng chuột/ngón tay trên bảng thường rất xấu, xiêu vẹo, dính nét, hở nét, dấu thanh đặt lệch hoặc viết tắt như chữ bác sĩ — nếu một CON NGƯỜI Việt Nam nhìn vào có thể đoán đọc được nghĩa gì thì BẠN PHẢI ĐỌC ĐÚNG ĐƯỢC CHỮ ĐÓ!
 
-QUY TẮC BẮT BUỘC:
-1. BẢO TOÀN ĐÚNG SỐ DÒNG (XUỐNG DÒNG CHÍNH XÁC):
-   - Quan sát vị trí theo chiều dọc trong ảnh. Giáo viên viết trên bao nhiêu dòng tách biệt thì BẮT BUỘC phải dùng ký tự xuống dòng (\\n) để tách đúng bấy nhiêu dòng.
-   - TUYỆT ĐỐI KHÔNG gộp nhiều dòng viết chồng lên nhau thành 1 dòng ngang duy nhất. Ngược lại, các chữ cùng nằm trên 1 hàng ngang thì giữ trên cùng 1 dòng.
-2. ĐỌC ĐẦY ĐỦ TẤT CẢ CÁC TỪ TIẾNG VIỆT:
-   - Đọc lần lượt từ trái sang phải, từ trên xuống dưới, KHÔNG BỎ SÓT từ, dấu thanh, dấu mũ (â, ă, ê, ô, ơ, ư, đ) hay cụm viết tắt quen thuộc (TXĐ, ĐKXĐ, BBT, GTNN, GTLN, pt, bpt, hpt...).
-   - Xử lý chữ viết vội/liền nét/nghệch ngoạc dựa vào ngữ cảnh lớp học và tên riêng Việt Nam (Tuấn Kiệt, Bảo Nam, Minh Khang...).
-3. CÔNG THỨC & KÝ HIỆU TOÁN HỌC CHUẨN SGK VIỆT NAM:
-   - Mọi biểu thức/ký hiệu toán học đặt trong dấu $ đơn ($...$), KHÔNG dùng $$...$$ để không làm lệch căn lề từng dòng.
-   - Tập hợp: $\\mathbb{R}$, $\\mathbb{N}$, $\\mathbb{Z}$, $\\setminus$, $\\in$, $\\notin$, $\\infty$, $+\\infty$, $-\\infty$.
-   - Phân số: $\\frac{a}{b}$, căn thức: $\\sqrt{x}$, đạo hàm: $y'$, $f'(x)$, tương đương/suy ra: $\\Leftrightarrow$, $\\Rightarrow$.
-   - Ký hiệu "HOẶC" (dấu ngoặc vuông chỉ có bên trái): BẮT BUỘC dùng $\\left[ \\begin{array}{l} dong\\_1 \\\\ dong\\_2 \\end{array} \\right.$ (TUYỆT ĐỐI KHÔNG dùng \\begin{bmatrix}...\\end{bmatrix} có ngoặc đóng bên phải!). Ví dụ: $\\Leftrightarrow \\left[ \\begin{array}{l} x = 0 \\\\ x = \\frac{1}{3} \\end{array} \\right.$
-   - Ký hiệu "VÀ" / hệ phương trình (dấu ngoặc nhọn trái): dùng $\\begin{cases} dong\\_1 \\\\ dong\\_2 \\end{cases}$.
-4. NHẬN DIỆN BẢNG BIẾN THIÊN (BBT) & BẢNG XÉT DẤU (BXD):
-   - Nếu trong ảnh có vẽ Bảng biến thiên (có các hàng x, y' hoặc f'(x), y hoặc f(x) với dấu +, -, 0, || và mũi tên lên xuống ↗ ↘), HÃY xuất phần Bảng biến thiên dưới dạng thẻ JSON chuẩn trên một dòng riêng theo đúng mẫu:
-     [BBT]{"x":["-\\\\infty","0","\\\\frac{1}{3}","+\\\\infty"],"yPrime":["+","0","-","0","+"],"yArrows":[{"start":"-\\\\infty","end":"1","dir":"up"},{"start":"1","end":"\\\\frac{26}{27}","dir":"down"},{"start":"\\\\frac{26}{27}","end":"+\\\\infty","dir":"up"}]}[/BBT]
-   - Nếu có các dòng văn bản/công thức viết phía trên hoặc dưới Bảng biến thiên, vẫn giữ đầy đủ các dòng đó kèm thẻ [BBT]...[/BBT] ở đúng vị trí.
-   - Nếu là Bảng xét dấu (không có hàng mũi tên y), dùng thẻ:
-     [BXD]{"x":["-\\\\infty","-2","3","+\\\\infty"],"rows":[{"label":"f'(x)","signs":["+","0","-","0","+"]}]}[/BXD]
-   - Lưu ý trong JSON [BBT]/[BXD]: ghi công thức LaTeX thuần (ví dụ "\\\\frac{1}{3}", "+\\\\infty", "-\\\\infty"), KHÔNG bọc thêm dấu $.
-5. ĐẦU RA SẠCH:
-   - CHỈ trả về văn bản kết quả (và thẻ [BBT]/[BXD] nếu có bảng). KHÔNG giải thích, KHÔNG thêm lời chào, KHÔNG mở đầu bằng 'Ảnh 1:', 'Hình 1:'.`;
+NGUYÊN TẮC GIẢI MÃ CHỮ XẤU (BẮT BUỘC):
+1. PHÂN TÍCH NGỮ CẢNH & CHÍNH TẢ TIẾNG VIỆT:
+   - Không đọc từng nét rời rạc vô nghĩa. Hãy ghép hình dáng tổng thể của cả từ với từ vựng tiếng Việt & thuật ngữ dạy học phổ biến:
+     * Hình học: Tam giác, Tam giác ABC, tam giác vuông, tam giác đều, tam giác cân, tứ giác ABCD, hình chữ nhật, hình vuông, hình bình hành, hình thoi, hình thang, hình chóp S.ABCD, hình chóp S.ABC, lăng trụ, hình lập phương, hình nón, hình trụ, hình cầu, đường tròn, đường cao AH, trung điểm M, trung tuyến AM, phân giác, trọng tâm G, vuông góc đáy, tiếp tuyến, đường kính...
+     * Giải tích / Đại số / Lý / Hóa: Diện tích hình phẳng, tích phân, nguyên hàm, vật thể tròn xoay, quay quanh Ox, hàm số, phương trình, bất phương trình, đạo hàm, bảng biến thiên, đồ thị, parabol, TXĐ, ĐKXĐ, BBT, GTLN, GTNN...
+     * Tên riêng / lời giảng: viết hoa chữ cái đầu hợp lý (ví dụ tên đỉnh in hoa ABC, S.ABCD; danh từ riêng Việt Nam).
+   - Chú ý đặc biệt dấu phụ tiếng Việt viết vội bằng chuột: móc ơ/ư, trăng ă, mũ â/ê/ô, gạch đ, dấu sắc/huyền/hỏi/ngã/nặng có thể bay lệch sang chữ bên cạnh hoặc hơi mờ.
+2. GIỮ ĐÚNG ĐỊNH DẠNG DÒNG & VĂN BẢN THUẦN SẠCH:
+   - Giữ đúng số dòng viết trên ảnh bằng ký tự xuống dòng \\n (không gộp nhiều dòng thành 1).
+   - Với văn bản tiếng Việt thuần hoặc tên hình ("Tam giác ABC", "Hình chữ nhật", "Cho tam giác ABC có đường cao AH"): trả về TEXT THUẦN sạch sẽ, TUYỆT ĐỐI KHÔNG bọc từ tiếng Việt vào $...$ hay \\text{...}.
+   - CHỈ bọc trong $...$ cho công thức / ký hiệu toán học thực sự (như $y = x^3 - 3x$, $f(x)$, $\\frac{a}{b}$, $\\sqrt{x}$, $\\mathbb{R}$, $\\Leftrightarrow$, $\\left[ \\begin{array}{l} x = 0 \\\\ x = 1 \\end{array} \\right.$). Không dùng $$...$$ và không dùng \\begin{bmatrix} cho ngoặc "hoặc".
+3. BẢNG BIẾN THIÊN / BẢNG XÉT DẤU (CHỈ KHI TRONG ẢNH CÓ KẺ BẢNG):
+   - Nếu ảnh thực sự có kẻ bảng biến thiên (hàng x, y'/f'(x), y/f(x) và mũi tên ↗ ↘): xuất thẻ [BBT]{"x":[...],"yPrime":[...],"yArrows":[{"start":"...","end":"...","dir":"up|down"}]}[/BBT] (LaTeX thuần không bọc $ trong JSON).
+   - Nếu ảnh là bảng xét dấu: [BXD]{"x":[...],"rows":[{"label":"...","signs":[...]}]}[/BXD].
+4. ĐẦU RA TUYỆT ĐỐI SẠCH:
+   - CHỈ trả về đúng nội dung đọc được. KHÔNG giải thích, KHÔNG thêm "Ảnh 1:", "Chữ trong ảnh là:", không ngoặc kép thừa.`;
 
-    const combinedPrompt = context && context.trim().length > 0
-      ? `${context}\n\n${ocrInstruction}`
-      : ocrInstruction;
+    const userPrompt = context && String(context).trim().length > 0
+      ? `Hãy đọc thật cẩn thận và chính xác toàn bộ chữ viết tay / công thức trong ảnh này. Gợi ý ngữ cảnh: ${String(context).trim()}`
+      : `Hãy đọc thật cẩn thận và chính xác toàn bộ chữ viết tay / công thức trong ảnh này (chú ý chữ viết vội bằng chuột/bút cảm ứng).`;
 
     const response = await generateFastVisionWithGemini(ai, {
+      quality: quality === "fast" ? "fast" : "accurate",
       contents: [
         {
           role: "user",
@@ -1680,27 +1695,28 @@ QUY TẮC BẮT BUỘC:
               },
             },
             {
-              text: combinedPrompt,
+              text: userPrompt,
             },
           ],
         },
       ],
       config: {
-        temperature: 0.1,
+        systemInstruction,
       },
     });
 
-    let recognizedText = (response.text || "").replace(/\r\n/g, '\n').trim();
-    // Clean potential markdown code blocks, quotes, and 'Ảnh 1' / 'Hình 1' / 'Image 1' prefixes
-    recognizedText = recognizedText.replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/i, '').trim();
-    recognizedText = recognizedText.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, '');
-    recognizedText = recognizedText.replace(/^trong\s+(ảnh|hình|bức ảnh)\s*\d*\s*(là|hiển thị|chứa)?\s*[:\-–—]?\s*/i, '');
-    recognizedText = recognizedText.replace(/^(đây là|nội dung trong ảnh là|văn bản trong ảnh là|chữ trong ảnh là)\s*[:\-–—]?\s*/i, '');
-    if (recognizedText.toLowerCase().trim() === 'ảnh 1' || recognizedText.toLowerCase().trim() === 'hình 1') {
-      recognizedText = '1';
+    let recognizedText = (response.text || "").replace(/\r\n/g, "\n").trim();
+    recognizedText = recognizedText.replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/i, "").trim();
+    recognizedText = recognizedText.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, "");
+    recognizedText = recognizedText.replace(/^trong\s+(ảnh|hình|bức ảnh)\s*\d*\s*(là|hiển thị|chứa)?\s*[:\-–—]?\s*/i, "");
+    recognizedText = recognizedText.replace(/^(đây là|nội dung trong ảnh là|văn bản trong ảnh là|chữ trong ảnh là|kết quả nhận diện)\s*[:\-–—]?\s*/i, "");
+    if (recognizedText.toLowerCase().trim() === "ảnh 1" || recognizedText.toLowerCase().trim() === "hình 1") {
+      recognizedText = "1";
     }
-    if ((recognizedText.startsWith('"') && recognizedText.endsWith('"')) ||
-        (recognizedText.startsWith('“') && recognizedText.endsWith('”'))) {
+    if (
+      (recognizedText.startsWith('"') && recognizedText.endsWith('"')) ||
+      (recognizedText.startsWith("“") && recognizedText.endsWith("”"))
+    ) {
       recognizedText = recognizedText.slice(1, -1).trim();
     }
 
@@ -1708,14 +1724,110 @@ QUY TẮC BẮT BUỘC:
   } catch (error: any) {
     const errMsg = error?.message || String(error);
     const isAuthErr = isFatalGeminiAuthError(errMsg);
-    console.warn("[AI Notice] Handwriting recognition failed after fallback:", errMsg.slice(0, 140));
-    res.status(isAuthErr ? 401 : 503).json({
+    const isQuotaErr = isQuotaExhaustedError(errMsg);
+    console.warn("[AI Notice] Handwriting recognition failed:", errMsg.slice(0, 160));
+    res.status(isAuthErr ? 401 : isQuotaErr ? 429 : 503).json({
       success: false,
       text: "",
       error: isAuthErr
         ? "Gemini API Key chưa hợp lệ hoặc thiếu quyền truy cập. Vui lòng kiểm tra Settings > Secrets."
-        : "Dịch vụ nhận diện chữ viết tay đang quá tải tạm thời, vui lòng thử lại sau giây lát.",
+        : isQuotaErr
+          ? "Hệ thống AI vừa chạm giới hạn lượt gọi miễn phí (429). Thầy cô kiểm tra gói API hoặc đợi giây lát rồi thử lại."
+          : "Dịch vụ nhận diện chữ viết tay đang quá tải tạm thời, vui lòng thử lại sau giây lát.",
       message: "Không nhận diện được chữ",
+    });
+  }
+});
+
+// AI SmartBoard Geometry / Calculus Problem Vision Parser (Server-Side)
+app.post("/api/ai/parse-board-problem", async (req, res) => {
+  const { imageBase64, mimeType = "image/png", hintText = "" } = req.body || {};
+  try {
+    if (!imageBase64) {
+      return res.status(400).json({ success: false, error: "Thiếu dữ liệu ảnh nét vẽ (imageBase64)" });
+    }
+
+    const ai = getGeminiClient((req.headers["x-gemini-api-key"] as string) || undefined);
+    const cleanBase64 = String(imageBase64).replace(/^data:image\/\w+;base64,/, "");
+
+    const prompt = `Bạn là trợ lý Toán học đọc chữ viết tay xấu/vội trên bảng xanh Việt Nam và chuyển sang cấu trúc vẽ hình tự động.
+Hãy đọc kỹ nội dung chữ viết tay hoặc đề bài trong ảnh${hintText ? ` (gợi ý OCR: "${hintText}")` : ""} và trả về DUY NHẤT một đối tượng JSON hợp lệ (không markdown, không giải thích).
+
+Quy tắc đọc chữ viết tay xấu: chữ viết bằng chuột/ngón tay có thể xiêu vẹo hoặc dính nét — hãy suy luận theo ngữ cảnh toán học Việt Nam (ví dụ: "Tam giác ABC", "Hình chữ nhật", "Hình chóp S.ABCD", "Đường cao AH", "Diện tích hình phẳng", "Thể tích vật thể tròn xoay"...).
+
+Quy tắc phân loại JSON:
+1. BÀI TOÁN TÍCH PHÂN / DIỆN TÍCH HÌNH PHẲNG ("Diện tích hình phẳng giới hạn bởi y=f(x), y=g(x), x=a, x=b..."):
+   - "kind": "calculus_area", "tool": "shape_curved_trapezoid_area"
+   - "calculus": { "fn1": "...", "fn2": "..." (hoặc null nếu chỉ 1 hàm với trục Ox), "hasFn2": boolean, "a": number, "b": number, "aExpr": string|null, "bExpr": string|null }
+   - Nếu đề không cho sẵn x=a, x=b mà cho 2 đường cắt nhau, tự giải nghiệm giao điểm để điền a, b.
+
+2. BÀI TOÁN VẬT THỂ TRÒN XOAY ("Thể tích khối/vật thể tròn xoay quay quanh Ox..."):
+   - "kind": "calculus_revolution", "tool": "shape_solid_revolution_volume"
+   - "calculus": { "fn1": "...", "fn2": "..." (hoặc null), "hasFn2": boolean, "a": number, "b": number, "aExpr": string|null, "bExpr": string|null }
+
+3. ĐỒ THỊ HÀM SỐ ĐƠN THUẦN ("y = x^3 - 3x", "Parabol y = x^2"...):
+   - "kind": "graph", "tool": "func_custom_equation", "equation": "y = ..."
+
+4. HÌNH HỌC PHẲNG / KHÔNG GIAN (vd "Tam giác ABC", "Tam giác ABC vuông tại A, đường cao AH", "Tứ giác ABCD", "Hình chữ nhật", "Hình chóp S.ABCD có SA ⊥ đáy"):
+   - "kind": "geometry"
+   - "tool" thuộc đúng danh sách: "triangle" (nếu chỉ ghi "tam giác" thì BẮT BUỘC là "triangle" - tam giác thường), "right_triangle", "equilateral_triangle", "isosceles_triangle", "quadrilateral" (nếu chỉ ghi "tứ giác" thì BẮT BUỘC là "quadrilateral" - tứ giác thường), "square", "rectangle", "parallelogram", "rhombus", "trapezoid", "circle", "ellipse", "cube", "cuboid", "prism_tri", "pyramid_tri", "pyramid_quad", "cone", "revolution_cylinder", "sphere".
+   - "vertexNames": mảng tên đỉnh nếu đề bài nêu (vd ["A","B","C"] hoặc ["S","A","B","C","D"]).
+   - "rightAngleAt": tên đỉnh góc vuông nếu ghi "vuông tại ..." (vd "A").
+   - "perpendicularBaseEdge": cạnh vuông góc đáy nếu có (vd "SA").
+   - "auxiliaries": mảng các yếu tố phụ trong đề bài:
+     - { "type": "altitude", "from": "A", "edgeStart": "B", "edgeEnd": "C", "label": "H" }
+     - { "type": "midpoint", "edgeStart": "B", "edgeEnd": "C", "label": "M" }
+     - { "type": "median", "from": "A", "edgeStart": "B", "edgeEnd": "C", "label": "M" }
+     - { "type": "angle_bisector", "from": "A", "edgeStart": "B", "edgeEnd": "C", "label": "D" }
+     - { "type": "centroid", "label": "G" }
+     - { "type": "segment", "from": "M", "to": "N" }
+     - { "type": "diameter", "edgeStart": "A", "edgeEnd": "B" }
+     - { "type": "tangent", "label": "M" }
+
+Cấu trúc JSON:
+{
+  "recognizedText": "nguyên văn chữ đọc được",
+  "kind": "geometry" | "calculus_area" | "calculus_revolution" | "graph",
+  "tool": "...",
+  "vertexNames": ["..."],
+  "rightAngleAt": null,
+  "perpendicularBaseEdge": null,
+  "auxiliaries": [],
+  "calculus": null,
+  "equation": null
+}`;
+
+    const response = await generateFastVisionWithGemini(ai, {
+      quality: "accurate",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inlineData: { mimeType, data: cleanBase64 } },
+            { text: prompt },
+          ],
+        },
+      ],
+      config: {
+        responseMimeType: "application/json",
+      },
+    });
+
+    const rawText = (response?.text || "").trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    const parsed = safeParseJsonWithLatex(rawText) || JSON.parse(rawText);
+    res.json({ success: true, parsed });
+  } catch (error: any) {
+    const errMsg = error?.message || String(error);
+    const isAuthErr = isFatalGeminiAuthError(errMsg);
+    const isQuotaErr = isQuotaExhaustedError(errMsg);
+    console.warn("[AI Notice] parse-board-problem failed:", errMsg.slice(0, 140));
+    res.status(isAuthErr ? 401 : isQuotaErr ? 429 : 503).json({
+      success: false,
+      error: isAuthErr
+        ? "Gemini API Key chưa hợp lệ hoặc thiếu quyền truy cập."
+        : isQuotaErr
+          ? "Hệ thống AI vừa chạm giới hạn lượt gọi miễn phí (429). Vui lòng thử lại sau."
+          : "Không thể phân tích đề bài hình học từ nét viết lúc này.",
     });
   }
 });

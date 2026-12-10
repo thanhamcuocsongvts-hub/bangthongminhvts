@@ -4251,7 +4251,7 @@ function CasioFx580VNXInner({
       className={`relative w-full ${
         isDocked
           ? 'h-full rounded-2xl border border-emerald-500/35 py-2 px-2 sm:py-2.5 sm:px-3.5 shadow-xl'
-          : `${showBigScreen ? 'max-w-[1180px]' : 'max-w-[450px]'} max-h-[92dvh] sm:max-h-[95vh] rounded-2xl sm:rounded-3xl border border-white/20 py-3 px-2.5 sm:py-4 sm:px-6 shadow-2xl`
+          : 'h-full min-h-dvh rounded-none py-3 px-3 sm:py-5 sm:px-6'
       } flex flex-col items-center justify-start overflow-y-auto overflow-x-hidden custom-scrollbar transition-all duration-300`}
       style={{
         backgroundColor: '#193829',
@@ -5514,18 +5514,19 @@ export const CasioCalculatorModal: React.FC<{
   }
 
   return (
-    <div className="casio-preserve-size fixed inset-0 z-[10060] flex items-center justify-center p-1.5 sm:p-4 bg-slate-950/90 animate-in fade-in duration-200 select-none overflow-y-auto pb-safe">
-      <div className="relative my-auto w-full sm:w-auto max-w-full flex flex-col items-center">
-        {/* Nút đóng nổi bật góc trên bên phải */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute top-2 right-2 sm:-top-3.5 sm:-right-3.5 z-50 min-w-[36px] min-h-[36px] p-2 rounded-full bg-slate-900/95 hover:bg-rose-600 text-white shadow-2xl border border-white/25 flex items-center justify-center transition-all cursor-pointer active:scale-95"
-          title="Đóng máy tính Casio fx-580VN X"
-        >
-          <X className="w-4 h-4" />
-        </button>
+    <div className="casio-preserve-size fixed inset-0 z-[10060] flex flex-col bg-[#0e2218] animate-in fade-in duration-200 select-none overflow-hidden pb-safe">
+      {/* Nút đóng X cố định góc phải phía trên cùng */}
+      <button
+        type="button"
+        onClick={onClose}
+        className="fixed top-3 right-3 sm:top-4 sm:right-5 z-[10070] w-10 h-10 rounded-xl bg-slate-900/90 hover:bg-rose-600 text-white shadow-2xl border border-white/25 hover:border-rose-400 flex items-center justify-center transition-all cursor-pointer active:scale-95"
+        aria-label="Đóng máy tính Casio"
+        title="Đóng máy tính Casio fx-580VN X"
+      >
+        <X className="w-5 h-5" />
+      </button>
 
+      <div className="w-full h-full flex flex-col">
         <SafeCalculatorErrorBoundary onClose={onClose}>
           <CasioFx580VNXInner
             onClose={onClose}

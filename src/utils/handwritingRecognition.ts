@@ -10,9 +10,11 @@
  * 3. Zero debounce, zero redundant checks to ensure single-click responsiveness.
  */
 
-import { GoogleGenAI } from '@google/genai';
-import { getGeminiApiKey } from './geminiClient';
 import { StrokePoint, WhiteboardStroke } from '../types';
+import {
+  callServerHandwritingOCR,
+  renderHighContrastHandwritingPng,
+} from './textRecognitionService';
 
 export interface HandwritingBox {
   minX: number;
@@ -190,11 +192,15 @@ export function analyzeStrokeGeometryLocally(strokes: WhiteboardStroke[]): strin
 export function renderStrokesToHighContrastB64(
   strokes: WhiteboardStroke[],
   box?: HandwritingBox,
-  padding = 16
+  padding = 28
 ): { base64: string; dataUrl: string; width: number; height: number; bounds: HandwritingBox } | null {
+  const strokeSegments: StrokePoint[][] = [];
   const allPoints: StrokePoint[] = [];
   strokes.forEach((s) => {
-    if (s.points) allPoints.push(...s.points);
+    if (s.points && s.points.length > 0) {
+      strokeSegments.push(s.points);
+      allPoints.push(...s.points);
+    }
   });
 
   let minX = box?.minX ?? Infinity;
@@ -203,105 +209,34 @@ export function renderStrokesToHighContrastB64(
   let maxY = box?.maxY ?? -Infinity;
 
   if (allPoints.length > 0) {
+    let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
     for (const p of allPoints) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
+      if (p.x < pMinX) pMinX = p.x;
+      if (p.x > pMaxX) pMaxX = p.x;
+      if (p.y < pMinY) pMinY = p.y;
+      if (p.y > pMaxY) pMaxY = p.y;
+    }
+    if (pMinX !== Infinity) {
+      minX = pMinX;
+      maxX = pMaxX;
+      minY = pMinY;
+      maxY = pMaxY;
     }
   }
 
-  if (minX === Infinity) return null;
+  if (minX === Infinity || strokeSegments.length === 0) return null;
 
-  const pad = Math.max(24, padding);
-  const rawW = Math.max(30, (maxX - minX) + pad * 2);
-  const rawH = Math.max(30, (maxY - minY) + pad * 2);
+  const rendered = renderHighContrastHandwritingPng(strokeSegments, minX, minY, maxX, maxY, padding);
+  if (!rendered) return null;
 
-  // Resolution optimized for Gemini Vision (max 1024x600, min height 120px)
-  const MAX_W = 1024;
-  const MAX_H = 600;
-  let scale = Math.min(MAX_W / rawW, MAX_H / rawH, 2.0);
-
-  if (rawH * scale < 120 && rawW * (120 / rawH) <= MAX_W) {
-    scale = Math.min(2.5, 120 / rawH);
-  }
-
-  const targetW = Math.max(80, Math.round(rawW * scale));
-  const targetH = Math.max(60, Math.round(rawH * scale));
-
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return null;
-
-    // Solid white background
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, targetW, targetH);
-
-    // Deep black ink with scale compensation
-    ctx.save();
-    ctx.scale(scale, scale);
-    ctx.translate(-minX + pad, -minY + pad);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#000000';
-    ctx.fillStyle = '#000000';
-    ctx.lineWidth = Math.max(3.8, 5.0 / Math.max(0.6, scale));
-
-    for (const s of strokes) {
-      const pts = s.points;
-      if (!pts || pts.length === 0) continue;
-
-      const spanX = Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x));
-      const spanY = Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y));
-      const isTinyDot = pts.length <= 4 && spanX <= 6 && spanY <= 6;
-
-      if (pts.length === 1 || isTinyDot) {
-        ctx.beginPath();
-        ctx.arc(pts[0].x, pts[0].y, 4.8, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (pts.length === 2) {
-        ctx.beginPath();
-        ctx.arc(pts[0].x, pts[0].y, 3.5, 0, Math.PI * 2);
-        ctx.arc(pts[1].x, pts[1].y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length - 1; i++) {
-          const xc = (pts[i].x + pts[i + 1].x) / 2;
-          const yc = (pts[i].y + pts[i + 1].y) / 2;
-          ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
-        }
-        const last = pts[pts.length - 1];
-        const prev = pts[pts.length - 2];
-        ctx.quadraticCurveTo(prev.x, prev.y, last.x, last.y);
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.90);
-    const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
-
-    return {
-      base64,
-      dataUrl,
-      width: targetW,
-      height: targetH,
-      bounds: { minX, minY, maxX, maxY },
-    };
-  } catch (err) {
-    console.warn('renderStrokesToHighContrastB64 error:', err);
-    return null;
-  }
+  const base64 = rendered.dataUrl.replace(/^data:image\/\w+;base64,/, '');
+  return {
+    base64,
+    dataUrl: rendered.dataUrl,
+    width: rendered.width,
+    height: rendered.height,
+    bounds: { minX, minY, maxX, maxY },
+  };
 }
 
 /**
@@ -352,9 +287,9 @@ export async function recognizeHandwritingOneClick(
     return buildRecognitionResult(text, bounds, actualWidth, actualHeight);
   }
 
-  // 4. Fast Recognition via endpoint or direct Gemini Flash
+  // 4. Unified Server OCR Recognition
   try {
-    const text = await executeFastOCR(rendered.base64);
+    const text = await executeFastOCR(rendered.dataUrl);
     if (text) {
       instantOcrCache.set(cacheKey, text);
       return buildRecognitionResult(text, bounds, actualWidth, actualHeight);
@@ -367,75 +302,18 @@ export async function recognizeHandwritingOneClick(
 }
 
 /**
- * Perform rapid OCR (< 300ms)
+ * Perform OCR through unified server endpoint with deduplication
  */
-async function executeFastOCR(base64Image: string): Promise<string> {
-  const prompt =
-    'Đọc chính xác và ĐẦY ĐỦ TOÀN BỘ chữ viết tay tiếng Việt, công thức toán và bảng biến thiên. BẢO TOÀN ĐÚNG SỐ DÒNG bằng ký tự xuống dòng \\n (không gộp nhiều dòng thành 1 dòng). Công thức bọc trong $...$, dấu hoặc dùng $\\left[ \\begin{array}{l} a \\\\ b \\end{array} \\right.$ (không dùng bmatrix). Nếu có Bảng biến thiên xuất [BBT]{...}[/BBT]. Chỉ trả về văn bản kết quả, không giải thích.';
-
-  // Attempt 1: Server proxy route
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 13000);
-
-    const res = await fetch('/api/ai/recognize-handwriting', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        imageBase64: base64Image,
-        mimeType: 'image/jpeg',
-        context: prompt,
-      }),
-    });
-    clearTimeout(timeout);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.text) {
-        return cleanHandwritingText(data.text);
-      }
-    }
-  } catch (_) {}
-
-  // Attempt 2: Client-side Gemini direct fallback if user saved a custom key
-  const apiKey = getGeminiApiKey();
-  if (apiKey) {
-    const clientModels = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
-    for (const model of clientModels) {
-      try {
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-        });
-        const config = model.startsWith('gemini-4-') ? {} : { temperature: 0.1 };
-        const resp = await ai.models.generateContent({
-          model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: 'image/jpeg',
-                    data: base64Image,
-                  },
-                },
-                { text: prompt },
-              ],
-            },
-          ],
-          config,
-        });
-
-        if (resp.text) {
-          return cleanHandwritingText(resp.text);
-        }
-      } catch (_) {}
-    }
-  }
-
-  return '';
+async function executeFastOCR(dataUrlOrBase64: string): Promise<string> {
+  const dataUrl = dataUrlOrBase64.startsWith('data:')
+    ? dataUrlOrBase64
+    : `data:image/png;base64,${dataUrlOrBase64}`;
+  const res = await callServerHandwritingOCR(dataUrl, {
+    contextHint: 'chữ viết tay tiếng Việt, tên hình học, công thức toán học trên bảng lớp học',
+    quality: 'accurate',
+    timeoutMs: 22000,
+  });
+  return res.text ? cleanHandwritingText(res.text) : '';
 }
 
 function cleanHandwritingText(raw: string): string {

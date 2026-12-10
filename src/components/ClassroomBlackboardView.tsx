@@ -71,6 +71,8 @@ import {
   Zap,
   Volume2,
   Check,
+  EyeOff,
+  Play,
 } from 'lucide-react';
 import {
   VOICE_TONE_PRESETS,
@@ -81,20 +83,29 @@ import {
   unlockWebAudio,
 } from '../utils/aiSpeechService';
 import { FloatingSelectionToolbar } from './FloatingSelectionToolbar';
-import { cropCanvasRegion, recognizeHandwritingFast } from '../utils/textRecognitionService';
-import { recognizeHandwritingOneClick, analyzeStrokeGeometryLocally } from '../utils/handwritingRecognition';
+import {
+  parseBoardProblemLocally,
+  analyzeHandwrittenProblemWithAI,
+  applyProblemDetailsToVertices,
+  ParsedBoardDiagram,
+} from '../utils/smartBoardProblemParser';
+import {
+  cropCanvasRegion,
+  recognizeHandwritingFast,
+  callServerHandwritingOCR,
+} from '../utils/textRecognitionService';
+import { analyzeStrokeGeometryLocally } from '../utils/handwritingRecognition';
 import { toggleCasioCalculator, useCasioGlobalState } from '../utils/casioEvents';
-import { directRecognizeHandwriting } from '../utils/geminiClient';
 import {
   filterPointJitter,
   calculateDynamicStrokeWidth,
   simplifyPoints,
   cropStrokesToImage,
-  recognizeVietnameseHandwriting,
+  recognizeVietnameseHandwritingDetailed,
   drawSmoothSpline,
   beautifyStroke,
 } from '../utils/strokeSmoothing';
-import { WhiteboardStroke, WhiteboardTool, StrokePoint, StrokeVertex, ClassRoom, LessonDoc, TeacherProfile, BlackboardBackground, GraphFunctionSeries, CalculusGraphConfig } from '../types';
+import { WhiteboardStroke, WhiteboardTool, StrokePoint, StrokeVertex, ClassRoom, LessonDoc, TeacherProfile, BlackboardBackground, GraphFunctionSeries, CalculusGraphConfig, GeometryAuxiliary } from '../types';
 import { parseUploadedFileToLesson, cleanDocumentText } from '../utils/fileParser';
 import { computeDefaultVertices, updateVertexWithConstraints, drawShapeWithVertices } from '../utils/geometryVertices';
 import { isFunctionGraphTool, drawFunctionGraph, getGraphBounds, TEMPLATE_TOOL_EQUATIONS } from '../utils/mathGraphRenderer';
@@ -106,7 +117,7 @@ import { BlackboardWordTextBox, BlackboardTextBox } from './BlackboardWordTextBo
 import { useDeviceDetection } from '../hooks/useDeviceDetection';
 import { VirtualMathKeyboard } from './VirtualMathKeyboard';
 import { CalculusGraphModal } from './CalculusGraphModal';
-import { CALCULUS_PRESETS } from '../utils/calculusUtils';
+import { CALCULUS_PRESETS, computeCalculusMetrics } from '../utils/calculusUtils';
 
 // Hàm tối ưu hóa Pixel Ratio phần cứng theo nguyên tắc 4:
 // Giới hạn devicePixelRatio ở mức 1.5 để giảm tải khối lượng tính toán nội suy pixel trên màn hình 4K của Tivi 75 inch
@@ -276,6 +287,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
   const [showBottomTTSMenu, setShowBottomTTSMenu] = useState<boolean>(false);
   const [ttsVoicePreset, setTtsVoicePreset] = useState<VoiceTonePreset>(VOICE_TONE_PRESETS[0]);
   const [recognizedTextPreview, setRecognizedTextPreview] = useState<string | null>(null);
+  const [isDrawingProblemFromSweep, setIsDrawingProblemFromSweep] = useState<boolean>(false);
+  const revolutionAnimRef = useRef<number | null>(null);
 
   const calligraphySessionStrokesRef = useRef<string[]>([]);
   const lastPointerPointRef = useRef<StrokePoint | null>(null);
@@ -736,8 +749,9 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       graphOffsetX: 0,
       graphOffsetY: 0,
       hatchPattern: config.hatchPattern ?? true,
-      fillColor: config.fillColor || 'rgba(56, 189, 248, 0.28)',
+      fillColor: config.fillColor || 'rgba(56, 189, 248, 0.34)',
       calculusConfig: config,
+      calculusResultVisible: false,
     };
 
     setPages((prev) => {
@@ -1028,6 +1042,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       axisColor?: string;
       hatchPattern?: boolean;
       fillColor?: string;
+      showVertexLabels?: boolean;
+      auxiliaries?: GeometryAuxiliary[];
+      calculusResultVisible?: boolean;
+      calculusSimProgress?: number;
     }
   ) => {
     if ((!points || points.length === 0) && (!customVertices || customVertices.length === 0)) return;
@@ -1089,7 +1107,11 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
 
     // Check if custom vertices are available for parallel geometry rendering
     if (customVertices && customVertices.length > 0) {
-      drawShapeWithVertices(ctx, tool, customVertices, color, size);
+      drawShapeWithVertices(ctx, tool, customVertices, color, size, {
+        showVertexLabels: graphOptions?.showVertexLabels,
+        auxiliaries: graphOptions?.auxiliaries,
+        labelColor: bgTheme === 'white' ? '#0f172a' : '#fef08a',
+      });
       ctx.restore();
       return;
     }
@@ -1115,6 +1137,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         axisColor: graphOptions?.axisColor || (bgTheme === 'white' ? '#1e293b' : '#e2e8f0'),
         hatchPattern: graphOptions?.hatchPattern,
         fillColor: graphOptions?.fillColor,
+        showResult: Boolean(graphOptions?.calculusResultVisible),
+        simProgress: graphOptions?.calculusSimProgress,
       });
       ctx.restore();
       return;
@@ -1397,6 +1421,27 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r);
       ctx.stroke();
       ctx.setLineDash([]);
+    } else if (
+      [
+        'square',
+        'quadrilateral',
+        'triangle',
+        'right_triangle',
+        'equilateral_triangle',
+        'isosceles_triangle',
+        'parallelogram',
+        'rhombus',
+        'trapezoid',
+        'prism_tri',
+      ].includes(tool) &&
+      points.length >= 2
+    ) {
+      const verts = computeDefaultVertices(tool, points);
+      drawShapeWithVertices(ctx, tool, verts, color, size, {
+        showVertexLabels: graphOptions?.showVertexLabels,
+        auxiliaries: graphOptions?.auxiliaries,
+        labelColor: bgTheme === 'white' ? '#0f172a' : '#fef08a',
+      });
     } else {
       // Freehand chalk & calligraphy stroke with ultra-smooth Catmull-Rom / Midpoint Bezier interpolation
       // BẢO ĐẢM HIỂN THỊ TRỌN VẸN MỌI NÉT CHẠM NHẸ, CHẤM PHẤN, DẤU CÂU & LƯỚT NHANH
@@ -1444,6 +1489,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               axisColor: bgTheme === 'white' ? '#1e293b' : '#e2e8f0',
               hatchPattern: stroke.hatchPattern,
               fillColor: stroke.fillColor,
+              showVertexLabels: stroke.showVertexLabels,
+              auxiliaries: stroke.auxiliaries,
+              calculusResultVisible: stroke.calculusResultVisible,
+              calculusSimProgress: stroke.calculusSimProgress,
             }
           );
         } catch (err) {
@@ -1678,17 +1727,19 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       return;
     }
 
-    // Tự động gom thêm toàn bộ nét phụ, chữ cái liền kề cùng từ hoặc cùng dòng (không để sót nét như "Tuấn Ki" thiếu "ệt")
-    let targetStrokes = currPage.strokes.filter((s) => strokeIds.includes(s.id));
-    if (targetStrokes.length > 0) {
+    // Tự động gom thêm toàn bộ nét viết tay phụ liền kề cùng từ/dòng (chỉ gom nét viết tay, tránh kéo nhầm hình học/đoạn thẳng bên cạnh)
+    const rawMatched = currPage.strokes.filter((s) => strokeIds.includes(s.id));
+    const freehandMatched = rawMatched.filter((s) => isFreehandStrokeTool(s.tool));
+    let targetStrokes = freehandMatched.length > 0 ? [...freehandMatched] : [...rawMatched];
+    if (targetStrokes.length > 0 && freehandMatched.length > 0) {
       const clusterIds = new Set(targetStrokes.map((s) => s.id));
       let added = true;
       let rounds = 0;
-      while (added && rounds < 6) {
+      while (added && rounds < 4) {
         added = false;
         rounds++;
         for (const s of currPage.strokes) {
-          if (clusterIds.has(s.id)) continue;
+          if (clusterIds.has(s.id) || !isFreehandStrokeTool(s.tool)) continue;
           const sBounds = getStrokeBounds(s);
           if (!sBounds) continue;
           const isNear = targetStrokes.some((c) => {
@@ -1696,7 +1747,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             if (!cb) return false;
             const dx = Math.max(0, Math.max(sBounds.minX - cb.maxX, cb.minX - sBounds.maxX));
             const dy = Math.max(0, Math.max(sBounds.minY - cb.maxY, cb.minY - sBounds.maxY));
-            return (dy < 65 && dx < 120) || (dy < 80 && dx < 70);
+            return (dy < 42 && dx < 95) || (dy < 58 && dx < 45);
           });
           if (isNear) {
             targetStrokes.push(s);
@@ -1725,17 +1776,12 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       return;
     }
 
-    // =========================================================================
-    // YÊU CẦU 2 (Tối ưu OCR):
-    // Trích xuất ảnh vùng chữ viết tay qua OffscreenCanvas ẩn nền TRẮNG (#FFFFFF),
-    // nét vẽ ĐEN (#000000), loại bỏ hoàn toàn nền xanh / trong suốt.
-    // =========================================================================
     const crop = cropStrokesToImage(
       canvas,
       targetStrokes,
       boardScrollX,
       boardScrollY,
-      20,
+      28,
       sweptSelection ? sweptSelection.box : undefined
     );
     if (!crop) {
@@ -1745,10 +1791,11 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     }
 
     setIsConvertingCalligraphy(true);
-    setCalligraphyStatusBanner('⚡ Đang chuyển thành chữ đẹp 1-click...');
+    setCalligraphyStatusBanner('⚡ Đang chuyển thành chữ đẹp...');
+
+    let ocrErrorMessage = '';
 
     try {
-      // 1-Click Fast & Complete Recognition
       let text = '';
 
       // 1. Kiểm tra hình học cục bộ cho các ký hiệu đơn giản (=, +, -)
@@ -1757,9 +1804,14 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         text = localEqual;
       }
 
-      // 2. Nhận diện chữ viết tay toàn diện: Bảo toàn chính xác số dòng, ký hiệu toán & bảng biến thiên
+      // 2. Dùng kết quả preview hợp lệ nếu đã nhận diện xong từ lúc quét
+      const preview = (recognizedTextPreview || '').trim();
+      if (!text && preview && preview !== '=') {
+        text = preview;
+      }
+
+      // 3. Nếu chưa có -> gọi 1 lần duy nhất API server OCR (tự chia sẻ in-flight promise nếu vừa quét xong)
       if (!text) {
-        // Ước lượng số dòng viết thực tế theo trục Y của các nét phấn
         const yIntervals = targetStrokes
           .map((s) => {
             if (!s.points || s.points.length === 0) return null;
@@ -1785,42 +1837,17 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         }
         const estimatedVisualLines = Math.max(1, rowBands.length);
 
-        const contextHint = `Bài giảng lớp học Việt Nam (ước lượng khoảng ${estimatedVisualLines} dòng theo chiều dọc). BẮT BUỘC giữ nguyên đúng số dòng viết trên bảng bằng ký tự xuống dòng \\n (KHÔNG gộp nhiều dòng thành 1 dòng). Công thức toán dùng $...$ (không dùng $$), dấu "hoặc" dùng \\left[\\begin{array}{l} ... \\end{array}\\right. (chỉ có ngoặc trái, không dùng bmatrix), nếu có Bảng biến thiên xuất thẻ [BBT]{...}[/BBT].`;
+        const contextHint = `Bài giảng lớp học Việt Nam (khoảng ${estimatedVisualLines} dòng). Giữ nguyên xuống dòng \\n; đọc chuẩn chữ viết tay xấu/vội tiếng Việt, tên đỉnh hình học và công thức toán.`;
 
-        // Khởi động nhận diện độ phân giải cao trên ảnh trích xuất đầy đủ nét (crop.dataUrl)
-        const fullRecognitionPromise = recognizeVietnameseHandwriting(crop.dataUrl, contextHint);
-
-        const preview = (recognizedTextPreview || '').trim();
-        const fullResultPromiseWithTimeout = Promise.race([
-          fullRecognitionPromise,
-          new Promise<string>((resolve) => setTimeout(() => resolve(''), 13000)),
-        ]);
-        const fullResult = (await fullResultPromiseWithTimeout).trim();
-
-        if (fullResult && fullResult.length > 0) {
-          text = fullResult;
-        } else if (preview && preview !== '=') {
-          text = preview;
+        const ocrRes = await recognizeVietnameseHandwritingDetailed(crop.dataUrl, contextHint);
+        if (ocrRes.text && ocrRes.text.trim().length > 0) {
+          text = ocrRes.text.trim();
+          setRecognizedTextPreview(text);
+        } else if (ocrRes.error) {
+          ocrErrorMessage = ocrRes.error;
         }
       }
 
-      // 3. Dự phòng qua 1-click OCR nếu vẫn chưa có kết quả
-      if (!text) {
-        const oneClickResult = await recognizeHandwritingOneClick(targetStrokes, sweptSelection ? sweptSelection.box : undefined);
-        if (oneClickResult && oneClickResult.text) {
-          text = oneClickResult.text.trim();
-        }
-      }
-
-      // 4. Dự phòng qua direct client-side
-      if (!text) {
-        try {
-          const directText = await directRecognizeHandwriting(crop.dataUrl);
-          if (directText && directText.trim().length > 0) {
-            text = directText.trim();
-          }
-        } catch (_) {}
-      }
       if (text.length > 0) {
         // Tính toán chính xác kích thước và tọa độ thật của nét vẽ lúc giáo viên viết phấn
         let sMinX = Infinity, sMaxX = -Infinity;
@@ -1930,8 +1957,12 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         setCalligraphyStatusBanner(`✨ Đã chuyển hóa thành công: "${text}"`);
         setTimeout(() => setCalligraphyStatusBanner(null), 5000);
       } else {
-        setCalligraphyStatusBanner('⚠️ Không nhận diện được chữ rõ ràng. Thầy cô vui lòng quét lại nét chữ hoàn chỉnh hơn nhé.');
-        setTimeout(() => setCalligraphyStatusBanner(null), 4000);
+        setCalligraphyStatusBanner(
+          ocrErrorMessage
+            ? `⚠️ ${ocrErrorMessage}`
+            : '⚠️ Không nhận diện được chữ rõ ràng. Thầy cô vui lòng quét lại nét chữ hoàn chỉnh hơn nhé.'
+        );
+        setTimeout(() => setCalligraphyStatusBanner(null), 5000);
       }
     } catch (err) {
       console.warn('Calligraphy conversion error:', err);
@@ -1940,7 +1971,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     } finally {
       setIsConvertingCalligraphy(false);
     }
-  }, [boardScrollX, boardScrollY, activeColor, calligraphyFont, selectedStrokeId, sweptSelection]);
+  }, [boardScrollX, boardScrollY, activeColor, calligraphyFont, getStrokeBounds, isFreehandStrokeTool, recognizedTextPreview, selectedStrokeId, sweptSelection]);
 
   // Quét công thức hàm số viết tay hoặc khối chữ trên bảng xanh -> Nhận diện và vẽ đồ thị tức thì lên bảng
   const handlePlotGraphFromSweptSelection = useCallback(async () => {
@@ -1990,7 +2021,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
           }
         }
 
-        // Nếu chưa có công thức hợp lệ từ preview -> gọi OCR chuyên dụng cho công thức hàm số
+        // Nếu chưa có công thức hợp lệ từ preview -> gọi 1 lần OCR server chuyên dụng cho công thức hàm số
         if ((!candidateExtracted || !candidateExtracted.isValid) && targetStrokes.length > 0) {
           const crop =
             cropStrokesToImage(
@@ -1998,7 +2029,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               targetStrokes,
               boardScrollX,
               boardScrollY,
-              22,
+              28,
               sweptSelection?.box
             ) ||
             cropCanvasRegion(
@@ -2007,47 +2038,18 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               targetStrokes,
               boardScrollX,
               boardScrollY,
-              16
+              28
             );
 
           if (crop) {
             const formulaHint =
-              'Đây là công thức hàm số toán học hoặc vật lý viết tay trên bảng (ví dụ: y = x^3 - 3x, y = (2x+1)/(x-1), y = \\sqrt{4-x^2}, y = |x^2-4|, x = 4\\cos(2\\pi t)). Hãy đọc CHÍNH XÁC công thức hàm số đó dưới dạng LaTeX chuẩn (ví dụ $y = 2x^3 - 3x + 1$), KHÔNG thêm lời giải thích.';
+              'Đây là công thức hàm số toán học hoặc vật lý viết tay trên bảng (ví dụ: y = x^3 - 3x, y = (2x+1)/(x-1), y = \\sqrt{4-x^2}, y = |x^2-4|, x = 4\\cos(2\\pi t)). Hãy đọc CHÍNH XÁC công thức hàm số đó.';
 
-            const ocrResult = await Promise.race([
-              recognizeVietnameseHandwriting(crop.dataUrl, formulaHint),
-              new Promise<string>((resolve) => setTimeout(() => resolve(''), 13000)),
-            ]);
-
-            if (ocrResult && ocrResult.trim()) {
-              rawRecognized = ocrResult.trim();
+            const ocrRes = await recognizeVietnameseHandwritingDetailed(crop.dataUrl, formulaHint);
+            if (ocrRes.text && ocrRes.text.trim()) {
+              rawRecognized = ocrRes.text.trim();
+              setRecognizedTextPreview(rawRecognized);
               candidateExtracted = extractGraphEquationFromOcrText(rawRecognized);
-            }
-
-            if (!candidateExtracted || !candidateExtracted.isValid) {
-              try {
-                const oneClickRes = await recognizeHandwritingOneClick(targetStrokes, sweptSelection?.box);
-                if (oneClickRes?.text) {
-                  const oneClickTry = extractGraphEquationFromOcrText(oneClickRes.text);
-                  if (oneClickTry.isValid || !rawRecognized) {
-                    rawRecognized = oneClickRes.text;
-                    candidateExtracted = oneClickTry;
-                  }
-                }
-              } catch (_) {}
-            }
-
-            if (!candidateExtracted || !candidateExtracted.isValid) {
-              try {
-                const directRes = await directRecognizeHandwriting(crop.dataUrl, formulaHint);
-                if (directRes && directRes.trim()) {
-                  const directTry = extractGraphEquationFromOcrText(directRes);
-                  if (directTry.isValid || !rawRecognized) {
-                    rawRecognized = directRes.trim();
-                    candidateExtracted = directTry;
-                  }
-                }
-              } catch (_) {}
             }
           }
         }
@@ -2140,6 +2142,302 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     }
   }, [boardScrollX, boardScrollY, isFreehandStrokeTool, recognizedTextPreview, strokeSize, sweptSelection]);
 
+  // Kích hoạt mô phỏng quay hình phẳng ban đầu quanh Ox tạo vật thể tròn xoay (0° -> 360°)
+  const handleSimulateRevolution = useCallback((strokeId: string) => {
+    if (revolutionAnimRef.current) {
+      cancelAnimationFrame(revolutionAnimRef.current);
+      revolutionAnimRef.current = null;
+    }
+
+    const duration = 3000;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const rawT = Math.min(1, (now - startTime) / duration);
+      // Ease-in-out cubic
+      const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+      setPages((prev) => {
+        const up = [...prev];
+        const curr = up[currentPageIndexRef.current];
+        if (!curr) return prev;
+        up[currentPageIndexRef.current] = {
+          ...curr,
+          strokes: curr.strokes.map((s) =>
+            s.id === strokeId
+              ? { ...s, calculusSimProgress: rawT >= 1 ? undefined : eased }
+              : s
+          ),
+        };
+        pagesRef.current = up;
+        return up;
+      });
+
+      if (rawT < 1) {
+        revolutionAnimRef.current = requestAnimationFrame(step);
+      } else {
+        revolutionAnimRef.current = null;
+      }
+    };
+
+    revolutionAnimRef.current = requestAnimationFrame(step);
+  }, []);
+
+  // Bật / tắt hiển thị công thức & kết quả toán học (KaTeX) cho hình phẳng hoặc vật thể tròn xoay
+  const handleToggleCalculusResult = useCallback((strokeId: string) => {
+    setPages((prev) => {
+      const up = [...prev];
+      const curr = up[currentPageIndexRef.current];
+      if (!curr) return prev;
+      up[currentPageIndexRef.current] = {
+        ...curr,
+        strokes: curr.strokes.map((s) =>
+          s.id === strokeId
+            ? { ...s, calculusResultVisible: !s.calculusResultVisible }
+            : s
+        ),
+      };
+      pagesRef.current = up;
+      return up;
+    });
+  }, []);
+
+  // Đọc trực tiếp đề bài / tên hình từ vùng quét chọn (chữ viết tay hoặc text) và vẽ ngay hình chuẩn xác
+  const handleDrawProblemFromSweptSelection = useCallback(
+    async (
+      customBox?: { minX: number; minY: number; maxX: number; maxY: number },
+      customRawText?: string
+    ) => {
+      const canvas = canvasRef.current;
+      const currPages = pagesRef.current;
+      const currIdx = currentPageIndexRef.current;
+      const currPage = currPages[currIdx];
+      if (!currPage) return;
+
+      const box = customBox ||
+        sweptSelection?.box || {
+          minX: boardScrollX + 80,
+          minY: boardScrollY + 80,
+          maxX: boardScrollX + 260,
+          maxY: boardScrollY + 140,
+        };
+
+      setIsDrawingProblemFromSweep(true);
+      setCalligraphyStatusBanner('🔷 Đang phân tích đề bài và dựng hình trực tiếp...');
+
+      try {
+        let parsed: ParsedBoardDiagram | null = null;
+
+        // 1. Collect typed text if available
+        let textSource = (customRawText || '').trim();
+        if (!textSource && sweptSelection?.textIds?.length) {
+          textSource = (currPage.texts || [])
+            .filter((t) => sweptSelection.textIds.includes(t.id))
+            .map((t) => t.text)
+            .join(' ')
+            .trim();
+        }
+
+        if (textSource) {
+          parsed = parseBoardProblemLocally(textSource);
+        }
+
+        // 1b. Check instant OCR preview first if it already recognizes a known shape/problem
+        if (!parsed && recognizedTextPreview && recognizedTextPreview.trim().length > 0) {
+          parsed = parseBoardProblemLocally(recognizedTextPreview);
+        }
+
+        // 2. If handwritten strokes are selected and preview wasn't parsed locally, call server Vision parser/OCR
+        const strokeIds = sweptSelection?.strokeIds || [];
+        if (!parsed && strokeIds.length > 0 && canvas) {
+          const matchedStrokes = currPage.strokes.filter((s) => strokeIds.includes(s.id));
+          const freehandStrokes = matchedStrokes.filter((s) => isFreehandStrokeTool(s.tool));
+          const targetStrokes = freehandStrokes.length > 0 ? freehandStrokes : matchedStrokes;
+
+          if (targetStrokes.length > 0) {
+            const crop =
+              cropStrokesToImage(canvas, targetStrokes, boardScrollX, boardScrollY, 28, box) ||
+              cropCanvasRegion(canvas, box, targetStrokes, boardScrollX, boardScrollY, 28);
+
+            if (crop) {
+              parsed = await analyzeHandwrittenProblemWithAI(crop.dataUrl, recognizedTextPreview);
+
+              if (!parsed) {
+                const ocrRes = await recognizeVietnameseHandwritingDetailed(
+                  crop.dataUrl,
+                  'Đọc chính xác chữ viết tay tên hình học (vd: Tam giác ABC, Hình chữ nhật, Hình chóp S.ABCD) hoặc đề bài tích phân / đồ thị.'
+                );
+                if (ocrRes.text && ocrRes.text.trim()) {
+                  setRecognizedTextPreview(ocrRes.text.trim());
+                  parsed = parseBoardProblemLocally(ocrRes.text.trim());
+                } else if (ocrRes.error) {
+                  setCalligraphyStatusBanner(`⚠️ ${ocrRes.error}`);
+                  setTimeout(() => setCalligraphyStatusBanner(null), 5000);
+                  return;
+                }
+              }
+            }
+          }
+        }
+
+        if (!parsed) {
+          setCalligraphyStatusBanner(
+            '💡 Chưa nhận ra tên hình hoặc đề bài toán trong vùng chọn — thầy/cô thử viết rõ hơn một chút nhé!'
+          );
+          setTimeout(() => setCalligraphyStatusBanner(null), 4000);
+          return;
+        }
+
+        // Compute target bounding box near the selected writing
+        const viewW = canvas?.clientWidth || 1000;
+        const viewH = canvas?.clientHeight || 600;
+        const isCalculusOrGraph =
+          parsed.kind === 'calculus_area' ||
+          parsed.kind === 'calculus_revolution' ||
+          parsed.kind === 'graph';
+        const sw = isCalculusOrGraph ? 460 : 240;
+        const sh = isCalculusOrGraph ? 330 : 200;
+
+        let left = box.maxX + 34;
+        let top = Math.max(boardScrollY + 24, box.minY - 24);
+        if (left + sw > boardScrollX + viewW - 20) {
+          left = (box.minX + box.maxX) / 2 - sw / 2;
+          top = box.maxY + 28;
+        }
+        left = Math.max(boardScrollX + 16, Math.min(boardScrollX + viewW - sw - 16, left));
+        top = Math.max(boardScrollY + 16, Math.min(boardScrollY + viewH - sh - 16, top));
+
+        const p1: StrokePoint = { x: left, y: top, pressure: 0.5 };
+        const p2: StrokePoint = { x: left + sw, y: top + sh, pressure: 0.5 };
+        const cx = left + sw / 2;
+        const cy = top + sh / 2;
+        const safeColor = activeColor && activeColor !== 'transparent' ? activeColor : '#ffffff';
+
+        let newStroke: WhiteboardStroke;
+
+        if (parsed.kind === 'calculus_area' || parsed.kind === 'calculus_revolution') {
+          const cfg: CalculusGraphConfig = parsed.calculusConfig || {
+            mode: parsed.kind === 'calculus_revolution' ? 'solid_revolution' : 'area',
+            fn1: 'x^2',
+            hasFn2: false,
+            a: 0,
+            b: 2,
+            curve1Color: parsed.kind === 'calculus_revolution' ? '#c084fc' : '#38bdf8',
+            fillColor: parsed.kind === 'calculus_revolution' ? 'rgba(192, 132, 252, 0.36)' : 'rgba(56, 189, 248, 0.34)',
+            hatchPattern: parsed.kind === 'calculus_area',
+          };
+          newStroke = {
+            id: `stroke_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            tool: parsed.tool,
+            points: [p1, p2],
+            color: cfg.curve1Color || '#38bdf8',
+            size: strokeSize || 2.5,
+            timestamp: Date.now(),
+            rotation: 0,
+            centerX: cx,
+            centerY: cy,
+            scale: 1,
+            graphScale: 1,
+            graphOffsetX: 0,
+            graphOffsetY: 0,
+            hatchPattern: cfg.hatchPattern ?? (parsed.kind === 'calculus_area'),
+            fillColor: cfg.fillColor || 'rgba(56, 189, 248, 0.34)',
+            calculusConfig: cfg,
+            calculusResultVisible: false, // Kết quả ẩn mặc định — bấm "Hiện kết quả" mới hiển thị KaTeX
+          };
+        } else if (parsed.kind === 'graph') {
+          newStroke = {
+            id: `stroke_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            tool: 'func_custom_equation',
+            points: [p1, p2],
+            color: '#38bdf8',
+            size: strokeSize || 2.5,
+            timestamp: Date.now(),
+            rotation: 0,
+            centerX: cx,
+            centerY: cy,
+            scale: 1,
+            graphScale: 1,
+            graphOffsetX: 0,
+            graphOffsetY: 0,
+            customEquation: parsed.equation || 'y = x^2',
+          };
+        } else {
+          const shapePoints: StrokePoint[] =
+            parsed.tool === 'circle'
+              ? [
+                  { x: cx, y: cy, pressure: 0.5 },
+                  { x: cx + sw / 2 - 20, y: cy, pressure: 0.5 },
+                ]
+              : [p1, p2];
+          const baseVerts = computeDefaultVertices(parsed.tool, shapePoints);
+          const customizedVerts = applyProblemDetailsToVertices(parsed.tool, baseVerts, parsed);
+          const hasNamedProblem =
+            Boolean(parsed.vertexNames && parsed.vertexNames.length > 0) ||
+            Boolean(parsed.auxiliaries && parsed.auxiliaries.length > 0);
+
+          newStroke = {
+            id: `stroke_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            tool: parsed.tool,
+            points: shapePoints,
+            color: safeColor,
+            size: Math.max(2.5, strokeSize || 3),
+            timestamp: Date.now(),
+            rotation: 0,
+            centerX: cx,
+            centerY: cy,
+            scale: 1,
+            customVertices: customizedVerts.length > 0 ? customizedVerts : undefined,
+            showVertexLabels: hasNamedProblem,
+            auxiliaries: parsed.auxiliaries && parsed.auxiliaries.length > 0 ? parsed.auxiliaries : undefined,
+          };
+        }
+
+        setPages((prev) => {
+          const updated = [...prev];
+          const curr = updated[currIdx];
+          if (!curr) return prev;
+          const newPages = [
+            ...updated.slice(0, currIdx),
+            {
+              ...curr,
+              strokes: [...curr.strokes, newStroke],
+              redoStack: [],
+            },
+            ...updated.slice(currIdx + 1),
+          ];
+          pagesRef.current = newPages;
+          return newPages;
+        });
+
+        setSelectedStrokeId(newStroke.id);
+        setSelectedTextId(null);
+        setIsStrokeToolbarExpanded(false);
+        setActiveTool('select');
+        setSweptSelection(null);
+        setRecognizedTextPreview(null);
+
+        const bannerMsg =
+          parsed.kind === 'calculus_area'
+            ? '🎨 Đã vẽ hình phẳng tích phân! Bấm "👁️ Kết quả S" khi muốn hiện công thức & đáp án.'
+            : parsed.kind === 'calculus_revolution'
+            ? '🏺 Đã dựng khối tròn xoay! Bấm "🔄 Mô phỏng quay" hoặc "👁️ Kết quả V" để minh họa & hiện đáp án.'
+            : parsed.auxiliaries && parsed.auxiliaries.length > 0
+            ? '📐 Đã vẽ hình kèm tên đỉnh và đầy đủ yếu tố đề bài (đường cao, trung điểm...).'
+            : '🔷 Đã vẽ hình trực tiếp lên bảng xanh!';
+        setCalligraphyStatusBanner(bannerMsg);
+        setTimeout(() => setCalligraphyStatusBanner(null), 5000);
+      } catch (err) {
+        console.warn('Draw problem from selection error:', err);
+        setCalligraphyStatusBanner('⚠️ Có lỗi khi phân tích hình. Thầy cô thử lại nhé.');
+        setTimeout(() => setCalligraphyStatusBanner(null), 4000);
+      } finally {
+        setIsDrawingProblemFromSweep(false);
+      }
+    },
+    [activeColor, boardScrollX, boardScrollY, isFreehandStrokeTool, recognizedTextPreview, strokeSize, sweptSelection]
+  );
+
   // Text-To-Speech (TTS): Phát âm văn bản hoặc chữ viết tay trên bảng xanh với bộ lọc giọng tự nhiên & tiền xử lý toán học
   const speakTextWithWebSpeech = useCallback((text: string, preset: VoiceTonePreset) => {
     unlockWebAudio();
@@ -2225,25 +2523,36 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       return;
     }
 
-    // Cắt ảnh vùng chọn siêu tốc (< 400px, grayscale tương phản cao)
+    // Cắt ảnh vùng chọn chuẩn PNG tương phản cao (cùng padding 28 để chia sẻ cache/dedup với nút Chuyển Đẹp & Sweep)
+    const matchedStrokes = currPage.strokes.filter((s) => strokeIds.includes(s.id));
+    const freehandOnly = matchedStrokes.filter((s) => isFreehandStrokeTool(s.tool));
+    const strokesForCrop = freehandOnly.length > 0 ? freehandOnly : targetStrokes;
     const box = sweptSelection?.box || { minX: 0, minY: 0, maxX: 400, maxY: 400 };
-    const crop = cropCanvasRegion(canvas, box, targetStrokes, boardScrollX, boardScrollY, 12);
+    const crop =
+      cropStrokesToImage(canvas, strokesForCrop, boardScrollX, boardScrollY, 28, box) ||
+      cropCanvasRegion(canvas, box, strokesForCrop, boardScrollX, boardScrollY, 28);
     if (!crop) return;
 
-    setCalligraphyStatusBanner('⚡ AI đang nhận diện chữ siêu tốc...');
+    setCalligraphyStatusBanner('⚡ AI đang nhận diện chữ để đọc...');
     setIsSpeakingTTS(true);
 
     try {
-      const recognized = await recognizeHandwritingFast(crop.dataUrl);
-      if (recognized && recognized.trim().length > 0) {
-        const cleanText = recognized.trim();
+      const ocrRes = await callServerHandwritingOCR(crop.dataUrl, {
+        contextHint: 'Đọc chuẩn chữ viết tay tiếng Việt, tên hình học và công thức trên bảng lớp học.',
+        quality: 'accurate',
+        timeoutMs: 22000,
+      });
+      if (ocrRes.text && ocrRes.text.trim().length > 0) {
+        const cleanText = ocrRes.text.trim();
         setRecognizedTextPreview(cleanText);
         setCalligraphyStatusBanner(`🔊 AI đang đọc: "${cleanText}"`);
         speakTextWithWebSpeech(cleanText, preset);
       } else {
-        setCalligraphyStatusBanner('⚠️ Không nhận diện được chữ để đọc.');
+        setCalligraphyStatusBanner(
+          ocrRes.error ? `⚠️ ${ocrRes.error}` : '⚠️ Không nhận diện được chữ để đọc.'
+        );
         setIsSpeakingTTS(false);
-        setTimeout(() => setCalligraphyStatusBanner(null), 3000);
+        setTimeout(() => setCalligraphyStatusBanner(null), 4500);
       }
     } catch (err) {
       console.error('TTS error:', err);
@@ -2251,7 +2560,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
       setCalligraphyStatusBanner('⚠️ Có lỗi xảy ra khi đọc.');
       setTimeout(() => setCalligraphyStatusBanner(null), 3000);
     }
-  }, [boardScrollX, boardScrollY, recognizedTextPreview, selectedStrokeId, selectedTextId, speakTextWithWebSpeech, sweptSelection, ttsVoicePreset]);
+  }, [boardScrollX, boardScrollY, isFreehandStrokeTool, recognizedTextPreview, selectedStrokeId, selectedTextId, speakTextWithWebSpeech, sweptSelection, ttsVoicePreset]);
 
   // Undo Calligraphy: revert converted text box back to original handwritten chalk strokes
   const handleUndoCalligraphy = useCallback(() => {
@@ -3047,14 +3356,18 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
 
         // Also check if teacher tapped on an existing text box
         const hitText = (curr.texts || []).find(
-          (t) => tapX >= t.x - 20 && tapX <= t.x + t.width + 20 && tapY >= t.y - 20 && tapY <= t.y + t.height + 20
+          (t) =>
+            tapX >= t.x - 20 &&
+            tapX <= t.x + (t.width || 240) + 20 &&
+            tapY >= t.y - 20 &&
+            tapY <= t.y + (t.height || 80) + 20
         );
         if (hitText) {
           matchedTextIds.push(hitText.id);
           selMinX = hitText.x;
-          selMaxX = hitText.x + hitText.width;
+          selMaxX = hitText.x + (hitText.width || 240);
           selMinY = hitText.y;
-          selMaxY = hitText.y + hitText.height;
+          selMaxY = hitText.y + (hitText.height || 80);
         }
 
         if (nearestStroke) {
@@ -3123,18 +3436,19 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
           );
         });
 
-        // Smart Word-Clustering Expansion: Tự động gom các nét phụ (dấu mũ, dấu nặng, nét gạch, chữ cái cuối cùng)
-        // thuộc cùng một từ hoặc cụm từ liền kề trên cùng dòng (ngăn chặn triệt để mất chữ như trường hợp "Tuấn Ki" bị sót "ệt")
+        // Smart Word-Clustering Expansion: chỉ gom các nét viết tay liền kề cùng dòng (không gom nhầm hình vẽ/đoạn thẳng gần đó)
         let finalMatchedStrokes = [...initialMatchedStrokes];
-        if (initialMatchedStrokes.length > 0) {
-          const clusterIds = new Set(initialMatchedStrokes.map((s) => s.id));
+        const hasAnyFreehand = initialMatchedStrokes.some((s) => isFreehandStrokeTool(s.tool));
+        if (initialMatchedStrokes.length > 0 && hasAnyFreehand) {
+          finalMatchedStrokes = initialMatchedStrokes.filter((s) => isFreehandStrokeTool(s.tool));
+          const clusterIds = new Set(finalMatchedStrokes.map((s) => s.id));
           let added = true;
           let rounds = 0;
-          while (added && rounds < 6) {
+          while (added && rounds < 4) {
             added = false;
             rounds++;
             for (const s of curr.strokes) {
-              if (clusterIds.has(s.id)) continue;
+              if (clusterIds.has(s.id) || !isFreehandStrokeTool(s.tool)) continue;
               const sBounds = getStrokeBounds(s);
               if (!sBounds) continue;
               const isNear = finalMatchedStrokes.some((c) => {
@@ -3142,8 +3456,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 if (!cb) return false;
                 const dx = Math.max(0, Math.max(sBounds.minX - cb.maxX, cb.minX - sBounds.maxX));
                 const dy = Math.max(0, Math.max(sBounds.minY - cb.maxY, cb.minY - sBounds.maxY));
-                // Cho phép khoảng cách ngang tới 120px (khoảng cách các từ như Tuấn và Kiệt) và dọc 80px (dấu thanh/mũ/nặng)
-                return (dy < 65 && dx < 120) || (dy < 80 && dx < 70);
+                return (dy < 42 && dx < 95) || (dy < 58 && dx < 45);
               });
               if (isNear) {
                 finalMatchedStrokes.push(s);
@@ -3157,8 +3470,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         matchedStrokeIds = finalMatchedStrokes.map((s) => s.id);
 
         matchedTextIds = (curr.texts || []).filter((t) => {
-          const tRight = t.x + t.width;
-          const tBottom = t.y + t.height;
+          const tRight = t.x + (t.width || 240);
+          const tBottom = t.y + (t.height || 80);
           return t.x <= sweepRight && tRight >= sweepLeft && t.y <= sweepBottom && tBottom >= sweepTop;
         }).map((t) => t.id);
 
@@ -3188,13 +3501,27 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
           strokeIds: matchedStrokeIds,
           textIds: matchedTextIds,
         });
-        setRecognizedTextPreview(null);
-        setCalligraphyStatusBanner(`✨ Đã chọn ${matchedStrokeIds.length > 0 ? `${matchedStrokeIds.length} nét chữ/công thức` : `${matchedTextIds.length} văn bản`}. Bấm nút nổi để chuyển đổi siêu tốc!`);
 
-        // Tự động nhận diện chữ chạy ngầm siêu tốc (< 300ms) để sẵn sàng khi giáo viên bấm nút
+        const matchedTextContent =
+          matchedTextIds.length > 0
+            ? (curr.texts || [])
+                .filter((t) => matchedTextIds.includes(t.id))
+                .map((t) => t.text)
+                .join(' ')
+                .trim()
+            : '';
+
+        setRecognizedTextPreview(matchedTextContent || null);
+        setCalligraphyStatusBanner(
+          `✨ Đã chọn ${matchedStrokeIds.length > 0 ? `${matchedStrokeIds.length} nét chữ/từ khóa` : `${matchedTextIds.length} văn bản`}. Bấm nút nổi để chuyển chữ đẹp, vẽ hình hoặc đọc AI!`
+        );
+
+        // Tự động nhận diện chữ chạy ngầm (chia sẻ cache + in-flight dedup với nút bấm nổi, không gọi lặp)
         if (matchedStrokeIds.length > 0) {
           const selectedStrokes = curr.strokes.filter((s) => matchedStrokeIds.includes(s.id));
-          const crop = cropCanvasRegion(canvasRef.current, newBox, selectedStrokes, boardScrollX, boardScrollY, 12);
+          const crop =
+            cropStrokesToImage(canvasRef.current, selectedStrokes, boardScrollX, boardScrollY, 28, newBox) ||
+            cropCanvasRegion(canvasRef.current, newBox, selectedStrokes, boardScrollX, boardScrollY, 28);
           if (crop) {
             recognizeHandwritingFast(crop.dataUrl).then((text) => {
               if (text) setRecognizedTextPreview(text);
@@ -3403,7 +3730,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
         graphOffsetY: 0,
         customEquation: activeTool === 'func_custom_equation' ? equationInput : undefined,
         hatchPattern: activeTool === 'shape_curved_trapezoid_area' ? true : undefined,
-        fillColor: (activeTool === 'shape_curved_trapezoid_area' || activeTool === 'shape_solid_revolution_volume') ? 'rgba(56, 189, 248, 0.25)' : undefined,
+        fillColor: (activeTool === 'shape_curved_trapezoid_area' || activeTool === 'shape_solid_revolution_volume') ? 'rgba(56, 189, 248, 0.34)' : undefined,
+        calculusResultVisible: false,
         customVertices: initialVertices && initialVertices.length > 0 ? initialVertices : undefined,
       };
       const bounds = getStrokeBounds(tempStroke);
@@ -4676,6 +5004,8 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             onConvert={() => handleConvertHandwritingToCalligraphy()}
             isPlottingGraph={isPlottingGraphFromSweep}
             onPlotGraph={() => handlePlotGraphFromSweptSelection()}
+            isDrawingProblem={isDrawingProblemFromSweep}
+            onDrawProblem={() => handleDrawProblemFromSweptSelection()}
             isSpeakingTTS={isSpeakingTTS}
             ttsVoicePreset={ttsVoicePreset}
             setTtsVoicePreset={setTtsVoicePreset}
@@ -4729,6 +5059,93 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             }}
           />
         ))}
+
+        {/* Single Direct Draw Button when a Text Box containing a math problem / shape name is selected */}
+        {selectedTextId &&
+          !sweptSelection &&
+          (() => {
+            const activeTb = currentPage?.texts?.find((t) => t.id === selectedTextId);
+            if (!activeTb || !activeTb.text.trim()) return null;
+            const parsedTb = parseBoardProblemLocally(activeTb.text);
+            if (!parsedTb) return null;
+            const tbBox = {
+              minX: activeTb.x,
+              minY: activeTb.y,
+              maxX: activeTb.x + (activeTb.width || 240),
+              maxY: activeTb.y + (activeTb.height || 80),
+            };
+            return (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute z-50 flex items-center gap-2 bg-slate-950/95 backdrop-blur-xl border-2 border-cyan-400/80 rounded-2xl p-1.5 shadow-2xl text-white animate-in fade-in duration-150"
+                style={{
+                  left: `${Math.max(12, Math.min(window.innerWidth - 260, tbBox.minX - boardScrollX))}px`,
+                  top: `${Math.max(12, tbBox.maxY - boardScrollY + 10)}px`,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDrawProblemFromSweptSelection(tbBox, activeTb.text);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 hover:brightness-110 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-lg ring-1 ring-cyan-200/80 whitespace-nowrap"
+                >
+                  <Shapes className="w-3.5 h-3.5 text-slate-950" />
+                  <span>🔷 Vẽ Hình</span>
+                </button>
+              </div>
+            );
+          })()}
+
+        {/* KaTeX Formatted Mathematical Formula & Result Cards (shown on-demand when teacher clicks Hiện kết quả S / V) */}
+        {strokes.map((st) => {
+          const isCalc =
+            st.tool === 'shape_curved_trapezoid_area' ||
+            st.tool === 'shape_solid_revolution_volume' ||
+            Boolean(st.calculusConfig);
+          if (!isCalc || !st.calculusResultVisible) return null;
+          const b = getStrokeBounds(st);
+          if (!b) return null;
+          const effectiveCfg: CalculusGraphConfig = st.calculusConfig || {
+            mode: st.tool === 'shape_solid_revolution_volume' ? 'solid_revolution' : 'area',
+            fn1: st.tool === 'shape_solid_revolution_volume' ? '0.8+0.45*sin(0.85*(x-0.5))' : '-0.22*(x-2.2)^2+2.8',
+            hasFn2: false,
+            a: 0.8,
+            b: st.tool === 'shape_solid_revolution_volume' ? 3.8 : 3.6,
+          };
+          const metrics = computeCalculusMetrics(effectiveCfg);
+          if (!metrics.valid) return null;
+          const latexBlock = `$$${metrics.formulaLatex} = ${metrics.displayValue}$$`;
+
+          return (
+            <div
+              key={`calc_res_${st.id}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="absolute z-30 bg-slate-950/95 backdrop-blur-xl border-2 border-amber-400/80 rounded-2xl px-3.5 py-2 shadow-2xl text-white flex items-center gap-3 pointer-events-auto animate-in fade-in duration-150"
+              style={{
+                left: `${Math.max(12, b.centerX - boardScrollX - 180)}px`,
+                top: `${b.maxY - boardScrollY + 10}px`,
+                minWidth: '280px',
+                maxWidth: '460px',
+              }}
+            >
+              <div className="flex-1 text-amber-200 text-sm overflow-x-auto">
+                <MathFormulaRenderer content={latexBlock} isBlock />
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToggleCalculusResult(st.id)}
+                className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                title="Ẩn kết quả"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        })}
 
         {/* INTERACTIVE BOUNDING BOX & 360-DEGREE ROTATION CONTROLLER FOR SELECTED STROKE / DRAWN SHAPE */}
         {selectedStrokeId && (() => {
@@ -4902,6 +5319,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
           // Render Condensed Color Picker Button & Popover (for graphs, changes ONLY curve colors)
           const renderColorPickerControl = () => {
             const isGraphSelected = isFunctionGraphTool(selectedStroke.tool);
+            const isCalculusSelected =
+              selectedStroke.tool === 'shape_curved_trapezoid_area' ||
+              selectedStroke.tool === 'shape_solid_revolution_volume' ||
+              Boolean(selectedStroke.calculusConfig);
             const extraCurves = selectedStroke.extraEquations || [];
             const hasMultiCurves = isGraphSelected && extraCurves.length > 0;
             const safeTargetIdx = hasMultiCurves && selectedCurveTargetIdx <= extraCurves.length ? selectedCurveTargetIdx : 0;
@@ -4909,6 +5330,19 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
               safeTargetIdx === 0
                 ? selectedStroke.color || '#ffffff'
                 : extraCurves[safeTargetIdx - 1]?.color || '#facc15';
+            const currentFillColor =
+              selectedStroke.calculusConfig?.fillColor || selectedStroke.fillColor || '#38bdf8';
+
+            const FILL_SWATCHES = [
+              { label: 'Xanh Dương Ngọc', value: '#38bdf8' },
+              { label: 'Tím Lavender', value: '#c084fc' },
+              { label: 'Xanh Ngọc Lục', value: '#34d399' },
+              { label: 'Hồng San Hô', value: '#fb7185' },
+              { label: 'Vàng Hổ Phách', value: '#fbbf24' },
+              { label: 'Cam Rực Rỡ', value: '#fb923c' },
+              { label: 'Xanh Lam Đậm', value: '#60a5fa' },
+              { label: 'Hồng Cánh Sen', value: '#f472b6' },
+            ];
 
             return (
               <div className="relative">
@@ -4923,24 +5357,70 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       ? 'bg-white text-slate-950 shadow-md'
                       : 'bg-white/10 hover:bg-white/20 text-slate-200'
                   }`}
-                  title={isGraphSelected ? 'Đổi màu riêng đường đồ thị (giữ nguyên trục Ox/Oy)' : 'Bấm để chọn màu sắc nét vẽ'}
+                  title={
+                    isCalculusSelected
+                      ? 'Tùy chọn màu sắc cho hình phẳng / khối tròn xoay'
+                      : isGraphSelected
+                      ? 'Đổi màu riêng đường đồ thị (giữ nguyên trục Ox/Oy)'
+                      : 'Bấm để chọn màu sắc nét vẽ'
+                  }
                 >
                   <div
                     className="w-3.5 h-3.5 rounded-full border border-white/80 shadow-xs shrink-0"
-                    style={{ backgroundColor: currentCurveColor }}
+                    style={{ backgroundColor: isCalculusSelected ? currentFillColor : currentCurveColor }}
                   />
-                  <span className="text-[11px]">{isGraphSelected ? 'Màu đồ thị' : 'Màu'}</span>
+                  <span className="text-[11px]">{isCalculusSelected ? 'Màu hình' : isGraphSelected ? 'Màu đồ thị' : 'Màu'}</span>
                   <ChevronDown className={`w-3 h-3 transition-transform ${showColorPickerDropdown ? 'rotate-180' : ''}`} />
                 </button>
 
                 {/* Color palette popover */}
                 {showColorPickerDropdown && (
                   <div
-                    className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-950/98 backdrop-blur-md p-2.5 rounded-2xl border-2 border-cyan-400/90 shadow-2xl z-50 flex flex-col gap-2 min-w-[225px]"
+                    className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-slate-950/98 backdrop-blur-md p-2.5 rounded-2xl border-2 border-cyan-400/90 shadow-2xl z-50 flex flex-col gap-2 min-w-[235px]"
                     onPointerDown={(e) => e.stopPropagation()}
                   >
+                    {isCalculusSelected && (
+                      <div className="pb-2 border-b border-white/15">
+                        <div className="text-[11px] font-bold text-cyan-300 mb-1.5">
+                          Màu tô {selectedStroke.tool === 'shape_solid_revolution_volume' || selectedStroke.calculusConfig?.mode === 'solid_revolution' ? 'khối tròn xoay:' : 'hình phẳng:'}
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {FILL_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.value}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPages((prev) => {
+                                  const updated = [...prev];
+                                  const curr = updated[currentPageIndex];
+                                  if (!curr) return prev;
+                                  const newStrokes = curr.strokes.map((s) =>
+                                    s.id === selectedStroke.id
+                                      ? {
+                                          ...s,
+                                          fillColor: sw.value,
+                                          color: sw.value,
+                                          calculusConfig: s.calculusConfig
+                                            ? { ...s.calculusConfig, fillColor: sw.value, curve1Color: sw.value }
+                                            : undefined,
+                                        }
+                                      : s
+                                  );
+                                  updated[currentPageIndex] = { ...curr, strokes: newStrokes };
+                                  return updated;
+                                });
+                              }}
+                              className="w-7 h-7 rounded-full border-2 border-white/70 hover:scale-110 transition-transform shadow cursor-pointer"
+                              style={{ backgroundColor: sw.value }}
+                              title={sw.label}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between text-xs font-bold text-slate-200 pb-1 border-b border-white/10">
-                      <span>{isGraphSelected ? 'Màu đường cong đồ thị:' : 'Bảng màu phấn:'}</span>
+                      <span>{isGraphSelected ? 'Màu đường cong:' : 'Bảng màu phấn:'}</span>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -5455,7 +5935,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                     </button>
                   </div>
 
-                  {/* Mini Graph Zoom in Compact Toolbar */}
+                  {/* Mini Graph Zoom + Calculus Controls in Compact Toolbar */}
                   {isFunctionGraphTool(selectedStroke.tool) && (
                     <div className="flex items-center gap-1 bg-amber-500/20 px-2 py-0.5 rounded-xl border border-amber-400/40">
                       <button
@@ -5481,6 +5961,88 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       >
                         <ZoomIn className="w-3 h-3" />
                       </button>
+                    </div>
+                  )}
+
+                  {/* Toggle Tên đỉnh (A, B, C...) cho hình học */}
+                  {activeVertices.length > 0 && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPages((prev) => {
+                          const updated = [...prev];
+                          const curr = updated[currentPageIndex];
+                          if (!curr) return prev;
+                          updated[currentPageIndex] = {
+                            ...curr,
+                            strokes: curr.strokes.map((s) =>
+                              s.id === selectedStroke.id
+                                ? { ...s, showVertexLabels: !s.showVertexLabels }
+                                : s
+                            ),
+                          };
+                          return updated;
+                        });
+                      }}
+                      className={`px-2 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all border ${
+                        selectedStroke.showVertexLabels
+                          ? 'bg-amber-400 text-slate-950 border-amber-200'
+                          : 'bg-white/10 text-amber-200 border-white/15 hover:bg-white/20'
+                      }`}
+                      title="Bật/tắt tên các đỉnh trên hình"
+                    >
+                      <span>Aa Đỉnh</span>
+                    </button>
+                  )}
+
+                  {/* Nút Hiện/Ẩn Kết quả KaTeX (S / V) & Mô phỏng quay 360° */}
+                  {(selectedStroke.tool === 'shape_curved_trapezoid_area' ||
+                    selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                    selectedStroke.calculusConfig) && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleCalculusResult(selectedStroke.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all border ${
+                          selectedStroke.calculusResultVisible
+                            ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-md'
+                            : 'bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border-emerald-400/50'
+                        }`}
+                        title="Bấm để hiển thị hoặc ẩn kết quả chuẩn công thức toán học"
+                      >
+                        {selectedStroke.calculusResultVisible ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                          selectedStroke.calculusConfig?.mode === 'solid_revolution'
+                            ? selectedStroke.calculusResultVisible
+                              ? 'Ẩn KQ V'
+                              : 'Kết quả V'
+                            : selectedStroke.calculusResultVisible
+                            ? 'Ẩn KQ S'
+                            : 'Kết quả S'}
+                        </span>
+                      </button>
+
+                      {(selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                        selectedStroke.calculusConfig?.mode === 'solid_revolution') && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSimulateRevolution(selectedStroke.id);
+                          }}
+                          className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-600 hover:brightness-110 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer shadow-md border border-violet-300/60"
+                          title="Mô phỏng quay hình phẳng ban đầu quanh trục tạo vật thể tròn xoay"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>Mô phỏng quay</span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -5841,20 +6403,56 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                       </button>
                     </div>
 
-                    {/* Hatch Pattern Toggle for Curved Trapezoid / Solid of Revolution */}
+                    {/* Hatch Pattern + Show Result + Revolution Simulation in Expanded Toolbar */}
                     {(selectedStroke.tool === 'shape_curved_trapezoid_area' ||
-                      selectedStroke.tool === 'shape_solid_revolution_volume') && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleHatch(selectedStroke.id);
-                        }}
-                        className="px-2 py-1 bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 rounded-xl text-emerald-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
-                        title="Chuyển đổi tô sọc chéo chuẩn SGK hoặc tô màu mịn"
-                      >
-                        <Layers className="w-3.5 h-3.5 text-emerald-300" />
-                        <span>{selectedStroke.hatchPattern !== false ? 'Tô Sọc Chéo' : 'Tô Màu Mịn'}</span>
-                      </button>
+                      selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                      selectedStroke.calculusConfig) && (
+                      <>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleHatch(selectedStroke.id);
+                          }}
+                          className="px-2 py-1 bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 rounded-xl text-emerald-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Chuyển đổi tô sọc chéo chuẩn SGK hoặc tô màu mịn"
+                        >
+                          <Layers className="w-3.5 h-3.5 text-emerald-300" />
+                          <span>{selectedStroke.hatchPattern !== false ? 'Tô Sọc Chéo' : 'Tô Màu Mịn'}</span>
+                        </button>
+
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleCalculusResult(selectedStroke.id);
+                          }}
+                          className={`px-2 py-1 rounded-xl text-[10.5px] font-bold flex items-center gap-1 cursor-pointer border ${
+                            selectedStroke.calculusResultVisible
+                              ? 'bg-amber-400 text-slate-950 border-amber-200'
+                              : 'bg-sky-500/25 hover:bg-sky-500/40 border-sky-400/50 text-sky-200'
+                          }`}
+                        >
+                          {selectedStroke.calculusResultVisible ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                          <span>{selectedStroke.calculusResultVisible ? 'Ẩn kết quả' : 'Hiện kết quả'}</span>
+                        </button>
+
+                        {(selectedStroke.tool === 'shape_solid_revolution_volume' ||
+                          selectedStroke.calculusConfig?.mode === 'solid_revolution') && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSimulateRevolution(selectedStroke.id);
+                            }}
+                            className="px-2 py-1 bg-violet-600/80 hover:bg-violet-500 border border-violet-300/60 rounded-xl text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Mô phỏng quay</span>
+                          </button>
+                        )}
+                      </>
                     )}
 
                     {/* Add Extra Function Curve Button (+ Thêm hàm trên cùng hệ trục) */}
@@ -6527,13 +7125,21 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {[
                   { tool: 'line', label: 'Thẳng', icon: <Minus className="w-4 h-4" /> },
                   { tool: 'arrow', label: 'Mũi tên', icon: <MoveRight className="w-4 h-4" /> },
-                  { tool: 'rectangle', label: 'C.Nhật', icon: <Square className="w-4 h-4" /> },
-                  { tool: 'circle', label: 'Tròn', icon: <Circle className="w-4 h-4" /> },
+                  { tool: 'square', label: 'H.Vuông', icon: <Square className="w-4 h-4" /> },
+                  { tool: 'rectangle', label: 'C.Nhật', icon: <Square className="w-4 h-4 scale-x-125" /> },
+                  { tool: 'quadrilateral', label: 'Tứ giác', icon: <Layers className="w-4 h-4 text-sky-300" /> },
                   { tool: 'triangle', label: 'T.Giác', icon: <Triangle className="w-4 h-4" /> },
+                  { tool: 'right_triangle', label: 'T.G Vuông', icon: <Triangle className="w-4 h-4 text-cyan-300" /> },
+                  { tool: 'equilateral_triangle', label: 'T.G Đều', icon: <Triangle className="w-4 h-4 text-amber-300" /> },
+                  { tool: 'circle', label: 'Tròn', icon: <Circle className="w-4 h-4" /> },
+                  { tool: 'cube', label: 'Lập phương', icon: <Box className="w-4 h-4 text-purple-300" /> },
+                  { tool: 'cone', label: 'Hình nón', icon: <Triangle className="w-4 h-4 rotate-180 text-purple-300" /> },
+                  { tool: 'revolution_cylinder', label: 'Hình trụ', icon: <Layers className="w-4 h-4 text-purple-300" /> },
+                  { tool: 'sphere', label: 'Hình cầu', icon: <Globe className="w-4 h-4 text-purple-300" /> },
                 ].map((sh) => (
                   <button
                     key={sh.tool}
@@ -6766,7 +7372,26 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 setShowFunctionPicker(false);
               }}
               className={`p-2 rounded-xl text-xs font-bold cursor-pointer ${
-                ['line', 'arrow', 'rectangle', 'circle', 'triangle'].includes(activeTool) || showMobileShapeSheet
+                [
+                  'line',
+                  'arrow',
+                  'square',
+                  'rectangle',
+                  'quadrilateral',
+                  'circle',
+                  'triangle',
+                  'right_triangle',
+                  'equilateral_triangle',
+                  'isosceles_triangle',
+                  'parallelogram',
+                  'rhombus',
+                  'trapezoid',
+                  'cube',
+                  'prism_tri',
+                  'cone',
+                  'revolution_cylinder',
+                  'sphere',
+                ].includes(activeTool) || showMobileShapeSheet
                   ? 'bg-purple-600 text-white shadow'
                   : 'text-purple-300 hover:bg-white/10'
               }`}
@@ -7300,13 +7925,26 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   'dashed_line',
                   'arrow',
                   'dashed_arrow',
+                  'square',
                   'rectangle',
+                  'quadrilateral',
+                  'triangle',
+                  'right_triangle',
+                  'equilateral_triangle',
+                  'isosceles_triangle',
+                  'parallelogram',
+                  'rhombus',
+                  'trapezoid',
                   'circle',
                   'ellipse',
                   'cube',
                   'cuboid',
+                  'prism_tri',
+                  'pyramid_tri',
+                  'pyramid_quad',
                   'cone',
                   'cylinder',
+                  'revolution_cylinder',
                   'sphere',
                 ].includes(activeTool) || showShapePicker
                   ? 'bg-purple-600 text-white shadow-md ring-2 ring-purple-400'
@@ -7416,6 +8054,19 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
 
                     <button
                       onClick={() => {
+                        setActiveTool('square');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'square' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Square className="w-4 h-4" />
+                      <span className="text-[10px]">Hình Vuông</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
                         setActiveTool('rectangle');
                         setShowShapePicker(false);
                       }}
@@ -7423,8 +8074,112 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                         activeTool === 'rectangle' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
                       }`}
                     >
-                      <Square className="w-4 h-4" />
+                      <Square className="w-4 h-4 scale-x-125" />
                       <span className="text-[10px]">Chữ Nhật</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('quadrilateral');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'quadrilateral' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Layers className="w-4 h-4 text-sky-300" />
+                      <span className="text-[10px]">Tứ Giác</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('triangle');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'triangle' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Triangle className="w-4 h-4" />
+                      <span className="text-[10px]">Tam Giác</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('right_triangle');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'right_triangle' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Triangle className="w-4 h-4 text-cyan-300" />
+                      <span className="text-[10px]">T.Giác Vuông</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('equilateral_triangle');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'equilateral_triangle' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Triangle className="w-4 h-4 text-amber-300" />
+                      <span className="text-[10px]">T.Giác Đều</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('isosceles_triangle');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'isosceles_triangle' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Triangle className="w-4 h-4 text-emerald-300" />
+                      <span className="text-[10px]">T.Giác Cân</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('parallelogram');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'parallelogram' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <span className="w-5 h-3.5 border-2 border-current -skew-x-12 inline-block" />
+                      <span className="text-[10px]">Bình Hành</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('rhombus');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'rhombus' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <span className="w-3.5 h-3.5 border-2 border-current rotate-45 inline-block my-0.5" />
+                      <span className="text-[10px]">Hình Thoi</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('trapezoid');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'trapezoid' ? 'bg-indigo-600 text-white' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                    >
+                      <Layers className="w-4 h-4" />
+                      <span className="text-[10px]">Hình Thang</span>
                     </button>
 
                     <button
@@ -7487,6 +8242,20 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                     >
                       <Box className="w-4 h-4 text-purple-300 scale-x-125" />
                       <span className="text-[9.5px] font-bold">Hộp CN</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setActiveTool('prism_tri');
+                        setShowShapePicker(false);
+                      }}
+                      className={`p-2 rounded-xl text-xs flex flex-col items-center gap-1 transition-all ${
+                        activeTool === 'prism_tri' ? 'bg-purple-600 text-white ring-2 ring-purple-300' : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                      }`}
+                      title="Hình lăng trụ đứng tam giác ABC.A'B'C'"
+                    >
+                      <Layers className="w-4 h-4 text-purple-300" />
+                      <span className="text-[9.5px] font-bold">Lăng Trụ</span>
                     </button>
 
                     <button

@@ -5,7 +5,11 @@
  */
 
 import { StrokePoint } from '../types';
-import { directRecognizeHandwriting } from './geminiClient';
+import {
+  callServerHandwritingOCR,
+  HandwritingOcrResponse,
+  renderHighContrastHandwritingPng,
+} from './textRecognitionService';
 
 /**
  * Adaptive Anti-Jitter Low-Pass Filter
@@ -449,103 +453,19 @@ export function cropStrokesToImage(
   if (strokeW < 4 && strokeH < 4) return null;
 
   try {
-    // 1. Tạo OffscreenCanvas ẩn kích thước bám sát nét chữ + padding an toàn
-    const pad = Math.max(28, padding);
-    const rawW = strokeW + pad * 2;
-    const rawH = strokeH + pad * 2;
-
-    // Chuẩn hóa độ phân giải tối ưu cho OCR nhận diện chữ viết tay: bảo toàn 100% tỷ lệ khung hình không bị cắt mép
-    const maxDim = 1024;
-    const minDim = 160;
-    const maxRaw = Math.max(rawW, rawH);
-    const minRaw = Math.min(rawW, rawH);
-
-    let scale = 1.0;
-    if (maxRaw > maxDim) {
-      scale = maxDim / maxRaw;
-    } else if (minRaw < minDim) {
-      scale = Math.min(2.5, minDim / Math.max(minRaw, 1));
-      if (maxRaw * scale > maxDim) {
-        scale = maxDim / maxRaw;
-      }
-    }
-
-    const targetW = Math.max(160, Math.round(rawW * scale));
-    const targetH = Math.max(100, Math.round(rawH * scale));
-
-    let offscreen: HTMLCanvasElement;
-    if (typeof document !== 'undefined') {
-      offscreen = document.createElement('canvas');
-      offscreen.width = targetW;
-      offscreen.height = targetH;
-    } else {
-      offscreen = new (globalThis as any).OffscreenCanvas(targetW, targetH);
-    }
-
-    const offCtx = offscreen.getContext('2d');
-    if (!offCtx) return null;
-
-    // BẮT BUỘC 1: Nền TRẮNG (#FFFFFF) tuyệt đối 100%
-    offCtx.fillStyle = '#FFFFFF';
-    offCtx.fillRect(0, 0, targetW, targetH);
-
-    // BẮT BUỘC 2: Vẽ nét mực ĐEN (#000000) đậm rõ, đầu tròn, kể cả chữ viết xấu/vội vẫn rất sắc nét
-    offCtx.save();
-    offCtx.scale(scale, scale);
-    offCtx.translate(-minX + pad, -minY + pad);
-    offCtx.lineCap = 'round';
-    offCtx.lineJoin = 'round';
-    offCtx.strokeStyle = '#000000';
-    offCtx.fillStyle = '#000000';
-    offCtx.lineWidth = Math.max(3.8, 5.0 / Math.max(0.6, scale)); // Nét mực đậm đà tỷ lệ chuẩn giúp AI nhận diện cực kỳ chính xác
-
-    for (const segment of strokeSegments) {
-      if (segment.length === 0) continue;
-      // Kiểm tra nếu là nét chấm đơn lẻ hoặc dấu nặng (khoảng cách giữa các điểm cực nhỏ)
-      const spanX = Math.max(...segment.map((p) => p.x)) - Math.min(...segment.map((p) => p.x));
-      const spanY = Math.max(...segment.map((p) => p.y)) - Math.min(...segment.map((p) => p.y));
-      const isTinyDot = segment.length <= 4 && spanX <= 6 && spanY <= 6;
-
-      if (segment.length === 1 || isTinyDot) {
-        // Nét chấm đơn lẻ (dấu chấm chữ i/j, dấu nặng, dấu chấm câu)
-        offCtx.beginPath();
-        offCtx.arc(segment[0].x, segment[0].y, 5.0, 0, Math.PI * 2);
-        offCtx.fill();
-      } else if (segment.length === 2) {
-        // Nét gạch cực ngắn (dấu sắc, dấu huyền, dấu mũ)
-        offCtx.beginPath();
-        offCtx.arc(segment[0].x, segment[0].y, 3.6, 0, Math.PI * 2);
-        offCtx.arc(segment[1].x, segment[1].y, 3.6, 0, Math.PI * 2);
-        offCtx.fill();
-
-        offCtx.beginPath();
-        offCtx.moveTo(segment[0].x, segment[0].y);
-        offCtx.lineTo(segment[1].x, segment[1].y);
-        offCtx.stroke();
-      } else if (segment.length > 2) {
-        offCtx.beginPath();
-        offCtx.moveTo(segment[0].x, segment[0].y);
-        for (let i = 1; i < segment.length - 1; i++) {
-          const xc = (segment[i].x + segment[i + 1].x) / 2;
-          const yc = (segment[i].y + segment[i + 1].y) / 2;
-          offCtx.quadraticCurveTo(segment[i].x, segment[i].y, xc, yc);
-        }
-        const last = segment[segment.length - 1];
-        const prev = segment[segment.length - 2];
-        offCtx.quadraticCurveTo(prev.x, prev.y, last.x, last.y);
-        offCtx.stroke();
-      }
-    }
-    offCtx.restore();
-
-    // =========================================================================
-    // BẮT BUỘC 4: Cuối cùng mới trích xuất canvas.toDataURL() để gửi cho API
-    // Sử dụng PNG để giữ nguyên độ sắc nét nhị phân (đen - trắng tuyệt đối)
-    // =========================================================================
-    const dataUrl = offscreen.toDataURL('image/png');
+    const pad = Math.max(32, padding);
+    const rendered = renderHighContrastHandwritingPng(
+      strokeSegments,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      pad
+    );
+    if (!rendered) return null;
 
     return {
-      dataUrl,
+      dataUrl: rendered.dataUrl,
       bounds: {
         minX: minX - pad / 2,
         minY: minY - pad / 2,
@@ -722,63 +642,26 @@ export function recognizeGeometricShape(points: StrokePoint[]): {
 }
 
 /**
- * Call server AI / OCR to recognize Vietnamese handwriting with 16s timeout protection
- * Seamlessly falls back to client-side direct Gemini API if server endpoint is unavailable (e.g. Vercel deployment)
+ * Recognize messy Vietnamese handwriting through unified server OCR (returns text + optional error detail)
+ */
+export async function recognizeVietnameseHandwritingDetailed(
+  imageDataUrl: string,
+  contextHint = 'bài giảng lớp học, công thức toán học'
+): Promise<HandwritingOcrResponse> {
+  return await callServerHandwritingOCR(imageDataUrl, {
+    contextHint,
+    quality: 'accurate',
+    timeoutMs: 22000,
+  });
+}
+
+/**
+ * Call server AI / OCR to recognize Vietnamese handwriting with deduplication & timeout protection
  */
 export async function recognizeVietnameseHandwriting(
   imageDataUrl: string,
   contextHint = 'bài giảng lớp học, công thức toán học'
 ): Promise<string> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000); // 15s timeout allowing server candidate failover
-
-  try {
-    const base64Data = imageDataUrl.replace(/^data:image\/\w+;base64,/, '');
-    const mimeMatch = imageDataUrl.match(/^data:(image\/\w+);base64,/);
-    const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-
-    const response = await fetch('/api/ai/recognize-handwriting', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        imageBase64: base64Data,
-        mimeType,
-        context: contextHint,
-      }),
-    });
-
-    clearTimeout(timeoutId);
-
-    // If server responded with JSON
-    if (response.ok) {
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = await response.json();
-        if (data.success && data.text) {
-          let cleaned = (data.text || '').trim();
-          cleaned = cleaned.replace(/^(ảnh|hình|image|picture)\s*\d*\s*[:\-–—]\s*/i, '');
-          cleaned = cleaned.replace(/^trong\s+(ảnh|hình|bức ảnh)\s*\d*\s*(là|hiển thị|chứa)?\s*[:\-–—]?\s*/i, '');
-          if (cleaned.toLowerCase().trim() === 'ảnh 1' || cleaned.toLowerCase().trim() === 'hình 1') {
-            cleaned = '1';
-          }
-          return cleaned.trim();
-        }
-      }
-    }
-
-    // If server returned non-OK or non-JSON (e.g. static Vercel host), fall back only if direct client key is set
-    return await directRecognizeHandwriting(imageDataUrl, contextHint);
-  } catch (err: any) {
-    clearTimeout(timeoutId);
-    console.info('[AI Client Fallback] Server API error, attempting direct Gemini in browser...', err?.message || err);
-    try {
-      return await directRecognizeHandwriting(imageDataUrl, contextHint);
-    } catch (directErr) {
-      console.warn('Direct Gemini recognition also failed:', directErr);
-      return '';
-    }
-  }
+  const res = await recognizeVietnameseHandwritingDetailed(imageDataUrl, contextHint);
+  return res.text;
 }
