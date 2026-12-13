@@ -29,6 +29,7 @@ import {
   Plus,
   Minus,
   AlertCircle,
+  ArrowLeft,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { ClassRoom, ClassStudent } from '../types';
@@ -39,6 +40,8 @@ import {
   VOICE_TONE_PRESETS,
   VoiceTonePreset,
 } from '../utils/aiSpeechService';
+import { ChristmasTreeStudentGame } from './ChristmasTreeStudentGame';
+import { RubikCubeStudentGame } from './RubikCubeStudentGame';
 
 interface RandomStudentPickerModalProps {
   isOpen: boolean;
@@ -53,6 +56,8 @@ interface RandomStudentPickerModalProps {
 export type GameType =
   | 'wheel'
   | 'mystery_box'
+  | 'christmas_tree'
+  | 'rubik_cube'
   | 'space_rocket'
   | 'laser_battle'
   | 'time_bomb'
@@ -101,6 +106,88 @@ const SAMPLE_STUDENTS: ClassStudent[] = [
   { id: 'sample_18', code: 'HS18', name: 'Võ Minh Quân', bonusPoints: 0, isCalled: false },
 ];
 
+const GAME_TABS: {
+  id: GameType;
+  icon: string;
+  label: string;
+  subtitle: string;
+  gradient: string;
+  badge?: string;
+}[] = [
+  {
+    id: 'wheel',
+    icon: '🎡',
+    label: '1. Vòng Quay',
+    subtitle: 'Quay bánh xe may mắn gọi tên từng em hoặc theo nhóm',
+    gradient: 'from-amber-500 to-orange-600',
+  },
+  {
+    id: 'mystery_box',
+    icon: '🎁',
+    label: '2. Hộp Quà',
+    subtitle: 'Mở 6 hộp quà bí mật rực rỡ để tìm chủ nhân may mắn',
+    gradient: 'from-rose-500 to-pink-600',
+  },
+  {
+    id: 'christmas_tree',
+    icon: '🎄',
+    label: '3. Cây Thông Noel',
+    subtitle: 'Cây thông 3D xoay 360°, tuyết rơi, pháo hoa & nhạc Noel',
+    gradient: 'from-emerald-600 to-teal-700',
+    badge: '3D HOT',
+  },
+  {
+    id: 'rubik_cube',
+    icon: '🧊',
+    label: '4. Xoay Rubik',
+    subtitle: 'Khối Rubik 3×3 gắn tên cả lớp xoay chốt ô may mắn',
+    gradient: 'from-blue-600 to-indigo-700',
+    badge: '3D HOT',
+  },
+  {
+    id: 'time_bomb',
+    icon: '💣',
+    label: '5. Truyền Bom',
+    subtitle: 'Chuyền bom đếm ngược kịch tính xem dừng ở tay ai',
+    gradient: 'from-red-600 to-rose-700',
+  },
+  {
+    id: 'olympia_climb',
+    icon: '🎰',
+    label: '6. Xổ Số Jackpot (6s)',
+    subtitle: 'Máy quay 3 cột chạy tên liên tục chốt hạ sau 6 giây',
+    gradient: 'from-yellow-500 to-amber-600',
+  },
+  {
+    id: 'penalty_kick',
+    icon: '⚽',
+    label: '7. Sút Penalty',
+    subtitle: 'Chọn 4 góc cầu môn tung cú sút sấm sét gọi tên học sinh',
+    gradient: 'from-green-600 to-emerald-700',
+  },
+  {
+    id: 'claw_machine',
+    icon: '🕹️',
+    label: '8. Gắp Thú',
+    subtitle: 'Điều khiển cần cẩu Arcade gắp phần thưởng chứa tên',
+    gradient: 'from-violet-600 to-purple-700',
+  },
+  {
+    id: 'super_darts',
+    icon: '🎯',
+    label: '9. Phi Tiêu',
+    subtitle: 'Phóng phi tiêu thẳng hồng tâm 100 điểm chọn người chơi',
+    gradient: 'from-rose-600 to-red-700',
+  },
+  {
+    id: 'cosmic_warp',
+    icon: '🌌',
+    label: '10. Chiến Hạm',
+    subtitle: 'Nhảy không gian tốc độ ánh sáng chọn thuyền trưởng',
+    gradient: 'from-cyan-600 to-sky-700',
+  },
+];
+
 export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> = ({
   isOpen,
   onClose,
@@ -110,7 +197,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
   onAddBonusPoint,
   onSetOralScore,
 }) => {
-  const [activeGame, setActiveGame] = useState<GameType>('wheel');
+  const [activeGame, setActiveGame] = useState<GameType | null>(null);
   const [mode, setMode] = useState<'single' | 'group'>('single');
   const [groupSize, setGroupSize] = useState<number>(3);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -323,12 +410,27 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        handleClose();
+        if (selectedStudent || selectedGroup.length > 0) {
+          stopAllSpeech();
+          setSelectedStudent(null);
+          setSelectedGroup([]);
+        } else if (activeGame !== null) {
+          stopAllSpeech();
+          setActiveGame(null);
+        } else {
+          handleClose();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, handleClose]);
+  }, [isOpen, activeGame, selectedStudent, selectedGroup.length, handleClose]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveGame(null);
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -977,42 +1079,61 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
 
   if (!isOpen) return null;
 
-  // Render Result Card
-  const renderResultCard = () => {
+  // Render Result Card (floating overlay when floating=true in fullscreen games)
+  const renderResultCard = (floating = false) => {
     if (!selectedStudent && selectedGroup.length === 0) return null;
 
     return (
-      <div className="mt-6 p-5 md:p-6 rounded-3xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-2xl animate-in fade-in zoom-in-95 duration-200 border border-white/20">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-5">
+      <div
+        className={`relative p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-[0_20px_50px_rgba(0,0,0,0.45)] animate-in fade-in zoom-in-95 duration-200 border-2 border-white/35 ${
+          floating ? 'mt-0' : 'mt-6 w-full max-w-4xl mx-auto'
+        }`}
+      >
+        {/* Dismiss winner overlay button */}
+        <button
+          type="button"
+          onClick={() => {
+            stopAllSpeech();
+            setSelectedStudent(null);
+            setSelectedGroup([]);
+          }}
+          className="absolute -top-2.5 -right-2.5 w-8 h-8 rounded-full bg-slate-950 hover:bg-rose-600 text-white border-2 border-white shadow-lg flex items-center justify-center cursor-pointer transition-all active:scale-95 z-10"
+          title="Đóng bảng kết quả để tiếp tục trò chơi"
+          aria-label="Đóng bảng kết quả"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
           {/* Student Info Card */}
-          <div className="flex items-center gap-4 text-left">
-            <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center text-3xl md:text-4xl shadow-inner shrink-0 border border-white/30">
+          <div className="flex items-center gap-3.5 text-left">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/20 flex items-center justify-center text-2xl sm:text-3xl shadow-inner shrink-0 border border-white/30">
               {mode === 'single' ? '👑' : '👥'}
             </div>
             <div>
-              <div className="text-xs font-black uppercase tracking-widest text-amber-200 flex items-center gap-1.5">
+              <div className="text-[11px] font-black uppercase tracking-widest text-amber-100 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{mode === 'single' ? 'HỌC SINH ĐƯỢC CHỌN TRẢ LỜI' : 'NHÓM HỌC SINH ĐƯỢC CHỌN'}</span>
               </div>
               {mode === 'single' && selectedStudent ? (
                 <>
-                  <div className="text-2xl md:text-3xl font-black text-white drop-shadow-sm flex items-center gap-2.5 flex-wrap">
+                  <div className="text-xl sm:text-3xl font-black text-white drop-shadow-sm flex items-center gap-2.5 flex-wrap">
                     <span>{selectedStudent.name}</span>
                     {selectedStudent.code && (
-                      <span className="text-xs px-2 py-0.5 rounded-lg bg-black/25 font-mono text-amber-100 font-bold border border-white/10">
+                      <span className="text-xs px-2 py-0.5 rounded-lg bg-black/30 font-mono text-amber-100 font-bold border border-white/15">
                         {selectedStudent.code}
                       </span>
                     )}
                   </div>
                   {/* Current points status */}
                   <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-white/20 backdrop-blur-md text-amber-100 flex items-center gap-1">
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-black/25 text-amber-100 flex items-center gap-1">
                       <span>Thi đua:</span>
                       <strong className="text-white font-black">
                         {(selectedStudent.bonusPoints || 0) > 0 ? `+${selectedStudent.bonusPoints}` : (selectedStudent.bonusPoints || 0)} đ
                       </strong>
                     </span>
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-white/20 backdrop-blur-md text-amber-100 flex items-center gap-1">
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-black/25 text-amber-100 flex items-center gap-1">
                       <span>Điểm miệng:</span>
                       <strong className="text-white font-black">
                         {selectedStudent.oralScore !== undefined && selectedStudent.oralScore !== null
@@ -1038,9 +1159,9 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                 </>
               ) : (
                 <div className="flex flex-col gap-1.5 mt-1">
-                  <div className="text-base md:text-lg font-bold text-white flex flex-wrap gap-2">
+                  <div className="text-sm sm:text-base font-bold text-white flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
                     {selectedGroup.map((s, idx) => (
-                      <span key={s.id} className="px-3 py-1 rounded-xl bg-white/20 backdrop-blur-md text-xs md:text-sm font-black border border-white/20">
+                      <span key={s.id} className="px-2.5 py-1 rounded-xl bg-black/25 text-xs sm:text-sm font-black border border-white/20">
                         {idx + 1}. {s.name}
                       </span>
                     ))}
@@ -1066,7 +1187,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
 
           {/* Scoring Controls: Trừ Điểm & Khen Thưởng */}
           {mode === 'single' && selectedStudent && (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-black/25 p-3 rounded-2xl border border-white/20 backdrop-blur-md">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-slate-950/55 p-3 rounded-2xl border border-white/25">
               {/* PHẦN TRỪ ĐIỂM (-1, -2, 0 đ) */}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[11px] font-black uppercase tracking-wider text-rose-200 flex items-center gap-1">
@@ -1137,7 +1258,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
 
           {/* Group Mode Scoring Controls */}
           {mode === 'group' && selectedGroup.length > 0 && (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-black/25 p-3 rounded-2xl border border-white/20 backdrop-blur-md">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-slate-950/55 p-3 rounded-2xl border border-white/25">
               <div className="flex flex-col gap-1.5">
                 <span className="text-[10px] font-black uppercase tracking-wider text-rose-200">Trừ cả nhóm:</span>
                 <div className="flex items-center gap-1.5">
@@ -1199,32 +1320,317 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
     );
   };
 
+  const activeGameMeta = activeGame
+    ? GAME_TABS.find(
+        (t) =>
+          t.id === activeGame ||
+          (activeGame === 'space_rocket' && t.id === 'christmas_tree') ||
+          ((activeGame === 'laser_battle' || activeGame === 'magic_cards') && t.id === 'rubik_cube') ||
+          (activeGame === 'golden_egg' && t.id === 'time_bomb') ||
+          (activeGame === 'treasure_chest' && t.id === 'olympia_climb') ||
+          (activeGame === 'sprint_race' && t.id === 'penalty_kick') ||
+          (activeGame === 'ocean_fishing' && t.id === 'claw_machine') ||
+          (activeGame === 'archery_target' && t.id === 'super_darts') ||
+          (activeGame === 'swimming_race' && t.id === 'cosmic_warp')
+      )
+    : null;
+
+  const isThreeDGame =
+    activeGame === 'christmas_tree' ||
+    activeGame === 'space_rocket' ||
+    activeGame === 'rubik_cube' ||
+    activeGame === 'laser_battle' ||
+    activeGame === 'magic_cards';
+
   const modalContent = (
     <div className="fixed inset-0 z-[10050] bg-white flex flex-col select-none animate-in fade-in duration-200 pb-safe overflow-hidden">
-      <div className="w-full h-full flex flex-col bg-white overflow-hidden">
-        {/* Header Bar */}
-        <div className="flex items-start sm:items-center justify-between px-3.5 py-3 sm:px-6 sm:py-3.5 gap-2.5 border-b border-slate-200 bg-slate-50/95 shrink-0">
-          <div className="flex-1 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-white shadow-md shadow-orange-500/20 shrink-0">
-                <Dices className="w-5 h-5" />
+      <div className="w-full h-full flex flex-col overflow-hidden">
+        {activeGame === null ? (
+          <>
+            {/* HUB MODE: Header Bar */}
+            <div className="flex items-start sm:items-center justify-between px-3.5 py-3 sm:px-6 sm:py-3.5 gap-2.5 border-b border-slate-200 bg-slate-50/95 shrink-0">
+              <div className="flex-1 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-white shadow-md shadow-orange-500/20 shrink-0">
+                    <Dices className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-lg font-black text-slate-900 truncate">
+                      VÒNG QUAY &amp; GỌI HỌC SINH
+                    </h2>
+                    <p className="text-xs text-slate-500 font-medium hidden sm:block truncate">
+                      Chọn 1 trong 10 trò chơi bên dưới để mở toàn màn hình sống động cho lớp học
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+                  {/* Classroom Selector */}
+                  {allClasses && allClasses.length > 0 && (
+                    <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200/90 rounded-xl px-2.5 py-1 min-h-[38px] text-blue-900 shadow-2xs max-w-full">
+                      <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      <span className="text-xs font-black text-blue-800 hidden sm:inline shrink-0">Lớp:</span>
+                      <select
+                        value={classroom?.id}
+                        onChange={(e) => {
+                          const found = allClasses.find((c) => c.id === e.target.value);
+                          if (found && onSelectClassroom) {
+                            onSelectClassroom(found);
+                            setSelectedStudent(null);
+                            setSelectedGroup([]);
+                          }
+                        }}
+                        className="text-xs font-black text-blue-950 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400 cursor-pointer max-w-[160px] sm:max-w-[200px] truncate"
+                        title="Chọn đúng lớp học cần gọi tên học sinh tham gia trò chơi"
+                      >
+                        {allClasses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.students?.length || 0} HS)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* AI Voice Preset Selector */}
+                  <select
+                    value={selectedVoice.id}
+                    onChange={(e) => {
+                      const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
+                      if (found) setSelectedVoice(found);
+                    }}
+                    className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer max-w-[190px] sm:max-w-[230px] truncate"
+                    title="Chọn phong cách giọng đọc AI"
+                  >
+                    {VOICE_TONE_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* AI Voice Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVoiceEnabled((prev) => {
+                        const next = !prev;
+                        if (!next) stopAllSpeech();
+                        return next;
+                      });
+                    }}
+                    className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      voiceEnabled
+                        ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
+                        : 'bg-slate-100 text-slate-400 border border-slate-200'
+                    }`}
+                    title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
+                  >
+                    <Volume2 className={`w-4 h-4 shrink-0 ${voiceEnabled ? 'text-rose-600' : 'text-slate-400'}`} />
+                    <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
+                    <span className="md:hidden">AI</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((prev) => !prev)}
+                    className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:bg-slate-200/60 transition-all cursor-pointer flex items-center justify-center shrink-0"
+                    title={soundEnabled ? 'Tắt hiệu ứng âm thanh' : 'Bật hiệu ứng âm thanh'}
+                  >
+                    {soundEnabled ? <Volume2 className="w-5 h-5 text-indigo-600" /> : <VolumeX className="w-5 h-5 text-slate-400" />}
+                  </button>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h2 className="text-sm sm:text-lg font-black text-slate-900 truncate">
-                  VÒNG QUAY &amp; GỌI HỌC SINH
-                </h2>
-                <p className="text-xs text-slate-500 font-medium hidden sm:block truncate">
-                  10 trò chơi ngẫu nhiên sinh động cho lớp học &amp; màn hình Tivi 75 inch
-                </p>
+
+              {/* Pinned Top-Right Close Button */}
+              <button
+                type="button"
+                onClick={handleClose}
+                className="shrink-0 min-w-[40px] min-h-[40px] px-2.5 py-2 rounded-xl bg-slate-200/80 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-300 hover:border-rose-600 shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 font-bold text-xs active:scale-95"
+                aria-label="Đóng"
+                title="Đóng cửa sổ (Esc)"
+              >
+                <X className="w-5 h-5 shrink-0" />
+                <span className="hidden xl:inline">Đóng</span>
+              </button>
+            </div>
+
+            {/* Sub-controls bar: Calling Options 1, 2, 3, 4, 5... Tất Cả Các Em */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 bg-slate-50 border-b border-slate-200 shrink-0 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-700">Lớp: {classroom?.name || 'Mặc định'}</span>
+                <span className="text-slate-300">|</span>
+                <span className="font-medium text-slate-500">{validStudents.length} học sinh</span>
+              </div>
+
+              {/* Caller Options: 1, 2, 3, 4, 5, Custom (+/-), Tất Cả Các Em */}
+              <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-xs">
+                <span className="text-[10px] font-black uppercase text-indigo-700 px-1.5">Gọi:</span>
+                {[1, 2, 3, 4, 5].map((count) => {
+                  const isActive = (count === 1 && mode === 'single') || (mode === 'group' && groupSize === count);
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => {
+                        if (count === 1) {
+                          setMode('single');
+                          setGroupSize(1);
+                        } else {
+                          setMode('group');
+                          setGroupSize(count);
+                        }
+                        setSelectedStudent(null);
+                        setSelectedGroup([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      }`}
+                    >
+                      {count} Em
+                    </button>
+                  );
+                })}
+
+                {/* Custom counter (+ / -) */}
+                <div className="flex items-center gap-1 border-l border-slate-200 pl-1.5 ml-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('group');
+                      setGroupSize((prev) => Math.max(1, prev - 1));
+                      setSelectedStudent(null);
+                      setSelectedGroup([]);
+                    }}
+                    className="w-5 h-5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
+                    title="Giảm số học sinh gọi"
+                  >
+                    -
+                  </button>
+                  <span className="font-mono text-xs font-bold text-indigo-700 min-w-5 text-center">
+                    {mode === 'single' ? 1 : groupSize}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('group');
+                      setGroupSize((prev) => Math.min(validStudents.length, prev + 1));
+                      setSelectedStudent(null);
+                      setSelectedGroup([]);
+                    }}
+                    className="w-5 h-5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
+                    title="Tăng số học sinh gọi"
+                  >
+                    +
+                  </button>
+                </div>
+
+                {/* Tất Cả Các Em Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('group');
+                    setGroupSize(validStudents.length);
+                    setSelectedStudent(null);
+                    setSelectedGroup([]);
+                  }}
+                  className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ml-1 ${
+                    mode === 'group' && groupSize >= validStudents.length
+                      ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs'
+                      : 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                  }`}
+                  title="Gọi ngẫu nhiên tất cả học sinh cả lớp"
+                >
+                  Tất Cả ({validStudents.length} Em)
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-              {/* Classroom Selector */}
-              {allClasses && allClasses.length > 0 && (
-                <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200/90 rounded-xl px-2.5 py-1 min-h-[38px] text-blue-900 shadow-2xs max-w-full">
-                  <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span className="text-xs font-black text-blue-800 hidden sm:inline shrink-0">Lớp:</span>
+            {/* 10-GAME FULL-GRID SELECTOR HUB */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 bg-gradient-to-br from-slate-50 via-blue-50/40 to-amber-50/30">
+              <div className="max-w-7xl mx-auto h-full flex flex-col justify-center">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-5">
+                  {GAME_TABS.map((game) => (
+                    <button
+                      key={game.id}
+                      type="button"
+                      onClick={() => {
+                        unlockWebAudio();
+                        setActiveGame(game.id);
+                        setSelectedStudent(null);
+                        setSelectedGroup([]);
+                      }}
+                      className="group relative flex flex-col justify-between text-left rounded-3xl bg-white border-2 border-slate-200/90 hover:border-indigo-400 p-4 sm:p-5 shadow-sm hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] transition-all cursor-pointer overflow-hidden min-h-[170px] sm:min-h-[195px]"
+                    >
+                      {game.badge && (
+                        <span className="absolute top-3 right-3 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 text-white text-[10px] font-black tracking-wider shadow-xs">
+                          {game.badge}
+                        </span>
+                      )}
+
+                      <div className="space-y-3">
+                        <div
+                          className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br ${game.gradient} flex items-center justify-center text-3xl sm:text-4xl shadow-md group-hover:scale-110 transition-transform`}
+                        >
+                          <span>{game.icon}</span>
+                        </div>
+                        <div>
+                          <h3 className="text-sm sm:text-base font-black text-slate-900 group-hover:text-indigo-700 transition-colors">
+                            {game.label}
+                          </h3>
+                          <p className="text-xs text-slate-500 font-medium mt-1 line-clamp-2 leading-relaxed">
+                            {game.subtitle}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-black text-indigo-600 group-hover:text-indigo-700">
+                        <span>Mở toàn màn hình</span>
+                        <span className="group-hover:translate-x-1 transition-transform">→</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* FULL-SCREEN ACTIVE GAME MODE: Slim Single-Line Top Bar */}
+            <div className="h-12 px-2.5 sm:px-4 bg-slate-950 text-white border-b border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30">
+              {/* Left: Back to 10 Games + Active Game Name */}
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopAllSpeech();
+                    setActiveGame(null);
+                    setSelectedStudent(null);
+                    setSelectedGroup([]);
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-indigo-600 text-white border border-slate-700 hover:border-indigo-500 font-black text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition-all active:scale-95"
+                  title="Quay lại danh sách 10 trò chơi (Esc)"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Chọn game khác</span>
+                  <span className="sm:hidden">Menu</span>
+                </button>
+
+                {activeGameMeta && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-base sm:text-lg shrink-0">{activeGameMeta.icon}</span>
+                    <span className="font-black text-xs sm:text-sm text-amber-200 truncate">
+                      {activeGameMeta.label}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Right: Compact Class + Call Count + Voice/Sound + Pinned X Close */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {allClasses && allClasses.length > 0 && (
                   <select
                     value={classroom?.id}
                     onChange={(e) => {
@@ -1235,354 +1641,217 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                         setSelectedGroup([]);
                       }
                     }}
-                    className="text-xs font-black text-blue-950 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400 cursor-pointer max-w-[160px] sm:max-w-[200px] truncate"
-                    title="Chọn đúng lớp học cần gọi tên học sinh tham gia trò chơi"
+                    className="text-[11px] sm:text-xs font-bold text-amber-100 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 focus:outline-none cursor-pointer max-w-[115px] sm:max-w-[165px] truncate"
+                    title="Đổi lớp học"
                   >
                     {allClasses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.students?.length || 0} HS)
+                      <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                        {c.name} ({c.students?.length || 0})
                       </option>
                     ))}
                   </select>
-                </div>
-              )}
+                )}
 
-              {/* AI Voice Preset Selector */}
-              <select
-                value={selectedVoice.id}
-                onChange={(e) => {
-                  const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
-                  if (found) setSelectedVoice(found);
-                }}
-                className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer max-w-[190px] sm:max-w-[230px] truncate"
-                title="Chọn phong cách giọng đọc AI"
-              >
-                {VOICE_TONE_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-
-              {/* AI Voice Toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  setVoiceEnabled((prev) => {
-                    const next = !prev;
-                    if (!next) stopAllSpeech();
-                    return next;
-                  });
-                }}
-                className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  voiceEnabled
-                    ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
-                    : 'bg-slate-100 text-slate-400 border border-slate-200'
-                }`}
-                title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
-              >
-                <Volume2 className={`w-4 h-4 shrink-0 ${voiceEnabled ? 'text-rose-600' : 'text-slate-400'}`} />
-                <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
-                <span className="md:hidden">AI</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSoundEnabled((prev) => !prev)}
-                className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:bg-slate-200/60 transition-all cursor-pointer flex items-center justify-center shrink-0"
-                title={soundEnabled ? 'Tắt hiệu ứng âm thanh' : 'Bật hiệu ứng âm thanh'}
-              >
-                {soundEnabled ? <Volume2 className="w-5 h-5 text-indigo-600" /> : <VolumeX className="w-5 h-5 text-slate-400" />}
-              </button>
-            </div>
-          </div>
-
-          {/* Pinned Top-Right Close Button */}
-          <button
-            type="button"
-            onClick={handleClose}
-            className="shrink-0 min-w-[40px] min-h-[40px] px-2.5 py-2 rounded-xl bg-slate-200/80 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-300 hover:border-rose-600 shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 font-bold text-xs active:scale-95"
-            aria-label="Đóng"
-            title="Đóng cửa sổ (Esc)"
-          >
-            <X className="w-5 h-5 shrink-0" />
-            <span className="hidden xl:inline">Đóng</span>
-          </button>
-        </div>
-
-        {/* 10 Games Selection Tabs Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 p-2 bg-slate-100 border-b border-slate-200 shrink-0">
-          {[
-            { id: 'wheel' as GameType, icon: '🎡', label: '1. Vòng Quay' },
-            { id: 'mystery_box' as GameType, icon: '🎁', label: '2. Hộp Quà' },
-            { id: 'space_rocket' as GameType, icon: '🚀', label: '3. Tên Lửa' },
-            { id: 'laser_battle' as GameType, icon: '⚡', label: '4. Đấu Trường' },
-            { id: 'time_bomb' as GameType, icon: '💣', label: '5. Truyền Bom' },
-            { id: 'olympia_climb' as GameType, icon: '🎰', label: '6. Xổ Số Jackpot (6s)' },
-            { id: 'penalty_kick' as GameType, icon: '⚽', label: '7. Sút Penalty' },
-            { id: 'claw_machine' as GameType, icon: '🕹️', label: '8. Gắp Thú' },
-            { id: 'super_darts' as GameType, icon: '🎯', label: '9. Phi Tiêu' },
-            { id: 'cosmic_warp' as GameType, icon: '🌌', label: '10. Chiến Hạm' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => {
-                setActiveGame(tab.id);
-                setSelectedStudent(null);
-                setSelectedGroup([]);
-              }}
-              className={`px-3 py-2 rounded-xl font-black text-xs flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
-                activeGame === tab.id
-                  ? 'bg-white text-indigo-700 shadow-sm border border-slate-200 scale-[1.03]'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
-              }`}
-            >
-              <span>{tab.icon}</span>
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Sub-controls bar: Calling Options 1, 2, 3, 4, 5... Tất Cả Các Em */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 bg-slate-50 border-b border-slate-200 shrink-0 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-slate-700">Lớp: {classroom?.name || 'Mặc định'}</span>
-            <span className="text-slate-300">|</span>
-            <span className="font-medium text-slate-500">{validStudents.length} học sinh</span>
-          </div>
-
-          {/* Caller Options: 1, 2, 3, 4, 5, Custom (+/-), Tất Cả Các Em */}
-          <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-xs">
-            <span className="text-[10px] font-black uppercase text-indigo-700 px-1.5">Gọi:</span>
-            {[1, 2, 3, 4, 5].map((count) => {
-              const isActive = (count === 1 && mode === 'single') || (mode === 'group' && groupSize === count);
-              return (
-                <button
-                  key={count}
-                  type="button"
-                  onClick={() => {
-                    if (count === 1) {
+                <select
+                  value={mode === 'single' ? '1' : groupSize >= validStudents.length ? 'all' : String(groupSize)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '1') {
                       setMode('single');
                       setGroupSize(1);
+                    } else if (val === 'all') {
+                      setMode('group');
+                      setGroupSize(validStudents.length);
                     } else {
                       setMode('group');
-                      setGroupSize(count);
+                      setGroupSize(Number(val));
                     }
                     setSelectedStudent(null);
                     setSelectedGroup([]);
                   }}
-                  className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  className="text-[11px] sm:text-xs font-black text-indigo-200 bg-slate-900 border border-indigo-500/40 rounded-lg px-2 py-1 focus:outline-none cursor-pointer"
+                  title="Chọn số lượng học sinh gọi mỗi lượt"
+                >
+                  <option value="1" className="bg-slate-900">Gọi: 1 Em</option>
+                  <option value="2" className="bg-slate-900">Gọi: 2 Em</option>
+                  <option value="3" className="bg-slate-900">Gọi: 3 Em</option>
+                  <option value="4" className="bg-slate-900">Gọi: 4 Em</option>
+                  <option value="5" className="bg-slate-900">Gọi: 5 Em</option>
+                  <option value="all" className="bg-slate-900">Tất cả ({validStudents.length})</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoiceEnabled((prev) => {
+                      const next = !prev;
+                      if (!next) stopAllSpeech();
+                      return next;
+                    });
+                  }}
+                  className={`hidden sm:flex px-2 py-1 rounded-lg text-[11px] font-black items-center gap-1 cursor-pointer border transition-all ${
+                    voiceEnabled
+                      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
                   }`}
+                  title={voiceEnabled ? 'Giọng đọc AI: BẬT' : 'Giọng đọc AI: TẮT'}
                 >
-                  {count} Em
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>AI</span>
                 </button>
-              );
-            })}
 
-            {/* Custom counter (+ / -) */}
-            <div className="flex items-center gap-1 border-l border-slate-200 pl-1.5 ml-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('group');
-                  setGroupSize((prev) => Math.max(1, prev - 1));
-                  setSelectedStudent(null);
-                  setSelectedGroup([]);
-                }}
-                className="w-5 h-5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
-                title="Giảm số học sinh gọi"
-              >
-                -
-              </button>
-              <span className="font-mono text-xs font-bold text-indigo-700 min-w-5 text-center">
-                {mode === 'single' ? 1 : groupSize}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('group');
-                  setGroupSize((prev) => Math.min(validStudents.length, prev + 1));
-                  setSelectedStudent(null);
-                  setSelectedGroup([]);
-                }}
-                className="w-5 h-5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
-                title="Tăng số học sinh gọi"
-              >
-                +
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((prev) => !prev)}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer flex items-center justify-center"
+                  title={soundEnabled ? 'Tắt âm thanh' : 'Bật âm thanh'}
+                >
+                  {soundEnabled ? <Volume2 className="w-4 h-4 text-amber-300" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+                </button>
+
+                {/* Pinned Top-Right Close Button */}
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="min-w-[36px] h-8 px-2.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400/50 shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1 font-black text-xs active:scale-95"
+                  aria-label="Đóng"
+                  title="Đóng cửa sổ"
+                >
+                  <X className="w-4 h-4 shrink-0" />
+                  <span className="hidden md:inline">Đóng</span>
+                </button>
+              </div>
             </div>
 
-            {/* Tất Cả Các Em Button */}
-            <button
-              type="button"
-              onClick={() => {
-                setMode('group');
-                setGroupSize(validStudents.length);
-                setSelectedStudent(null);
-                setSelectedGroup([]);
-              }}
-              className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ml-1 ${
-                mode === 'group' && groupSize >= validStudents.length
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs'
-                  : 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+            {/* FULL-SCREEN GAME STAGE CONTAINER */}
+            <div
+              className={`flex-1 min-h-0 relative flex flex-col ${
+                isThreeDGame ? 'overflow-hidden bg-[#020617]' : 'overflow-y-auto p-4 sm:p-6 bg-slate-50 justify-center items-center'
               }`}
-              title="Gọi ngẫu nhiên tất cả học sinh cả lớp"
             >
-              Tất Cả ({validStudents.length} Em)
-            </button>
-          </div>
-        </div>
-
-        {/* Main Content Area */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
-          {/* 1. WHEEL OF NAMES */}
-          {activeGame === 'wheel' && (
-            <div className="flex flex-col items-center justify-center space-y-4">
-              <div className="relative flex items-center justify-center">
-                <canvas
-                  ref={canvasRef}
-                  width={380}
-                  height={380}
-                  className="rounded-full shadow-2xl bg-white border-4 border-amber-300"
-                />
-              </div>
-              <button
-                onClick={handleSpinWheel}
-                disabled={isSpinning}
-                className="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-black text-base shadow-lg shadow-orange-500/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
-              >
-                <RotateCw className={`w-5 h-5 ${isSpinning ? 'animate-spin' : ''}`} />
-                <span>{isSpinning ? 'ĐANG QUAY VÒNG...' : 'QUAY THƯỞNG NGAY'}</span>
-              </button>
-            </div>
-          )}
-
-          {/* 2. MYSTERY BOXES */}
-          {activeGame === 'mystery_box' && (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  onClick={handleShuffleBoxes}
-                  disabled={isShufflingBoxes}
-                  className="px-3.5 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-xs flex items-center gap-1.5 hover:bg-indigo-100 transition-all cursor-pointer"
-                >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  <span>Xáo lại 6 hộp quà</span>
-                </button>
-              </div>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-                {boxes.map((box) => (
+              {/* 1. WHEEL OF NAMES */}
+              {activeGame === 'wheel' && (
+                <div className="flex flex-col items-center justify-center space-y-4 w-full">
+                  <div className="relative flex items-center justify-center">
+                    <canvas
+                      ref={canvasRef}
+                      width={420}
+                      height={420}
+                      className="rounded-full shadow-2xl bg-white border-4 border-amber-300 max-w-[82vw] max-h-[60vh]"
+                    />
+                  </div>
                   <button
-                    key={box.id}
-                    onClick={() => handleOpenBox(box.id)}
-                    className={`h-36 rounded-2xl border-2 flex flex-col items-center justify-center gap-2 p-3 transition-all cursor-pointer ${
-                      box.isOpen
-                        ? 'bg-white border-amber-400 shadow-md'
-                        : `bg-gradient-to-br ${box.color} border-white/40 shadow-lg hover:scale-105 active:scale-95 text-white`
-                    }`}
+                    onClick={handleSpinWheel}
+                    disabled={isSpinning}
+                    className="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-600 text-white font-black text-base shadow-lg shadow-orange-500/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
                   >
-                    {box.isOpen ? (
-                      <div className="text-center">
-                        <div className="text-2xl mb-1">🎁✨</div>
-                        <div className="font-black text-xs text-slate-900 leading-tight">
-                          {box.assignedStudent?.name}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-center">
-                        <div className="text-4xl mb-1">{box.icon}</div>
-                        <div className="font-black text-xs uppercase tracking-wider">
-                          {box.title}
-                        </div>
-                      </div>
-                    )}
+                    <RotateCw className={`w-5 h-5 ${isSpinning ? 'animate-spin' : ''}`} />
+                    <span>{isSpinning ? 'ĐANG QUAY VÒNG...' : 'QUAY THƯỞNG NGAY'}</span>
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 3. SPACE ROCKET */}
-          {activeGame === 'space_rocket' && (
-            <div className="flex flex-col items-center justify-center p-6 space-y-6 text-center">
-              <div className="w-32 h-32 rounded-3xl bg-indigo-950 border-2 border-indigo-500/30 flex items-center justify-center shadow-xl relative overflow-hidden">
-                {rocketStage === 'launching' ? (
-                  <Rocket className="w-16 h-16 text-amber-400 animate-bounce" />
-                ) : (
-                  <Rocket className="w-16 h-16 text-indigo-400" />
-                )}
-              </div>
-
-              {rocketStage === 'countdown' && countdown !== null && (
-                <div className="text-6xl font-black text-orange-500 animate-ping">{countdown}</div>
-              )}
-
-              {rocketStage === 'launching' && (
-                <div className="text-xl font-black text-indigo-700 animate-pulse">{shufflingName}</div>
-              )}
-
-              {rocketStage === 'idle' && (
-                <button
-                  onClick={handleLaunchRocket}
-                  className="px-8 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-base shadow-lg shadow-indigo-600/25 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
-                >
-                  <Rocket className="w-5 h-5" />
-                  <span>PHÓNG TÀU VŨ TRỤ GỌI HỌC SINH</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* 4. ⚡ ĐẤU TRƯỜNG SINH TỒN (BATTLE ROYALE LASER) */}
-          {(activeGame === 'laser_battle' || activeGame === 'magic_cards') && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-slate-600 uppercase">
-                  ⚡ Quét laser & hạ gục khiên năng lượng - Người sống sót cuối cùng chiến thắng:
                 </div>
-                <button
-                  onClick={handleStartBattleRoyale}
-                  disabled={battleStage === 'scanning' || battleStage === 'eliminating'}
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-black text-xs shadow-md active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
-                >
-                  <Zap className="w-4 h-4 text-yellow-300" />
-                  <span>KÍCH HOẠT ĐẤU TRƯỜNG ⚡</span>
-                </button>
-              </div>
+              )}
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                {validStudents.slice(0, 12).map((st) => {
-                  const isAlive = battleSurvivors.includes(st.id);
-                  const isTargeted = activeLaserTarget === st.id;
-                  return (
-                    <div
-                      key={st.id}
-                      className={`p-3 rounded-2xl border-2 transition-all flex flex-col items-center justify-center text-center min-h-[105px] ${
-                        !isAlive && battleStage !== 'idle'
-                          ? 'bg-slate-100 border-slate-200 opacity-30 grayscale scale-95'
-                          : isTargeted
-                          ? 'bg-red-50 border-red-500 shadow-lg shadow-red-500/20 scale-105 ring-2 ring-red-400'
-                          : 'bg-white border-slate-200 shadow-xs'
-                      }`}
+              {/* 2. MYSTERY BOXES */}
+              {activeGame === 'mystery_box' && (
+                <div className="space-y-4 w-full max-w-5xl mx-auto">
+                  <div className="flex justify-end">
+                    <button
+                      onClick={handleShuffleBoxes}
+                      disabled={isShufflingBoxes}
+                      className="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-xs flex items-center gap-1.5 hover:bg-indigo-100 transition-all cursor-pointer border border-indigo-200"
                     >
-                      <div className="text-2xl mb-1">
-                        {!isAlive && battleStage !== 'idle' ? '💥' : '🛡️'}
-                      </div>
-                      <div className="font-bold text-xs text-slate-800 leading-tight truncate w-full">
-                        {st.name}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                        {!isAlive && battleStage !== 'idle' ? 'ĐÃ BỊ HẠ' : '100% KHIÊN'}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Xáo lại 6 hộp quà</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
+                    {boxes.map((box) => (
+                      <button
+                        key={box.id}
+                        onClick={() => handleOpenBox(box.id)}
+                        className={`h-40 sm:h-48 rounded-3xl border-2 flex flex-col items-center justify-center gap-2 p-4 transition-all cursor-pointer ${
+                          box.isOpen
+                            ? 'bg-white border-amber-400 shadow-md'
+                            : `bg-gradient-to-br ${box.color} border-white/40 shadow-lg hover:scale-105 active:scale-95 text-white`
+                        }`}
+                      >
+                        {box.isOpen ? (
+                          <div className="text-center">
+                            <div className="text-3xl mb-1.5">🎁✨</div>
+                            <div className="font-black text-sm sm:text-base text-slate-900 leading-tight">
+                              {box.assignedStudent?.name}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-center">
+                            <div className="text-5xl mb-1.5">{box.icon}</div>
+                            <div className="font-black text-xs sm:text-sm uppercase tracking-wider">
+                              {box.title}
+                            </div>
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 3. 🎄 CÂY THÔNG NOEL LỚP EM 3D */}
+              {(activeGame === 'christmas_tree' || activeGame === 'space_rocket') && (
+                <ChristmasTreeStudentGame
+                  students={validStudents}
+                  classNameLabel={classroom?.name || '12A1'}
+                  mode={mode}
+                  groupSize={groupSize}
+                  soundEnabled={soundEnabled}
+                  fullScreen={true}
+                  onPlaySound={playSound}
+                  onPlayVictory={() => {
+                    playVictorySound();
+                    try {
+                      confetti({ particleCount: 180, spread: 100, origin: { y: 0.55 } });
+                    } catch {}
+                  }}
+                  onPickResult={({ single, group }) => {
+                    unlockWebAudio();
+                    if (single) {
+                      setSelectedGroup([]);
+                      setSelectedStudent(single);
+                    } else if (group && group.length > 0) {
+                      setSelectedStudent(null);
+                      setSelectedGroup(group);
+                    }
+                  }}
+                />
+              )}
+
+              {/* 4. 🧊 XOAY RUBIK 3D GỌI HỌC SINH */}
+              {(activeGame === 'rubik_cube' || activeGame === 'laser_battle' || activeGame === 'magic_cards') && (
+                <RubikCubeStudentGame
+                  students={validStudents}
+                  mode={mode}
+                  groupSize={groupSize}
+                  soundEnabled={soundEnabled}
+                  fullScreen={true}
+                  onPlaySound={playSound}
+                  onPlayVictory={() => {
+                    playVictorySound();
+                    try {
+                      confetti({ particleCount: 180, spread: 95, origin: { y: 0.55 } });
+                    } catch {}
+                  }}
+                  onPickResult={({ single, group }) => {
+                    unlockWebAudio();
+                    if (single) {
+                      setSelectedGroup([]);
+                      setSelectedStudent(single);
+                    } else if (group && group.length > 0) {
+                      setSelectedStudent(null);
+                      setSelectedGroup(group);
+                    }
+                  }}
+                />
+              )}
 
           {/* 5. 💣 TRUYỀN BOM HẸN GIỜ */}
           {(activeGame === 'time_bomb' || activeGame === 'golden_egg') && (
@@ -1888,9 +2157,15 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
             </div>
           )}
 
-          {/* Result announcement */}
-          {renderResultCard()}
-        </div>
+              {/* Dismissible Floating Result Overlay in Full-Screen Mode */}
+              {(selectedStudent || selectedGroup.length > 0) && (
+                <div className="absolute bottom-20 left-1/2 -translate-x-1/2 w-[94%] max-w-4xl z-[10070] pointer-events-auto">
+                  {renderResultCard(true)}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

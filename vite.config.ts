@@ -23,7 +23,7 @@ export default defineConfig(() => {
       reportCompressedSize: false,
       chunkSizeWarningLimit: 5000,
       rollupOptions: {
-        maxParallelFileOps: 1,
+        maxParallelFileOps: 8,
         output: {
           manualChunks(id) {
             if (id.includes('/src/data/')) return 'app-data';
@@ -31,6 +31,7 @@ export default defineConfig(() => {
             if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
               return 'vendor-react';
             }
+            if (id.includes('/three/') || id.includes('node_modules/three')) return 'vendor-three';
             if (id.includes('firebase')) return 'vendor-firebase';
             if (id.includes('pdfjs-dist')) return 'vendor-pdf';
             if (id.includes('docx') || id.includes('mammoth') || id.includes('react-doc-viewer')) {
