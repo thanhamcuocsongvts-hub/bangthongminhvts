@@ -4406,10 +4406,10 @@ function CasioFx580VNXInner({
             <button
               type="button"
               onClick={onClose}
-              className="text-rose-300 hover:text-rose-100 font-bold transition cursor-pointer flex items-center gap-0.5 whitespace-nowrap"
+              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white border border-rose-300/80 shadow-sm font-black transition cursor-pointer flex items-center gap-1 whitespace-nowrap active:scale-95"
               title="Đóng máy tính"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5 stroke-[2.75]" />
               <span>Đóng</span>
             </button>
           </>
@@ -5519,11 +5519,12 @@ export const CasioCalculatorModal: React.FC<{
       <button
         type="button"
         onClick={onClose}
-        className="fixed top-3 right-3 sm:top-4 sm:right-5 z-[10070] w-10 h-10 rounded-xl bg-slate-900/90 hover:bg-rose-600 text-white shadow-2xl border border-white/25 hover:border-rose-400 flex items-center justify-center transition-all cursor-pointer active:scale-95"
+        className="fixed top-3 right-3 sm:top-4 sm:right-5 z-[10070] min-w-[44px] h-11 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white shadow-[0_6px_20px_rgba(225,29,72,0.55)] border-2 border-white/85 flex items-center justify-center gap-1.5 font-black text-xs transition-all cursor-pointer active:scale-95"
         aria-label="Đóng máy tính Casio"
         title="Đóng máy tính Casio fx-580VN X"
       >
-        <X className="w-5 h-5" />
+        <X className="w-5 h-5 stroke-[2.75]" />
+        <span className="hidden sm:inline">Đóng</span>
       </button>
 
       <div className="w-full h-full flex flex-col">

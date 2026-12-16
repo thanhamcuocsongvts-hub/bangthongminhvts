@@ -21,9 +21,9 @@ export default defineConfig(() => {
     build: {
       sourcemap: false,
       reportCompressedSize: false,
+      copyPublicDir: false,
       chunkSizeWarningLimit: 5000,
       rollupOptions: {
-        maxParallelFileOps: 8,
         output: {
           manualChunks(id) {
             if (id.includes('/src/data/')) return 'app-data';

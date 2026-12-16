@@ -42,11 +42,19 @@ import {
 } from '../utils/aiSpeechService';
 import { ChristmasTreeStudentGame } from './ChristmasTreeStudentGame';
 import { RubikCubeStudentGame } from './RubikCubeStudentGame';
+import {
+  MusicalChairsGame,
+  UfoCowPickerGame,
+  ScratchCardPickerGame,
+  SantaGiftsPickerGame,
+  SoldierMarchPickerGame,
+  TetFortuneShakeGame,
+} from './VideoCallingGames';
 
 interface RandomStudentPickerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  classroom: ClassRoom;
+  classroom?: ClassRoom | null;
   allClasses?: ClassRoom[];
   onSelectClassroom?: (cls: ClassRoom) => void;
   onAddBonusPoint: (studentId: string, amount: number) => void;
@@ -58,10 +66,16 @@ export type GameType =
   | 'mystery_box'
   | 'christmas_tree'
   | 'rubik_cube'
+  | 'musical_chairs'
+  | 'olympia_climb'
+  | 'ufo_cows'
+  | 'scratch_card'
+  | 'santa_gifts'
+  | 'soldier_march'
+  | 'fortune_shake'
   | 'space_rocket'
   | 'laser_battle'
   | 'time_bomb'
-  | 'olympia_climb'
   | 'penalty_kick'
   | 'claw_machine'
   | 'super_darts'
@@ -145,11 +159,12 @@ const GAME_TABS: {
     badge: '3D HOT',
   },
   {
-    id: 'time_bomb',
-    icon: '💣',
-    label: '5. Truyền Bom',
-    subtitle: 'Chuyền bom đếm ngược kịch tính xem dừng ở tay ai',
-    gradient: 'from-red-600 to-rose-700',
+    id: 'musical_chairs',
+    icon: '🪑',
+    label: '5. Chiếc Ghế Âm Nhạc',
+    subtitle: 'Nhạc dừng bất ngờ, bạn nào chưa kịp ngồi ghế sẽ lên bảng!',
+    gradient: 'from-rose-500 to-red-600',
+    badge: 'MỚI',
   },
   {
     id: 'olympia_climb',
@@ -159,32 +174,44 @@ const GAME_TABS: {
     gradient: 'from-yellow-500 to-amber-600',
   },
   {
-    id: 'penalty_kick',
-    icon: '⚽',
-    label: '7. Sút Penalty',
-    subtitle: 'Chọn 4 góc cầu môn tung cú sút sấm sét gọi tên học sinh',
-    gradient: 'from-green-600 to-emerald-700',
+    id: 'ufo_cows',
+    icon: '🛸',
+    label: '7. Đĩa Bay Gọi Tên',
+    subtitle: 'Đĩa bay chiếu tia sáng hút chú bò gắn tên bạn trả lời câu hỏi',
+    gradient: 'from-cyan-500 to-sky-600',
+    badge: 'MỚI',
   },
   {
-    id: 'claw_machine',
-    icon: '🕹️',
-    label: '8. Gắp Thú',
-    subtitle: 'Điều khiển cần cẩu Arcade gắp phần thưởng chứa tên',
-    gradient: 'from-violet-600 to-purple-700',
+    id: 'scratch_card',
+    icon: '🎫',
+    label: '8. Cào Thẻ Trúng Thưởng',
+    subtitle: 'Cào lớp bạc trên 4 thẻ bí mật để lộ tên học sinh lên bảng',
+    gradient: 'from-orange-500 to-amber-600',
+    badge: 'MỚI',
   },
   {
-    id: 'super_darts',
-    icon: '🎯',
-    label: '9. Phi Tiêu',
-    subtitle: 'Phóng phi tiêu thẳng hồng tâm 100 điểm chọn người chơi',
-    gradient: 'from-rose-600 to-red-700',
+    id: 'santa_gifts',
+    icon: '🎅',
+    label: '9. Ông Già Noel Phát Quà',
+    subtitle: 'Hộp quà từ tuần lộc rơi trúng bạn nào, bạn đó nhận thử thách',
+    gradient: 'from-red-600 to-rose-700',
+    badge: 'MỚI',
   },
   {
-    id: 'cosmic_warp',
-    icon: '🌌',
-    label: '10. Chiến Hạm',
-    subtitle: 'Nhảy không gian tốc độ ánh sáng chọn thuyền trưởng',
-    gradient: 'from-cyan-600 to-sky-700',
+    id: 'soldier_march',
+    icon: '🎖️',
+    label: '10. Chiến Sĩ Nhí Hành Quân',
+    subtitle: 'Cả lớp vượt chướng ngại vật lên đỉnh cờ, bạn về cuối lên bảng!',
+    gradient: 'from-lime-600 to-emerald-700',
+    badge: 'MỚI',
+  },
+  {
+    id: 'fortune_shake',
+    icon: '🎋',
+    label: '11. Lắc Quẻ Đầu Xuân',
+    subtitle: 'Ông đồ lắc ống quẻ rút câu thơ đầu năm gọi tên học sinh',
+    gradient: 'from-amber-600 to-red-700',
+    badge: 'MỚI',
   },
 ];
 
@@ -202,7 +229,9 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
   const [groupSize, setGroupSize] = useState<number>(3);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
-  const [selectedVoice, setSelectedVoice] = useState<VoiceTonePreset>(VOICE_TONE_PRESETS[1]); // Cô giáo dịu dàng
+  const [selectedVoice, setSelectedVoice] = useState<VoiceTonePreset>(
+    VOICE_TONE_PRESETS[1] || VOICE_TONE_PRESETS[0]
+  ); // Cô giáo dịu dàng
   const [excludeCalled, setExcludeCalled] = useState<boolean>(false);
 
   // Results State
@@ -1326,12 +1355,12 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
           t.id === activeGame ||
           (activeGame === 'space_rocket' && t.id === 'christmas_tree') ||
           ((activeGame === 'laser_battle' || activeGame === 'magic_cards') && t.id === 'rubik_cube') ||
-          (activeGame === 'golden_egg' && t.id === 'time_bomb') ||
+          ((activeGame === 'time_bomb' || activeGame === 'golden_egg') && t.id === 'musical_chairs') ||
           (activeGame === 'treasure_chest' && t.id === 'olympia_climb') ||
-          (activeGame === 'sprint_race' && t.id === 'penalty_kick') ||
-          (activeGame === 'ocean_fishing' && t.id === 'claw_machine') ||
-          (activeGame === 'archery_target' && t.id === 'super_darts') ||
-          (activeGame === 'swimming_race' && t.id === 'cosmic_warp')
+          ((activeGame === 'penalty_kick' || activeGame === 'sprint_race') && t.id === 'ufo_cows') ||
+          ((activeGame === 'claw_machine' || activeGame === 'ocean_fishing') && t.id === 'scratch_card') ||
+          ((activeGame === 'super_darts' || activeGame === 'archery_target') && t.id === 'santa_gifts') ||
+          ((activeGame === 'cosmic_warp' || activeGame === 'swimming_race') && t.id === 'soldier_march')
       )
     : null;
 
@@ -1340,7 +1369,23 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
     activeGame === 'space_rocket' ||
     activeGame === 'rubik_cube' ||
     activeGame === 'laser_battle' ||
-    activeGame === 'magic_cards';
+    activeGame === 'magic_cards' ||
+    activeGame === 'musical_chairs' ||
+    activeGame === 'time_bomb' ||
+    activeGame === 'golden_egg' ||
+    activeGame === 'ufo_cows' ||
+    activeGame === 'penalty_kick' ||
+    activeGame === 'sprint_race' ||
+    activeGame === 'scratch_card' ||
+    activeGame === 'claw_machine' ||
+    activeGame === 'ocean_fishing' ||
+    activeGame === 'santa_gifts' ||
+    activeGame === 'super_darts' ||
+    activeGame === 'archery_target' ||
+    activeGame === 'soldier_march' ||
+    activeGame === 'cosmic_warp' ||
+    activeGame === 'swimming_race' ||
+    activeGame === 'fortune_shake';
 
   const modalContent = (
     <div className="fixed inset-0 z-[10050] bg-white flex flex-col select-none animate-in fade-in duration-200 pb-safe overflow-hidden">
@@ -1359,7 +1404,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                       VÒNG QUAY &amp; GỌI HỌC SINH
                     </h2>
                     <p className="text-xs text-slate-500 font-medium hidden sm:block truncate">
-                      Chọn 1 trong 10 trò chơi bên dưới để mở toàn màn hình sống động cho lớp học
+                      Chọn 1 trong 11 trò chơi bên dưới để mở toàn màn hình sống động cho lớp học
                     </p>
                   </div>
                 </div>
@@ -1371,7 +1416,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                       <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                       <span className="text-xs font-black text-blue-800 hidden sm:inline shrink-0">Lớp:</span>
                       <select
-                        value={classroom?.id}
+                        value={classroom?.id || ''}
                         onChange={(e) => {
                           const found = allClasses.find((c) => c.id === e.target.value);
                           if (found && onSelectClassroom) {
@@ -1446,12 +1491,12 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
               <button
                 type="button"
                 onClick={handleClose}
-                className="shrink-0 min-w-[40px] min-h-[40px] px-2.5 py-2 rounded-xl bg-slate-200/80 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-300 hover:border-rose-600 shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 font-bold text-xs active:scale-95"
+                className="shrink-0 min-w-[40px] min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white border-2 border-rose-300/80 shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 font-black text-xs active:scale-95"
                 aria-label="Đóng"
                 title="Đóng cửa sổ (Esc)"
               >
-                <X className="w-5 h-5 shrink-0" />
-                <span className="hidden xl:inline">Đóng</span>
+                <X className="w-5 h-5 shrink-0 stroke-[2.75]" />
+                <span>Đóng</span>
               </button>
             </div>
 
@@ -1548,10 +1593,10 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
               </div>
             </div>
 
-            {/* 10-GAME FULL-GRID SELECTOR HUB */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 bg-gradient-to-br from-slate-50 via-blue-50/40 to-amber-50/30">
-              <div className="max-w-7xl mx-auto h-full flex flex-col justify-center">
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-5">
+            {/* 11-GAME FULL-GRID SELECTOR HUB */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth touch-pan-y p-4 sm:p-6 md:p-8 bg-gradient-to-br from-slate-50 via-blue-50/40 to-amber-50/30">
+              <div className="max-w-7xl mx-auto w-full min-h-full flex flex-col">
+                <div className="my-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5 pb-4">
                   {GAME_TABS.map((game) => (
                     <button
                       key={game.id}
@@ -1562,7 +1607,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                         setSelectedStudent(null);
                         setSelectedGroup([]);
                       }}
-                      className="group relative flex flex-col justify-between text-left rounded-3xl bg-white border-2 border-slate-200/90 hover:border-indigo-400 p-4 sm:p-5 shadow-sm hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] transition-all cursor-pointer overflow-hidden min-h-[170px] sm:min-h-[195px]"
+                      className="group relative flex flex-col justify-between text-left rounded-3xl bg-white border-2 border-slate-200/90 hover:border-indigo-400 p-4 sm:p-5 shadow-sm hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] transition-all cursor-pointer overflow-hidden min-h-[168px] sm:min-h-[188px]"
                     >
                       {game.badge && (
                         <span className="absolute top-3 right-3 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 text-white text-[10px] font-black tracking-wider shadow-xs">
@@ -1600,7 +1645,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
           <>
             {/* FULL-SCREEN ACTIVE GAME MODE: Slim Single-Line Top Bar */}
             <div className="h-12 px-2.5 sm:px-4 bg-slate-950 text-white border-b border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30">
-              {/* Left: Back to 10 Games + Active Game Name */}
+              {/* Left: Back to 11 Games + Active Game Name */}
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -1611,7 +1656,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                     setSelectedGroup([]);
                   }}
                   className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-indigo-600 text-white border border-slate-700 hover:border-indigo-500 font-black text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition-all active:scale-95"
-                  title="Quay lại danh sách 10 trò chơi (Esc)"
+                  title="Quay lại danh sách 11 trò chơi (Esc)"
                 >
                   <ArrowLeft className="w-4 h-4 shrink-0" />
                   <span className="hidden sm:inline">Chọn game khác</span>
@@ -1632,7 +1677,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
               <div className="flex items-center gap-1.5 shrink-0">
                 {allClasses && allClasses.length > 0 && (
                   <select
-                    value={classroom?.id}
+                    value={classroom?.id || ''}
                     onChange={(e) => {
                       const found = allClasses.find((c) => c.id === e.target.value);
                       if (found && onSelectClassroom) {
@@ -1853,42 +1898,36 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                 />
               )}
 
-          {/* 5. 💣 TRUYỀN BOM HẸN GIỜ */}
-          {(activeGame === 'time_bomb' || activeGame === 'golden_egg') && (
-            <div className="flex flex-col items-center justify-center p-6 space-y-6 text-center">
-              <div className="relative">
-                <div className={`w-36 h-36 rounded-full bg-slate-900 border-4 flex items-center justify-center text-6xl shadow-2xl transition-all ${
-                  bombStage === 'ticking'
-                    ? 'border-orange-500 animate-bounce scale-110'
-                    : bombStage === 'detonated'
-                    ? 'border-red-600 scale-125'
-                    : 'border-slate-700'
-                }`}>
-                  {bombStage === 'detonated' ? '💥' : '💣'}
-                </div>
-                {bombStage === 'ticking' && (
-                  <div className="absolute -top-3 -right-3 w-10 h-10 rounded-full bg-red-600 text-white font-black text-sm flex items-center justify-center animate-ping">
-                    {bombTicks}
-                  </div>
-                )}
-              </div>
-
-              {bombStage === 'ticking' && bombHolderId && (
-                <div className="text-xl font-black text-rose-600 animate-pulse">
-                  Bom đang ở tay: {validStudents.find((s) => s.id === bombHolderId)?.name || '...'}
-                </div>
-              )}
-
-              {bombStage === 'idle' && (
-                <button
-                  onClick={handleStartBomb}
-                  className="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-black text-base shadow-lg shadow-rose-600/25 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
-                >
-                  <Bomb className="w-5 h-5 text-yellow-300" />
-                  <span>CHÂM NGÒI NỔ TRUYỀN BOM</span>
-                </button>
-              )}
-            </div>
+          {/* 5. 🪑 CHIẾC GHẾ ÂM NHẠC */}
+          {(activeGame === 'musical_chairs' || activeGame === 'time_bomb' || activeGame === 'golden_egg') && (
+            <MusicalChairsGame
+              students={validStudents}
+              classNameLabel={classroom?.name || '12A1'}
+              mode={mode}
+              groupSize={groupSize}
+              soundEnabled={soundEnabled}
+              onPlaySound={playSound}
+              onPlayVictory={() => {
+                playVictorySound();
+                try {
+                  confetti({ particleCount: 160, spread: 95, origin: { y: 0.55 } });
+                } catch {}
+              }}
+              onClearResult={() => {
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }}
+              onPickResult={({ single, group }) => {
+                unlockWebAudio();
+                if (single) {
+                  setSelectedGroup([]);
+                  setSelectedStudent(single);
+                } else if (group && group.length > 0) {
+                  setSelectedStudent(null);
+                  setSelectedGroup(group);
+                }
+              }}
+            />
           )}
 
           {/* 6. 🎰 SỔ XỐ JACKPOT 777 (6s HỒI HỘP CHỌN HỌC SINH) */}
@@ -1999,162 +2038,164 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
             </div>
           )}
 
-          {/* 7. ⚽ SÚT PENALTY WORLD CUP */}
-          {(activeGame === 'penalty_kick' || activeGame === 'sprint_race') && (
-            <div className="space-y-4 text-center">
-              <div className="text-xs font-bold text-slate-600 uppercase">
-                Chạm vào 1 trong 4 góc cầu môn để sút phạt đền tung lưới thủ môn:
-              </div>
-
-              <div className="relative mx-auto max-w-xl h-52 bg-gradient-to-b from-sky-400 via-emerald-600 to-emerald-800 rounded-3xl border-4 border-white shadow-xl overflow-hidden p-4 flex flex-col justify-between">
-                {/* Goal Post Frame */}
-                <div className="relative w-full h-full border-4 border-white rounded-2xl bg-white/10 backdrop-blur-xs flex items-center justify-center">
-                  {/* Goalkeeper */}
-                  <div className={`text-5xl transition-all duration-500 ${
-                    goalKeeperDived === 'bottom_left'
-                      ? 'translate-x-[-120px] translate-y-[40px] rotate-45'
-                      : goalKeeperDived === 'bottom_right'
-                      ? 'translate-x-[120px] translate-y-[40px] -rotate-45'
-                      : ''
-                  }`}>
-                    🧤🧑‍🦱
-                  </div>
-
-                  {/* 4 Shooting Corner Target Buttons */}
-                  <button
-                    onClick={() => handleShootPenalty('top_left')}
-                    className="absolute top-2 left-2 px-3 py-1.5 rounded-xl bg-amber-400/90 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md active:scale-95 cursor-pointer"
-                  >
-                    Góc Cao Trái 🎯
-                  </button>
-                  <button
-                    onClick={() => handleShootPenalty('top_right')}
-                    className="absolute top-2 right-2 px-3 py-1.5 rounded-xl bg-amber-400/90 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md active:scale-95 cursor-pointer"
-                  >
-                    🎯 Góc Cao Phải
-                  </button>
-                  <button
-                    onClick={() => handleShootPenalty('bottom_left')}
-                    className="absolute bottom-2 left-2 px-3 py-1.5 rounded-xl bg-amber-400/90 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md active:scale-95 cursor-pointer"
-                  >
-                    Góc Sệt Trái ⚽
-                  </button>
-                  <button
-                    onClick={() => handleShootPenalty('bottom_right')}
-                    className="absolute bottom-2 right-2 px-3 py-1.5 rounded-xl bg-amber-400/90 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md active:scale-95 cursor-pointer"
-                  >
-                    ⚽ Góc Sệt Phải
-                  </button>
-                </div>
-              </div>
-
-              {penaltyStage === 'goal' && (
-                <div className="text-2xl font-black text-emerald-600 animate-bounce">
-                  ⚽ VÀOOO! BÀN THẮNG TUYỆT ĐẸP!
-                </div>
-              )}
-            </div>
+          {/* 7. 🛸 ĐĨA BAY GỌI TÊN */}
+          {(activeGame === 'ufo_cows' || activeGame === 'penalty_kick' || activeGame === 'sprint_race') && (
+            <UfoCowPickerGame
+              students={validStudents}
+              classNameLabel={classroom?.name || '12A1'}
+              mode={mode}
+              groupSize={groupSize}
+              soundEnabled={soundEnabled}
+              onPlaySound={playSound}
+              onPlayVictory={() => {
+                playVictorySound();
+                try {
+                  confetti({ particleCount: 160, spread: 95, origin: { y: 0.55 } });
+                } catch {}
+              }}
+              onClearResult={() => {
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }}
+              onPickResult={({ single, group }) => {
+                unlockWebAudio();
+                if (single) {
+                  setSelectedGroup([]);
+                  setSelectedStudent(single);
+                } else if (group && group.length > 0) {
+                  setSelectedStudent(null);
+                  setSelectedGroup(group);
+                }
+              }}
+            />
           )}
 
-          {/* 8. 🕹️ MÁY GẮP THÚ BÔNG ARCADE */}
-          {(activeGame === 'claw_machine' || activeGame === 'ocean_fishing') && (
-            <div className="space-y-4 text-center">
-              <div className="text-xs font-bold text-slate-600 uppercase">
-                🕹️ Thả tay gắp may mắn để gắp quả cầu phần thưởng chứa tên học sinh:
-              </div>
-
-              <div className="relative mx-auto max-w-lg h-56 bg-slate-900 rounded-3xl border-4 border-indigo-400 shadow-2xl p-4 flex flex-col justify-between overflow-hidden">
-                {/* Mechanical Crane Rail & Claw */}
-                <div className="relative w-full h-8 border-b-2 border-indigo-500/50 flex items-center">
-                  <div
-                    className={`absolute text-3xl transition-all duration-700 ${
-                      clawStage === 'dropping' || clawStage === 'grabbing'
-                        ? 'top-24'
-                        : 'top-1'
-                    }`}
-                    style={{ left: `${clawPositionX}%` }}
-                  >
-                    🏗️
-                  </div>
-                </div>
-
-                {/* Prizes at bottom */}
-                <div className="flex justify-around text-3xl pt-10">
-                  <span>🧸</span>
-                  <span>🎁</span>
-                  <span>⭐</span>
-                  <span>🏆</span>
-                  <span>💎</span>
-                </div>
-              </div>
-
-              {clawStage === 'idle' && (
-                <button
-                  onClick={handleDropClaw}
-                  className="px-8 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md active:scale-95 transition-all cursor-pointer"
-                >
-                  THẢ TAY GẮP MAY MẮN 🕹️
-                </button>
-              )}
-            </div>
+          {/* 8. 🎫 CÀO THẺ TRÚNG THƯỞNG */}
+          {(activeGame === 'scratch_card' || activeGame === 'claw_machine' || activeGame === 'ocean_fishing') && (
+            <ScratchCardPickerGame
+              students={validStudents}
+              classNameLabel={classroom?.name || '12A1'}
+              mode={mode}
+              groupSize={groupSize}
+              soundEnabled={soundEnabled}
+              onPlaySound={playSound}
+              onPlayVictory={() => {
+                playVictorySound();
+                try {
+                  confetti({ particleCount: 160, spread: 95, origin: { y: 0.55 } });
+                } catch {}
+              }}
+              onClearResult={() => {
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }}
+              onPickResult={({ single, group }) => {
+                unlockWebAudio();
+                if (single) {
+                  setSelectedGroup([]);
+                  setSelectedStudent(single);
+                } else if (group && group.length > 0) {
+                  setSelectedStudent(null);
+                  setSelectedGroup(group);
+                }
+              }}
+            />
           )}
 
-          {/* 9. 🎯 PHI TIÊU CAO THỦ HỒNG TÂM */}
-          {(activeGame === 'super_darts' || activeGame === 'archery_target') && (
-            <div className="space-y-4 text-center">
-              <div className="text-xs font-bold text-slate-600 uppercase">
-                🎯 Phóng phi tiêu thẳng vào hồng tâm 100 điểm:
-              </div>
-
-              <div className="relative mx-auto w-48 h-48 rounded-full border-8 border-amber-400 bg-slate-900 shadow-2xl flex items-center justify-center">
-                <div className="w-36 h-36 rounded-full border-4 border-red-500 flex items-center justify-center">
-                  <div className="w-24 h-24 rounded-full border-4 border-emerald-500 flex items-center justify-center">
-                    <div className="w-12 h-12 rounded-full bg-red-600 flex items-center justify-center text-white font-black text-xs shadow-md">
-                      100
-                    </div>
-                  </div>
-                </div>
-
-                {dartStage === 'bullseye' && (
-                  <div className="absolute text-4xl animate-ping">🎯</div>
-                )}
-              </div>
-
-              {dartStage === 'idle' && (
-                <button
-                  onClick={handleThrowDart}
-                  className="px-8 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-black text-sm shadow-md active:scale-95 transition-all cursor-pointer"
-                >
-                  PHÓNG PHI TIÊU HỒNG TÂM 🎯
-                </button>
-              )}
-            </div>
+          {/* 9. 🎅 ÔNG GIÀ NOEL PHÁT QUÀ */}
+          {(activeGame === 'santa_gifts' || activeGame === 'super_darts' || activeGame === 'archery_target') && (
+            <SantaGiftsPickerGame
+              students={validStudents}
+              classNameLabel={classroom?.name || '12A1'}
+              mode={mode}
+              groupSize={groupSize}
+              soundEnabled={soundEnabled}
+              onPlaySound={playSound}
+              onPlayVictory={() => {
+                playVictorySound();
+                try {
+                  confetti({ particleCount: 170, spread: 100, origin: { y: 0.55 } });
+                } catch {}
+              }}
+              onClearResult={() => {
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }}
+              onPickResult={({ single, group }) => {
+                unlockWebAudio();
+                if (single) {
+                  setSelectedGroup([]);
+                  setSelectedStudent(single);
+                } else if (group && group.length > 0) {
+                  setSelectedStudent(null);
+                  setSelectedGroup(group);
+                }
+              }}
+            />
           )}
 
-          {/* 10. 🌌 CHIẾN HẠM KHÔNG GIAN HYPERSPACE */}
-          {(activeGame === 'cosmic_warp' || activeGame === 'swimming_race') && (
-            <div className="space-y-4 text-center">
-              <div className="text-xs font-bold text-slate-600 uppercase">
-                🌌 Nhảy vào không gian tốc độ ánh sáng để xác định thuyền trưởng:
-              </div>
+          {/* 10. 🪖 CHIẾN SĨ NHÍ HÀNH QUÂN */}
+          {(activeGame === 'soldier_march' || activeGame === 'cosmic_warp' || activeGame === 'swimming_race') && (
+            <SoldierMarchPickerGame
+              students={validStudents}
+              classNameLabel={classroom?.name || '12A1'}
+              mode={mode}
+              groupSize={groupSize}
+              soundEnabled={soundEnabled}
+              onPlaySound={playSound}
+              onPlayVictory={() => {
+                playVictorySound();
+                try {
+                  confetti({ particleCount: 170, spread: 100, origin: { y: 0.55 } });
+                } catch {}
+              }}
+              onClearResult={() => {
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }}
+              onPickResult={({ single, group }) => {
+                unlockWebAudio();
+                if (single) {
+                  setSelectedGroup([]);
+                  setSelectedStudent(single);
+                } else if (group && group.length > 0) {
+                  setSelectedStudent(null);
+                  setSelectedGroup(group);
+                }
+              }}
+            />
+          )}
 
-              <div className="relative mx-auto max-w-lg h-52 bg-black rounded-3xl border-2 border-cyan-500/40 shadow-2xl flex items-center justify-center overflow-hidden">
-                {warpStage === 'warping' ? (
-                  <div className="text-5xl animate-pulse">🛸 💫 ⚡</div>
-                ) : (
-                  <div className="text-4xl text-cyan-400">🌌 🛰️ 🚀</div>
-                )}
-              </div>
-
-              {warpStage === 'idle' && (
-                <button
-                  onClick={handleTriggerWarp}
-                  className="px-8 py-3 rounded-2xl bg-cyan-600 hover:bg-cyan-700 text-white font-black text-sm shadow-md active:scale-95 transition-all cursor-pointer"
-                >
-                  NHẢY KHÔNG GIAN WARP-SPEED 🌌
-                </button>
-              )}
-            </div>
+          {/* 11. 🎋 LẮC QUẺ ĐẦU XUÂN */}
+          {activeGame === 'fortune_shake' && (
+            <TetFortuneShakeGame
+              students={validStudents}
+              classNameLabel={classroom?.name || '12A1'}
+              mode={mode}
+              groupSize={groupSize}
+              soundEnabled={soundEnabled}
+              onPlaySound={playSound}
+              onPlayVictory={() => {
+                playVictorySound();
+                try {
+                  confetti({ particleCount: 170, spread: 100, origin: { y: 0.55 } });
+                } catch {}
+              }}
+              onClearResult={() => {
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }}
+              onPickResult={({ single, group }) => {
+                unlockWebAudio();
+                if (single) {
+                  setSelectedGroup([]);
+                  setSelectedStudent(single);
+                } else if (group && group.length > 0) {
+                  setSelectedStudent(null);
+                  setSelectedGroup(group);
+                }
+              }}
+            />
           )}
 
               {/* Dismissible Floating Result Overlay in Full-Screen Mode */}

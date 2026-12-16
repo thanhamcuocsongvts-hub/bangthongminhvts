@@ -188,6 +188,29 @@ export default function App() {
     ? guestTeacherData 
     : (teachers || []).find((t) => t.id === activeTeacherId) || null;
 
+  const availablePickerClasses = useMemo<ClassRoom[]>(() => {
+    const ownClasses = activeTeacher?.classes || [];
+    if (ownClasses.length > 0) return ownClasses;
+    if (activeTeacher?.role === 'admin') {
+      const otherClasses = (teachers || []).flatMap((t) => t.classes || []);
+      if (otherClasses.length > 0) return otherClasses;
+      if (ADMIN_TEACHER.classes && ADMIN_TEACHER.classes.length > 0) return ADMIN_TEACHER.classes;
+    }
+    return [];
+  }, [activeTeacher, teachers]);
+
+  const fallbackPickerClassroom: ClassRoom = useMemo(
+    () => ({
+      id: 'default_sample_class',
+      name: 'Lớp Mẫu (Mặc định)',
+      grade: 'Lớp 12',
+      academicYear: '2026 - 2027',
+      subject: activeTeacher?.subject || 'Toán học',
+      students: [],
+    }),
+    [activeTeacher?.subject]
+  );
+
   const teacherRoomPin = useMemo(() => getTeacherRoomPin(activeTeacher?.id), [activeTeacher?.id]);
   const teacherLiveStorageKeys = useMemo(() => getLiveExamStorageKeys(activeTeacher?.id), [activeTeacher?.id]);
 
@@ -1274,8 +1297,14 @@ export default function App() {
   // Add bonus points or oral score from Random Student Picker
   const handleAddBonusPointFromPicker = (studentId: string, amount: number) => {
     if (!activeTeacher) return;
-    const targetClass = pickerClassroom || activeTeacher.classes?.[0];
-    if (!targetClass) return;
+    const targetClass =
+      pickerClassroom ||
+      availablePickerClasses[0] ||
+      activeTeacher.classes?.[0];
+    if (!targetClass || targetClass.id === 'default_sample_class') return;
+
+    const ownsTargetClass = (activeTeacher.classes || []).some((c) => c.id === targetClass.id);
+    if (!ownsTargetClass) return;
 
     const updatedStudents = (targetClass.students || []).map((st) =>
       st.id === studentId
@@ -1299,8 +1328,14 @@ export default function App() {
 
   const handleSetOralScoreFromPicker = (studentId: string, score: number) => {
     if (!activeTeacher) return;
-    const targetClass = pickerClassroom || activeTeacher.classes?.[0];
-    if (!targetClass) return;
+    const targetClass =
+      pickerClassroom ||
+      availablePickerClasses[0] ||
+      activeTeacher.classes?.[0];
+    if (!targetClass || targetClass.id === 'default_sample_class') return;
+
+    const ownsTargetClass = (activeTeacher.classes || []).some((c) => c.id === targetClass.id);
+    if (!ownsTargetClass) return;
 
     const updatedStudents = (targetClass.students || []).map((st) =>
       st.id === studentId
@@ -1653,7 +1688,7 @@ export default function App() {
           onOpenProfile={() => setShowProfileModal(true)}
           onOpenAdmin={() => setShowAdminModal(true)}
           onOpenRandomPicker={() => {
-            setPickerClassroom(activeTeacher?.classes?.[0] || null);
+            setPickerClassroom(availablePickerClasses[0] || fallbackPickerClassroom);
             setShowRandomPickerModal(true);
           }}
           onSwitchToStudentView={() => {
@@ -1797,7 +1832,7 @@ export default function App() {
                     onSwitchToPresentation={() => setActiveTab('whiteboard')}
                     onSwitchToReader={() => setActiveTab('reader')}
                     onOpenRandomPicker={() => {
-                      setPickerClassroom(activeTeacher?.classes?.[0] || null);
+                      setPickerClassroom(availablePickerClasses[0] || fallbackPickerClassroom);
                       setShowRandomPickerModal(true);
                     }}
                     hasExternalSidePanel={isCasioDockedActive}
@@ -2312,16 +2347,17 @@ export default function App() {
       )}
 
       {/* Lucky Random Student Picker Game Modal */}
-      {(pickerClassroom || activeTeacher?.classes?.[0]) && (
+      {showRandomPickerModal && (
         <RandomStudentPickerModal
           isOpen={showRandomPickerModal}
           onClose={() => setShowRandomPickerModal(false)}
           classroom={
-            activeTeacher?.classes?.find((c) => c.id === pickerClassroom?.id) ||
-            activeTeacher?.classes?.[0] ||
-            pickerClassroom!
+            availablePickerClasses.find((c) => c.id === pickerClassroom?.id) ||
+            availablePickerClasses[0] ||
+            pickerClassroom ||
+            fallbackPickerClassroom
           }
-          allClasses={activeTeacher?.classes || []}
+          allClasses={availablePickerClasses}
           onSelectClassroom={(cls) => setPickerClassroom(cls)}
           onAddBonusPoint={handleAddBonusPointFromPicker}
           onSetOralScore={handleSetOralScoreFromPicker}

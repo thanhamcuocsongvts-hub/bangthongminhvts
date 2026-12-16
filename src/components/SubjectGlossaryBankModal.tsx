@@ -186,9 +186,10 @@ export const SubjectGlossaryBankModal: React.FC<SubjectGlossaryBankModalProps> =
                 }}
                 aria-label="Đóng hộp thoại"
                 title="Đóng Ngân Hàng Từ (Esc)"
-                className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-rose-600 text-white border border-slate-700 hover:border-rose-500 flex items-center justify-center cursor-pointer shrink-0 shadow-sm active:scale-95 transition-all"
+                className="min-w-[40px] h-10 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white border-2 border-rose-300/80 flex items-center justify-center gap-1.5 font-bold text-xs cursor-pointer shrink-0 shadow-md active:scale-95 transition-all"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5 stroke-[2.75]" />
+                <span className="hidden sm:inline">Đóng</span>
               </button>
             </div>
           </div>

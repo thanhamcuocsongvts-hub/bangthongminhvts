@@ -51,7 +51,7 @@ type LhsPrefixOption = 'y' | 'f(x)' | 'x(t)' | 'v(t)' | 'a(t)';
  */
 function splitFormulaPrefix(raw?: string): { prefix: LhsPrefixOption; rhs: string } {
   const s = (raw || '').trim();
-  if (!s) return { prefix: 'y', rhs: '2x^3-3x+1' };
+  if (!s) return { prefix: 'y', rhs: '' };
 
   const m = s.match(/^([yufxvas]\s*(?:\([^)]*\))?)\s*=\s*(.*)$/i);
   if (m) {
@@ -143,10 +143,41 @@ function describeCursorSlot(rhs: string, pos: number): string {
   return 'Đang chỉnh sửa công thức (chạm vào vị trí bất kỳ để dời con trỏ)';
 }
 
+const EMPTY_EXTRA_EQUATIONS: GraphFunctionSeries[] = [];
+
+let sharedCasioAudioCtx: AudioContext | null = null;
+function playCasioKeyTick(kind: 'key' | 'nav' | 'action' = 'key') {
+  try {
+    if (typeof window === 'undefined') return;
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedCasioAudioCtx) {
+      sharedCasioAudioCtx = new AudioCtx();
+    }
+    if (sharedCasioAudioCtx.state === 'suspended') {
+      sharedCasioAudioCtx.resume().catch(() => {});
+    }
+    const now = sharedCasioAudioCtx.currentTime;
+    const osc = sharedCasioAudioCtx.createOscillator();
+    const gain = sharedCasioAudioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(kind === 'nav' ? 760 : kind === 'action' ? 620 : 940, now);
+    osc.frequency.exponentialRampToValueAtTime(280, now + 0.018);
+    gain.gain.setValueAtTime(0.032, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.02);
+    osc.connect(gain);
+    gain.connect(sharedCasioAudioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.022);
+  } catch {
+    // Audio feedback is purely optional
+  }
+}
+
 export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
-  initialFormula = 'y = 2x^3-3x+1',
+  initialFormula = 'y = ',
   initialPrimaryColor = '#38bdf8',
-  initialExtraEquations = [],
+  initialExtraEquations = EMPTY_EXTRA_EQUATIONS,
   initialActiveSeriesIndex = 0,
   isOpen,
   onClose,
@@ -165,59 +196,89 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
     { id: 'primary', equation: initialFormula, color: initialPrimaryColor || '#38bdf8' },
   ]);
   const [activeSeriesIdx, setActiveSeriesIdx] = useState<number>(0);
+  const [pressedKeyId, setPressedKeyId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lcdFormulaRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef<boolean>(false);
+  const lastInitKeyRef = useRef<string>('');
+  const pointerHandledRef = useRef<boolean>(false);
+  const pointerResetTimerRef = useRef<number | null>(null);
+  const pressedKeyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      const nextSeries: Array<{ id: string; equation: string; color: string }> = [
-        { id: 'primary', equation: initialFormula || 'y = 2x^3-3x+1', color: initialPrimaryColor || '#38bdf8' },
-        ...(initialExtraEquations || []).map((eq, idx) => ({
-          id: eq.id || `curve_${idx + 2}`,
-          equation: eq.equation,
-          color: eq.color || MULTI_CURVE_COLORS[(idx + 1) % MULTI_CURVE_COLORS.length],
-        })),
-      ];
-      const clampedIdx = Math.max(0, Math.min(nextSeries.length - 1, initialActiveSeriesIndex));
-      setSeriesList(nextSeries);
-      setActiveSeriesIdx(clampedIdx);
-
-      const targetEq = nextSeries[clampedIdx]?.equation || initialFormula;
-      const split = splitFormulaPrefix(targetEq);
-      setLhsPrefix(split.prefix);
-      setRhsExpr(split.rhs);
-      setCursorPos(split.rhs.length);
-      if (split.prefix === 'x(t)' || split.prefix === 'v(t)' || split.prefix === 'a(t)') {
-        setActiveTab('vatly12');
-      } else {
-        setActiveTab('toan12');
+    return () => {
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
       }
-      requestAnimationFrame(() => {
-        if (inputRef.current) {
-          inputRef.current.focus({ preventScroll: true });
-          const len = split.rhs.length;
-          try {
-            inputRef.current.setSelectionRange(len, len);
-          } catch (_) {}
-        }
-      });
+      if (pressedKeyTimerRef.current !== null) {
+        window.clearTimeout(pressedKeyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
     }
+
+    const safeExtras = initialExtraEquations || EMPTY_EXTRA_EQUATIONS;
+    const initKey = JSON.stringify({
+      initialFormula: initialFormula ?? 'y = ',
+      initialPrimaryColor: initialPrimaryColor || '#38bdf8',
+      safeExtras,
+      initialActiveSeriesIndex,
+    });
+
+    if (wasOpenRef.current && lastInitKeyRef.current === initKey) {
+      return;
+    }
+    wasOpenRef.current = true;
+    lastInitKeyRef.current = initKey;
+
+    const nextSeries: Array<{ id: string; equation: string; color: string }> = [
+      { id: 'primary', equation: initialFormula || 'y = ', color: initialPrimaryColor || '#38bdf8' },
+      ...safeExtras.map((eq, idx) => ({
+        id: eq.id || `curve_${idx + 2}`,
+        equation: eq.equation,
+        color: eq.color || MULTI_CURVE_COLORS[(idx + 1) % MULTI_CURVE_COLORS.length],
+      })),
+    ];
+    const clampedIdx = Math.max(0, Math.min(nextSeries.length - 1, initialActiveSeriesIndex));
+    setSeriesList(nextSeries);
+    setActiveSeriesIdx(clampedIdx);
+
+    const targetEq = nextSeries[clampedIdx]?.equation || initialFormula;
+    const split = splitFormulaPrefix(targetEq);
+    setLhsPrefix(split.prefix);
+    setRhsExpr(split.rhs);
+    setCursorPos(split.rhs.length);
+    if (split.prefix === 'x(t)' || split.prefix === 'v(t)' || split.prefix === 'a(t)') {
+      setActiveTab('vatly12');
+    } else {
+      setActiveTab('toan12');
+    }
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus({ preventScroll: true });
+        const len = split.rhs.length;
+        try {
+          inputRef.current.setSelectionRange(len, len);
+        } catch (_) {}
+      }
+    });
   }, [isOpen, initialFormula, initialPrimaryColor, initialExtraEquations, initialActiveSeriesIndex]);
 
   const fullFormula = `${lhsPrefix} = ${rhsExpr}`;
-  const deferredFullFormula = React.useDeferredValue(fullFormula);
-  const deferredRhs = React.useDeferredValue(rhsExpr);
-  const deferredCursor = React.useDeferredValue(cursorPos);
-  const deferredPrefix = React.useDeferredValue(lhsPrefix);
 
   const parsed = useMemo(() => {
-    return compileMathExpression(deferredFullFormula);
-  }, [deferredFullFormula]);
+    return compileMathExpression(fullFormula);
+  }, [fullFormula]);
 
-  // Live Casio Natural-V.P.A.M. KaTeX HTML with direct tap/click positional attributes
+  // Synchronous Live Casio Natural-V.P.A.M. KaTeX HTML (0ms lag on every tap/navigation)
   const katexHtml = useMemo(() => {
     try {
-      const latexWithCursor = formatRhsWithCursorToLatex(deferredRhs, deferredCursor, deferredPrefix);
+      const latexWithCursor = formatRhsWithCursorToLatex(rhsExpr, cursorPos, lhsPrefix);
       return katex.renderToString(latexWithCursor, {
         displayMode: true,
         throwOnError: false,
@@ -227,7 +288,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
     } catch {
       return null;
     }
-  }, [deferredRhs, deferredCursor, deferredPrefix]);
+  }, [rhsExpr, cursorPos, lhsPrefix]);
 
   const slotHint = useMemo(() => describeCursorSlot(rhsExpr, cursorPos), [rhsExpr, cursorPos]);
 
@@ -287,10 +348,65 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
   if (!isOpen) return null;
 
+  const triggerKeyFeedback = (keyId?: string, soundKind: 'key' | 'nav' | 'action' = 'key') => {
+    playCasioKeyTick(soundKind);
+    if (!keyId) return;
+    setPressedKeyId(keyId);
+    if (pressedKeyTimerRef.current !== null) {
+      window.clearTimeout(pressedKeyTimerRef.current);
+    }
+    pressedKeyTimerRef.current = window.setTimeout(() => {
+      setPressedKeyId(null);
+      pressedKeyTimerRef.current = null;
+    }, 115);
+  };
+
+  const bindKeyPress = (action: () => void, keyId?: string, soundKind: 'key' | 'nav' | 'action' = 'key') => ({
+    'data-pressed': keyId && pressedKeyId === keyId ? 'true' : undefined,
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      pointerHandledRef.current = true;
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
+      }
+      pointerResetTimerRef.current = window.setTimeout(() => {
+        pointerHandledRef.current = false;
+        pointerResetTimerRef.current = null;
+      }, 400);
+      triggerKeyFeedback(keyId, soundKind);
+      action();
+    },
+    onClick: (e: React.MouseEvent<HTMLElement>) => {
+      e.stopPropagation();
+      if (pointerHandledRef.current) {
+        pointerHandledRef.current = false;
+        if (pointerResetTimerRef.current !== null) {
+          window.clearTimeout(pointerResetTimerRef.current);
+          pointerResetTimerRef.current = null;
+        }
+        return;
+      }
+      triggerKeyFeedback(keyId, soundKind);
+      action();
+    },
+  });
+
+  const getActiveSelection = () => {
+    const input = inputRef.current;
+    if (input && typeof document !== 'undefined' && document.activeElement === input && input.selectionStart !== null) {
+      const start = Math.max(0, Math.min(rhsExpr.length, input.selectionStart));
+      const end = Math.max(start, Math.min(rhsExpr.length, input.selectionEnd ?? start));
+      return { start, end };
+    }
+    const safePos = Math.max(0, Math.min(rhsExpr.length, cursorPos));
+    return { start: safePos, end: safePos };
+  };
+
   const syncCursorFromInput = () => {
     const input = inputRef.current;
     if (input) {
-      setCursorPos(input.selectionStart ?? rhsExpr.length);
+      setCursorPos(Math.max(0, Math.min(rhsExpr.length, input.selectionStart ?? rhsExpr.length)));
     }
   };
 
@@ -494,18 +610,14 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const insertSymbol = (sym: string, cursorOffset?: number) => {
-    const input = inputRef.current;
-    const start = input ? (input.selectionStart ?? cursorPos) : rhsExpr.length;
-    const end = input ? (input.selectionEnd ?? cursorPos) : rhsExpr.length;
+    const { start, end } = getActiveSelection();
     const nextVal = rhsExpr.substring(0, start) + sym + rhsExpr.substring(end);
     const nextPos = cursorOffset !== undefined ? start + cursorOffset : start + sym.length;
     applyRhsChange(nextVal, nextPos);
   };
 
   const insertSmartPower = (powerStr: '^2' | '^3' | '^()') => {
-    const input = inputRef.current;
-    const start = input ? (input.selectionStart ?? cursorPos) : rhsExpr.length;
-    const end = input ? (input.selectionEnd ?? cursorPos) : rhsExpr.length;
+    const { start, end } = getActiveSelection();
     const selected = rhsExpr.substring(start, end).trim();
 
     if (selected.length > 0 && powerStr === '^()') {
@@ -534,9 +646,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const insertTemplateWrapper = (fnName: string) => {
-    const input = inputRef.current;
-    const start = input ? (input.selectionStart ?? cursorPos) : rhsExpr.length;
-    const end = input ? (input.selectionEnd ?? cursorPos) : rhsExpr.length;
+    const { start, end } = getActiveSelection();
     const selected = rhsExpr.substring(start, end).trim();
 
     if (selected.length > 0) {
@@ -551,9 +661,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const handleInsertFractionMathType = () => {
-    const input = inputRef.current;
-    const start = input ? (input.selectionStart ?? cursorPos) : rhsExpr.length;
-    const end = input ? (input.selectionEnd ?? cursorPos) : rhsExpr.length;
+    const { start, end } = getActiveSelection();
     const selected = rhsExpr.substring(start, end).trim();
 
     if (selected.length > 0) {
@@ -569,8 +677,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const handleNextMathSlot = (reverse = false) => {
-    const input = inputRef.current;
-    const cur = input ? (input.selectionStart ?? cursorPos) : cursorPos;
+    const cur = getActiveSelection().start;
 
     if (!reverse) {
       const rest = rhsExpr.slice(cur);
@@ -604,8 +711,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const handleMoveCursorLeft = () => {
-    const input = inputRef.current;
-    const cur = input ? (input.selectionStart ?? cursorPos) : cursorPos;
+    const cur = getActiveSelection().start;
     if (cur <= 0) {
       applyRhsChange(rhsExpr, 0);
       return;
@@ -621,6 +727,10 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
       applyRhsChange(rhsExpr, cur - tokenLeftMatch[0].length);
       return;
     }
+    if (before.endsWith('^')) {
+      applyRhsChange(rhsExpr, cur - 1);
+      return;
+    }
 
     let nextPos = cur - 1;
     while (nextPos > 0 && /[a-zA-Z]/.test(rhsExpr[nextPos - 1]) && /[a-zA-Z]/.test(rhsExpr[nextPos])) {
@@ -629,9 +739,32 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
     applyRhsChange(rhsExpr, Math.max(0, nextPos));
   };
 
+  const tryExitInlineExponent = (cur: number): boolean => {
+    const before = rhsExpr.slice(0, cur);
+    const after = rhsExpr.slice(cur);
+    const inlinePowMatch = before.match(/(\^)(-?[0-9a-zA-Zπ.]+)$/);
+    if (inlinePowMatch && inlinePowMatch.index !== undefined) {
+      // Only wrap/exit if cursor is at the end of the exponent token
+      if (after.length === 0 || !/[0-9a-zA-Zπ.]/.test(after[0])) {
+        const expText = inlinePowMatch[2];
+        const prefixBeforePow = before.slice(0, inlinePowMatch.index);
+        const wrapped = `${prefixBeforePow}^(${expText})`;
+        const nextVal = `${wrapped}${after}`;
+        applyRhsChange(nextVal, wrapped.length);
+        return true;
+      }
+    }
+    return false;
+  };
+
   const handleMoveCursorRight = () => {
-    const input = inputRef.current;
-    const cur = input ? (input.selectionEnd ?? cursorPos) : cursorPos;
+    const cur = getActiveSelection().end;
+
+    // 1. If cursor is at the end of an inline unparenthesized exponent (e.g. x^2|), wrap as x^(2) and exit onto baseline x^(2)|
+    if (tryExitInlineExponent(cur)) {
+      return;
+    }
+
     if (cur >= rhsExpr.length) {
       applyRhsChange(rhsExpr, rhsExpr.length);
       return;
@@ -647,6 +780,10 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
       applyRhsChange(rhsExpr, cur + tokenRightMatch[0].length);
       return;
     }
+    if (after.startsWith('^')) {
+      applyRhsChange(rhsExpr, cur + 1);
+      return;
+    }
 
     let nextPos = cur + 1;
     while (nextPos < rhsExpr.length && /[a-zA-Z]/.test(rhsExpr[nextPos - 1]) && /[a-zA-Z]/.test(rhsExpr[nextPos])) {
@@ -659,8 +796,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const handleMoveCursorUp = () => {
-    const input = inputRef.current;
-    const cur = input ? (input.selectionStart ?? cursorPos) : cursorPos;
+    const cur = getActiveSelection().start;
     const before = rhsExpr.slice(0, cur);
 
     const denMatch = before.match(/\)\s*\/\s*\(([^()]*)$/);
@@ -704,10 +840,13 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const handleMoveCursorDown = () => {
-    const input = inputRef.current;
-    const cur = input ? (input.selectionStart ?? cursorPos) : cursorPos;
+    const cur = getActiveSelection().start;
     const before = rhsExpr.slice(0, cur);
     const rest = rhsExpr.slice(cur);
+
+    if (tryExitInlineExponent(cur)) {
+      return;
+    }
 
     const openIdx = before.lastIndexOf('^(');
     if (openIdx !== -1) {
@@ -745,9 +884,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
   };
 
   const handleDeleteChar = () => {
-    const input = inputRef.current;
-    const start = input ? (input.selectionStart ?? cursorPos) : rhsExpr.length;
-    const end = input ? (input.selectionEnd ?? cursorPos) : rhsExpr.length;
+    const { start, end } = getActiveSelection();
 
     if (start !== end) {
       const nextVal = rhsExpr.substring(0, start) + rhsExpr.substring(end);
@@ -826,18 +963,25 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
   const isApplyDisabled = !rhsExpr.trim() || Boolean(parsed.error);
 
-  // Shared Authentic Casio fx-580VN X Key Styles (3 strict tonal families)
+  // Shared Authentic Casio fx-580VN X Key Styles (3 strict tonal families + smooth tactile depression)
   const casioDarkKeyClass =
-    'rounded-[9px] bg-gradient-to-b from-[#3d434f] via-[#282c36] to-[#1b1e25] hover:from-[#4b5260] hover:to-[#242831] text-white border-t border-x border-zinc-400/45 shadow-[0_2.5px_0_#090b0e,0_3px_5px_rgba(0,0,0,0.45)] active:translate-y-[1.5px] active:scale-[0.97] transition-all duration-75 cursor-pointer select-none flex flex-col items-center justify-center';
+    'rounded-[9px] bg-gradient-to-b from-[#3d434f] via-[#282c36] to-[#1b1e25] hover:from-[#4b5260] hover:to-[#242831] text-white border-t border-x border-zinc-400/45 shadow-[0_3px_0_#090b0e,0_3px_6px_rgba(0,0,0,0.45)] active:translate-y-[2.5px] active:scale-[0.96] active:shadow-[0_1px_0_#090b0e] active:brightness-110 data-[pressed=true]:translate-y-[2.5px] data-[pressed=true]:scale-[0.96] data-[pressed=true]:shadow-[0_1px_0_#090b0e] data-[pressed=true]:brightness-115 transition-[transform,box-shadow,filter] duration-75 ease-out cursor-pointer select-none flex flex-col items-center justify-center touch-manipulation';
 
   const casioIvoryKeyClass =
-    'rounded-[9px] bg-gradient-to-b from-[#ffffff] via-[#eef1f6] to-[#d6dbe4] hover:from-[#ffffff] hover:to-[#e2e7ef] text-zinc-950 border-t border-x border-white shadow-[0_3px_0_#6b7280,0_3px_5px_rgba(0,0,0,0.45)] active:translate-y-[1.5px] active:scale-[0.97] transition-all duration-75 cursor-pointer select-none flex items-center justify-center';
+    'rounded-[9px] bg-gradient-to-b from-[#ffffff] via-[#eef1f6] to-[#d6dbe4] hover:from-[#ffffff] hover:to-[#e2e7ef] text-zinc-950 border-t border-x border-white shadow-[0_3.5px_0_#6b7280,0_3px_6px_rgba(0,0,0,0.45)] active:translate-y-[2.5px] active:scale-[0.96] active:shadow-[0_1px_0_#6b7280] active:brightness-95 data-[pressed=true]:translate-y-[2.5px] data-[pressed=true]:scale-[0.96] data-[pressed=true]:shadow-[0_1px_0_#6b7280] data-[pressed=true]:bg-[#dbe4f0] transition-[transform,box-shadow,filter] duration-75 ease-out cursor-pointer select-none flex items-center justify-center touch-manipulation';
 
   const casioBlueKeyClass =
-    'rounded-[9px] bg-gradient-to-b from-[#3d70a3] via-[#2a5682] to-[#1d3d5e] hover:from-[#4981b8] hover:to-[#244a72] text-white border-t border-x border-[#8abae6]/55 shadow-[0_3px_0_#0d1f33,0_3px_5px_rgba(0,0,0,0.45)] active:translate-y-[1.5px] active:scale-[0.97] transition-all duration-75 cursor-pointer select-none flex items-center justify-center';
+    'rounded-[9px] bg-gradient-to-b from-[#3d70a3] via-[#2a5682] to-[#1d3d5e] hover:from-[#4981b8] hover:to-[#244a72] text-white border-t border-x border-[#8abae6]/55 shadow-[0_3.5px_0_#0d1f33,0_3px_6px_rgba(0,0,0,0.45)] active:translate-y-[2.5px] active:scale-[0.96] active:shadow-[0_1px_0_#0d1f33] active:brightness-110 data-[pressed=true]:translate-y-[2.5px] data-[pressed=true]:scale-[0.96] data-[pressed=true]:shadow-[0_1px_0_#0d1f33] data-[pressed=true]:brightness-115 transition-[transform,box-shadow,filter] duration-75 ease-out cursor-pointer select-none flex items-center justify-center touch-manipulation';
+
+  const lcdFormulaSizeClass =
+    rhsExpr.length <= 14
+      ? '[&_.katex]:text-[3.35rem] sm:[&_.katex]:text-[4rem] xl:[&_.katex]:text-[4.45rem]'
+      : rhsExpr.length <= 26
+        ? '[&_.katex]:text-[2.75rem] sm:[&_.katex]:text-[3.25rem] xl:[&_.katex]:text-[3.65rem]'
+        : '[&_.katex]:text-[2.2rem] sm:[&_.katex]:text-[2.65rem] xl:[&_.katex]:text-[3rem]';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 select-none animate-in fade-in duration-100">
+    <div className="fixed inset-0 z-[10080] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3 select-none animate-in fade-in duration-100">
       {/* Authentic Casio fx-580VN X Metallic & Matte Graphite Chassis */}
       <div
         className="w-full max-w-[1140px] max-h-[96vh] overflow-y-auto lg:overflow-hidden rounded-[26px] p-[6px] shadow-[0_28px_70px_rgba(0,0,0,0.85)]"
@@ -903,10 +1047,12 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-600/70 transition-colors cursor-pointer"
-                title="Đóng"
+                className="min-w-[40px] min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white border-2 border-rose-300/85 shadow-[0_4px_14px_rgba(225,29,72,0.5)] transition-all cursor-pointer flex items-center justify-center gap-1.5 font-black text-xs active:scale-95 shrink-0"
+                title="Đóng cửa sổ"
+                aria-label="Đóng"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5 stroke-[2.75]" />
+                <span>Đóng</span>
               </button>
             </div>
           </div>
@@ -994,7 +1140,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
               <div className="flex-1 flex flex-col rounded-2xl p-[5px] bg-[#101216] border border-zinc-700 shadow-[inset_0_3px_8px_rgba(0,0,0,0.85)]">
                 <div
                   onPointerDown={handleLcdPointerDown}
-                  className="flex-1 min-h-[240px] sm:min-h-[280px] rounded-[11px] px-3.5 py-2.5 flex flex-col justify-between border border-[#8f9d8b] shadow-[inset_0_3px_7px_rgba(0,0,0,0.3)] relative cursor-text overflow-hidden"
+                  className="flex-1 min-h-[250px] sm:min-h-[295px] rounded-[11px] px-3.5 py-2.5 flex flex-col justify-between border border-[#8f9d8b] shadow-[inset_0_3px_7px_rgba(0,0,0,0.3)] relative cursor-text overflow-hidden"
                   style={{
                     background: 'linear-gradient(180deg, #cad5c6 0%, #bfccb9 60%, #b4c1ae 100%)',
                   }}
@@ -1002,6 +1148,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   <input
                     ref={inputRef}
                     type="text"
+                    inputMode="none"
                     value={rhsExpr}
                       onChange={(e) => {
                         const stripped = stripAccidentalLhsPrefix(e.target.value);
@@ -1015,6 +1162,12 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                         if (e.key === 'Tab') {
                           e.preventDefault();
                           handleNextMathSlot(e.shiftKey);
+                        } else if (e.key === 'ArrowLeft') {
+                          e.preventDefault();
+                          handleMoveCursorLeft();
+                        } else if (e.key === 'ArrowRight') {
+                          e.preventDefault();
+                          handleMoveCursorRight();
                         } else if (e.key === 'ArrowUp') {
                           e.preventDefault();
                           handleMoveCursorUp();
@@ -1052,7 +1205,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   {/* Interactive Tappable Formula Body */}
                   <div
                     ref={lcdFormulaRef}
-                    className="py-5 flex-1 flex items-center justify-center overflow-x-auto text-[#0d150e] [&_.katex-display]:my-0 [&_.katex-display]:py-0 [&_.katex]:text-4xl sm:[&_.katex]:text-[2.75rem] xl:[&_.katex]:text-[3rem] [&_.katex]:text-[#0d150e] select-none"
+                    className={`py-4 px-2 flex-1 flex items-center justify-center overflow-x-auto text-[#0d150e] [&_.katex-display]:my-0 [&_.katex-display]:py-0 ${lcdFormulaSizeClass} [&_.katex]:text-[#0d150e] select-none`}
                   >
                     {katexHtml ? (
                       <div
@@ -1060,7 +1213,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                         dangerouslySetInnerHTML={{ __html: katexHtml }}
                       />
                     ) : (
-                      <span className="text-4xl font-serif text-[#0d150e]">
+                      <span className="text-[3.35rem] sm:text-[4rem] font-serif text-[#0d150e]">
                         {lhsPrefix} = {rhsExpr || '□'}
                       </span>
                     )}
@@ -1104,10 +1257,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                       <button
                         key={t}
                         type="button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          handleSetPeriodT(t);
-                        }}
+                        {...bindKeyPress(() => handleSetPeriodT(t))}
                         className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
                           Math.abs(currentPeriodT - t) < 0.05
                             ? 'bg-[#2a5682] text-white border border-[#7fb0e0]/60'
@@ -1158,11 +1308,10 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                     <button
                       key={preset.label}
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
+                      {...bindKeyPress(() => {
                         setLhsPrefix(preset.prefix);
                         applyRhsChange(preset.rhs, preset.rhs.length, preset.prefix);
-                      }}
+                      })}
                       className="px-2.5 py-1.5 rounded-lg bg-[#22252d] hover:bg-[#2c313b] border border-zinc-700 hover:border-zinc-400 text-left transition-colors active:scale-95 cursor-pointer"
                     >
                       <div className="text-[11px] font-bold text-[#ffd644] truncate">
@@ -1181,9 +1330,10 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs sm:text-sm font-bold border border-zinc-600/80 transition-colors cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs sm:text-sm font-bold border border-rose-300/60 shadow-md flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
                 >
-                  Đóng
+                  <X className="w-4 h-4 stroke-[2.5]" />
+                  <span>Đóng</span>
                 </button>
 
                 <button
@@ -1222,10 +1372,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   {/* Row 1: MathType Structures */}
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      handleInsertFractionMathType();
-                    }}
+                    {...bindKeyPress(handleInsertFractionMathType, 'frac')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1`}
                     title="Chèn phân số Tử / Mẫu"
                   >
@@ -1239,10 +1386,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSmartPower('^()');
-                    }}
+                    {...bindKeyPress(() => insertSmartPower('^()'), 'pow')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Số mũ tùy ý □^■"
                   >
@@ -1254,10 +1398,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSmartPower('^2');
-                    }}
+                    {...bindKeyPress(() => insertSmartPower('^2'), 'sq')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Bình phương x²"
                   >
@@ -1267,10 +1408,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSmartPower('^3');
-                    }}
+                    {...bindKeyPress(() => insertSmartPower('^3'), 'cb')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Lập phương x³"
                   >
@@ -1280,10 +1418,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertTemplateWrapper('√');
-                    }}
+                    {...bindKeyPress(() => insertTemplateWrapper('√'), 'sqrt')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Căn bậc hai √(□)"
                   >
@@ -1294,10 +1429,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   {/* Row 2: Roots, Abs, Exp, Log */}
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertTemplateWrapper('∛');
-                    }}
+                    {...bindKeyPress(() => insertTemplateWrapper('∛'), 'cbrt')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Căn bậc ba ∛(□)"
                   >
@@ -1307,10 +1439,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertTemplateWrapper('abs');
-                    }}
+                    {...bindKeyPress(() => insertTemplateWrapper('abs'), 'abs')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Giá trị tuyệt đối |□|"
                   >
@@ -1320,10 +1449,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol('e^()', 3);
-                    }}
+                    {...bindKeyPress(() => insertSymbol('e^()', 3), 'exp')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Hàm mũ e^□"
                   >
@@ -1335,10 +1461,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertTemplateWrapper('ln');
-                    }}
+                    {...bindKeyPress(() => insertTemplateWrapper('ln'), 'ln')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Logarit tự nhiên ln(□)"
                   >
@@ -1348,10 +1471,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertTemplateWrapper('log10');
-                    }}
+                    {...bindKeyPress(() => insertTemplateWrapper('log10'), 'log10')}
                     className={`${casioDarkKeyClass} min-h-[42px] py-1 font-serif`}
                     title="Logarit thập phân log(□)"
                   >
@@ -1364,10 +1484,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                     <button
                       key={fn}
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        insertTemplateWrapper(fn);
-                      }}
+                      {...bindKeyPress(() => insertTemplateWrapper(fn), `fn_${fn}`)}
                       className={`${casioDarkKeyClass} min-h-[40px] font-serif text-base font-bold`}
                     >
                       <span>{fn}</span>
@@ -1376,10 +1493,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol('π');
-                    }}
+                    {...bindKeyPress(() => insertSymbol('π'), 'pi')}
                     className={`${casioDarkKeyClass} min-h-[40px] font-serif text-lg font-bold`}
                     title="Hằng số Pi (π)"
                   >
@@ -1389,10 +1503,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   {/* Row 4: Variables x, t, e & Brackets */}
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol('x');
-                    }}
+                    {...bindKeyPress(() => insertSymbol('x'), 'var_x')}
                     className={`${casioDarkKeyClass} min-h-[40px] font-serif italic text-xl font-black`}
                     title="Biến x"
                   >
@@ -1401,10 +1512,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol('t');
-                    }}
+                    {...bindKeyPress(() => insertSymbol('t'), 'var_t')}
                     className={`${casioDarkKeyClass} min-h-[40px] font-serif italic text-xl font-bold`}
                     title="Biến thời gian t"
                   >
@@ -1413,10 +1521,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol('e');
-                    }}
+                    {...bindKeyPress(() => insertSymbol('e'), 'var_e')}
                     className={`${casioDarkKeyClass} min-h-[40px] font-serif italic text-lg font-bold`}
                     title="Hằng số Euler e"
                   >
@@ -1425,10 +1530,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol('(');
-                    }}
+                    {...bindKeyPress(() => insertSymbol('('), 'lparen')}
                     className={`${casioDarkKeyClass} min-h-[40px] font-mono text-lg font-bold`}
                     title="Mở ngoặc ("
                   >
@@ -1437,10 +1539,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol(')');
-                    }}
+                    {...bindKeyPress(() => insertSymbol(')'), 'rparen')}
                     className={`${casioDarkKeyClass} min-h-[40px] font-mono text-lg font-bold`}
                     title="Đóng ngoặc )"
                   >
@@ -1455,11 +1554,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row gap-1.5 flex-1">
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      applyRhsChange(rhsExpr, 0);
-                    }}
+                    {...bindKeyPress(() => applyRhsChange(rhsExpr, 0), 'nav_home', 'nav')}
                     className={`${casioDarkKeyClass} flex-1 min-h-[40px] px-2.5 text-xs font-bold flex-row gap-1`}
                     title="Đưa con trỏ về ngay sau dấu ="
                   >
@@ -1468,11 +1563,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   </button>
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleNextMathSlot(true);
-                    }}
+                    {...bindKeyPress(() => handleNextMathSlot(true), 'nav_prev_slot', 'nav')}
                     className={`${casioDarkKeyClass} flex-1 min-h-[40px] px-2.5 text-xs font-bold flex-row gap-1`}
                     title="Quay lại ô / tử số trước"
                   >
@@ -1481,9 +1572,9 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   </button>
                 </div>
 
-                {/* CENTER CIRCULAR CASIO D-PAD */}
+                {/* CENTER CIRCULAR CASIO D-PAD (ENLARGED 132px FOR EFFORTLESS TOUCH & CLICK) */}
                 <div
-                  className="relative w-[116px] h-[116px] rounded-full p-[3.5px] shrink-0 shadow-[0_5px_14px_rgba(0,0,0,0.75),inset_0_1px_2px_rgba(255,255,255,0.85)] border border-zinc-400"
+                  className="relative w-[132px] h-[132px] rounded-full p-[4px] shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.8),inset_0_1px_2px_rgba(255,255,255,0.85)] border border-zinc-400"
                   style={{
                     background:
                       'radial-gradient(circle at 38% 28%, #f3f4f6 0%, #d1d5db 44%, #9ca3af 80%, #6b7280 100%)',
@@ -1499,68 +1590,48 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                     {/* UP ▲ */}
                     <button
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleMoveCursorUp();
-                      }}
-                      className="absolute top-0 left-1/2 -translate-x-1/2 w-[50px] h-[34px] flex items-center justify-center text-zinc-900 hover:bg-white/40 active:bg-white/60 rounded-t-full cursor-pointer transition-colors"
+                      {...bindKeyPress(handleMoveCursorUp, 'dpad_up', 'nav')}
+                      className="absolute top-0 left-1/2 -translate-x-1/2 w-[64px] h-[42px] z-10 flex items-start justify-center pt-2 text-zinc-900 hover:bg-sky-400/25 active:bg-sky-400/45 active:scale-95 data-[pressed=true]:bg-sky-400/45 data-[pressed=true]:scale-95 rounded-t-full cursor-pointer transition-all duration-75 touch-manipulation"
                       title="Lên Tử số hoặc vào Số mũ"
                     >
-                      <span className="text-xs leading-none font-black">▲</span>
+                      <span className="text-sm leading-none font-black">▲</span>
                     </button>
 
                     {/* DOWN ▼ */}
                     <button
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleMoveCursorDown();
-                      }}
-                      className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[50px] h-[34px] flex items-center justify-center text-zinc-900 hover:bg-white/40 active:bg-white/60 rounded-b-full cursor-pointer transition-colors"
+                      {...bindKeyPress(handleMoveCursorDown, 'dpad_down', 'nav')}
+                      className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[64px] h-[42px] z-10 flex items-end justify-center pb-2 text-zinc-900 hover:bg-sky-400/25 active:bg-sky-400/45 active:scale-95 data-[pressed=true]:bg-sky-400/45 data-[pressed=true]:scale-95 rounded-b-full cursor-pointer transition-all duration-75 touch-manipulation"
                       title="Xuống Mẫu số hoặc thoát Số mũ"
                     >
-                      <span className="text-xs leading-none font-black">▼</span>
+                      <span className="text-sm leading-none font-black">▼</span>
                     </button>
 
                     {/* LEFT ◀ */}
                     <button
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleMoveCursorLeft();
-                      }}
-                      className="absolute left-0 top-1/2 -translate-y-1/2 w-[34px] h-[50px] flex items-center justify-center text-zinc-900 hover:bg-white/40 active:bg-white/60 rounded-l-full cursor-pointer transition-colors"
+                      {...bindKeyPress(handleMoveCursorLeft, 'dpad_left', 'nav')}
+                      className="absolute left-0 top-1/2 -translate-y-1/2 w-[42px] h-[64px] z-10 flex items-center justify-start pl-2 text-zinc-900 hover:bg-sky-400/25 active:bg-sky-400/45 active:scale-95 data-[pressed=true]:bg-sky-400/45 data-[pressed=true]:scale-95 rounded-l-full cursor-pointer transition-all duration-75 touch-manipulation"
                       title="Di chuyển con trỏ sang trái"
                     >
-                      <span className="text-xs leading-none font-black">◀</span>
+                      <span className="text-sm leading-none font-black">◀</span>
                     </button>
 
                     {/* RIGHT ▶ */}
                     <button
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleMoveCursorRight();
-                      }}
-                      className="absolute right-0 top-1/2 -translate-y-1/2 w-[34px] h-[50px] flex items-center justify-center text-zinc-900 hover:bg-white/40 active:bg-white/60 rounded-r-full cursor-pointer transition-colors"
+                      {...bindKeyPress(handleMoveCursorRight, 'dpad_right', 'nav')}
+                      className="absolute right-0 top-1/2 -translate-y-1/2 w-[42px] h-[64px] z-10 flex items-center justify-end pr-2 text-zinc-900 hover:bg-sky-400/25 active:bg-sky-400/45 active:scale-95 data-[pressed=true]:bg-sky-400/45 data-[pressed=true]:scale-95 rounded-r-full cursor-pointer transition-all duration-75 touch-manipulation"
                       title="Di chuyển con trỏ sang phải"
                     >
-                      <span className="text-xs leading-none font-black">▶</span>
+                      <span className="text-sm leading-none font-black">▶</span>
                     </button>
 
                     {/* CENTER RING BUTTON (Ô tiếp / Tab) */}
                     <button
                       type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleNextMathSlot(false);
-                      }}
-                      className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[42px] h-[42px] rounded-full bg-gradient-to-b from-[#3f4654] to-[#1e222a] hover:from-[#4b5364] hover:to-[#272c36] text-white border-2 border-zinc-400 shadow-[0_2px_6px_rgba(0,0,0,0.6),inset_0_1px_1px_rgba(255,255,255,0.25)] active:scale-95 flex flex-col items-center justify-center cursor-pointer transition-all"
+                      {...bindKeyPress(() => handleNextMathSlot(false), 'dpad_center', 'nav')}
+                      className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[46px] h-[46px] z-20 rounded-full bg-gradient-to-b from-[#3f4654] to-[#1e222a] hover:from-[#4b5364] hover:to-[#272c36] text-white border-2 border-zinc-400 shadow-[0_2px_6px_rgba(0,0,0,0.6),inset_0_1px_1px_rgba(255,255,255,0.25)] active:scale-92 data-[pressed=true]:scale-92 flex flex-col items-center justify-center cursor-pointer transition-all duration-75 touch-manipulation"
                       title="Chuyển nhanh sang ô / mẫu số tiếp theo (Tab)"
                     >
                       <span className="text-[9.5px] font-black leading-none text-[#ffd644]">TAB</span>
@@ -1573,11 +1644,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row gap-1.5 flex-1">
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleNextMathSlot(false);
-                    }}
+                    {...bindKeyPress(() => handleNextMathSlot(false), 'nav_next_slot', 'nav')}
                     className={`${casioDarkKeyClass} flex-1 min-h-[40px] px-2.5 text-xs font-bold flex-row gap-1`}
                     title="Nhảy sang ô tiếp theo hoặc ra khỏi ngoặc"
                   >
@@ -1586,11 +1653,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   </button>
                   <button
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      applyRhsChange(rhsExpr, rhsExpr.length);
-                    }}
+                    {...bindKeyPress(() => applyRhsChange(rhsExpr, rhsExpr.length), 'nav_end', 'nav')}
                     className={`${casioDarkKeyClass} flex-1 min-h-[40px] px-2.5 text-xs font-bold flex-row gap-1`}
                     title="Đưa con trỏ ra cuối công thức"
                   >
@@ -1607,10 +1670,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   <button
                     key={d}
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol(d);
-                    }}
+                    {...bindKeyPress(() => insertSymbol(d), `num_${d}`)}
                     className={`${casioIvoryKeyClass} min-h-[46px]`}
                   >
                     {d}
@@ -1618,10 +1678,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 ))}
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    handleDeleteChar();
-                  }}
+                  {...bindKeyPress(handleDeleteChar, 'act_del', 'action')}
                   className={`${casioBlueKeyClass} min-h-[46px] font-sans text-xs sm:text-sm font-black gap-1`}
                   title="Xóa 1 ký tự trong biểu thức (giữ nguyên y =)"
                 >
@@ -1630,10 +1687,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    handleClearRhsOnly();
-                  }}
+                  {...bindKeyPress(handleClearRhsOnly, 'act_ac', 'action')}
                   className={`${casioBlueKeyClass} min-h-[46px] font-sans text-xs sm:text-sm font-black gap-1`}
                   title="Xóa toàn bộ công thức sau dấu = (giữ nguyên y =)"
                 >
@@ -1646,10 +1700,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   <button
                     key={d}
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol(d);
-                    }}
+                    {...bindKeyPress(() => insertSymbol(d), `num_${d}`)}
                     className={`${casioIvoryKeyClass} min-h-[46px]`}
                   >
                     {d}
@@ -1657,10 +1708,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 ))}
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('*');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('*'), 'op_mul')}
                   className={`${casioIvoryKeyClass} min-h-[46px] text-2xl`}
                   title="Phép nhân *"
                 >
@@ -1668,10 +1716,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('/');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('/'), 'op_div')}
                   className={`${casioIvoryKeyClass} min-h-[46px] text-2xl`}
                   title="Phép chia /"
                 >
@@ -1683,10 +1728,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                   <button
                     key={d}
                     type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      insertSymbol(d);
-                    }}
+                    {...bindKeyPress(() => insertSymbol(d), `num_${d}`)}
                     className={`${casioIvoryKeyClass} min-h-[46px]`}
                   >
                     {d}
@@ -1694,10 +1736,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 ))}
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('+');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('+'), 'op_add')}
                   className={`${casioIvoryKeyClass} min-h-[46px] text-2xl`}
                   title="Phép cộng +"
                 >
@@ -1705,10 +1744,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('-');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('-'), 'op_sub')}
                   className={`${casioIvoryKeyClass} min-h-[46px] text-2xl`}
                   title="Phép trừ -"
                 >
@@ -1718,20 +1754,14 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 {/* Row 4: 0 . (−) Tab ↵ Vẽ */}
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('0');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('0'), 'num_0')}
                   className={`${casioIvoryKeyClass} min-h-[46px]`}
                 >
                   0
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('.');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('.'), 'num_dot')}
                   className={`${casioIvoryKeyClass} min-h-[46px] text-2xl`}
                   title="Dấu thập phân"
                 >
@@ -1739,10 +1769,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    insertSymbol('-');
-                  }}
+                  {...bindKeyPress(() => insertSymbol('-'), 'num_neg')}
                   className={`${casioIvoryKeyClass} min-h-[46px] text-sm font-sans font-extrabold`}
                   title="Dấu âm (-)"
                 >
@@ -1750,10 +1777,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    handleNextMathSlot(false);
-                  }}
+                  {...bindKeyPress(() => handleNextMathSlot(false), 'act_tab', 'nav')}
                   className={`${casioDarkKeyClass} min-h-[46px] font-sans text-xs font-black flex-row gap-1`}
                   title="Chuyển sang ô tiếp theo (Tab)"
                 >
@@ -1762,10 +1786,7 @@ export const VirtualMathKeyboard: React.FC<VirtualMathKeyboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    handleSubmitFormula();
-                  }}
+                  {...bindKeyPress(handleSubmitFormula, 'act_apply', 'action')}
                   disabled={isApplyDisabled}
                   className={`min-h-[46px] rounded-[9px] font-sans text-xs sm:text-sm font-black flex items-center justify-center gap-1 transition-all duration-75 select-none ${
                     isApplyDisabled

@@ -15,6 +15,7 @@ import {
   Flame,
   Maximize2,
   Minimize2,
+  Music,
   X,
 } from 'lucide-react';
 import { ClassStudent } from '../types';
@@ -323,7 +324,7 @@ export const ChristmasTreeStudentGame: React.FC<ChristmasTreeStudentGameProps> =
   const [musicEnabled, setMusicEnabled] = useState<boolean>(false);
   const [carolId, setCarolId] = useState<CarolId>('jingle');
   const [hideControls, setHideControls] = useState<boolean>(false);
-  const [showSetup, setShowSetup] = useState<boolean>(false);
+  const [showMoreControls, setShowMoreControls] = useState<boolean>(false);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
 
   const [customClassTitle, setCustomClassTitle] = useState<string>(classNameLabel || '5A1');
@@ -484,7 +485,7 @@ export const ChristmasTreeStudentGame: React.FC<ChristmasTreeStudentGameProps> =
     scene.fog = new THREE.FogExp2(0x070d1e, 0.02);
 
     const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 140);
-    camera.position.set(0, 0.9, 13.4);
+    camera.position.set(0, 0.75, 14.0);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
@@ -513,7 +514,7 @@ export const ChristmasTreeStudentGame: React.FC<ChristmasTreeStudentGameProps> =
     controls.maxDistance = 21;
     controls.maxPolarAngle = Math.PI * 0.62;
     controls.minPolarAngle = Math.PI * 0.16;
-    controls.target.set(0, 0.4, 0);
+    controls.target.set(0, 0.2, 0);
 
     // Warm/cool studio lighting
     const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.85);
@@ -1297,227 +1298,238 @@ export const ChristmasTreeStudentGame: React.FC<ChristmasTreeStudentGameProps> =
       {/* Dedicated Isolated WebGL Mount Container */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Top Left Minimal Badge */}
-      {!hideControls && (
-        <div className="absolute top-3 left-3 z-20 flex items-center gap-2 pointer-events-none">
-          <div className="px-3 py-1.5 rounded-xl bg-slate-950/85 border border-amber-400/40 text-amber-200 text-xs font-black flex items-center gap-1.5 shadow-lg">
-            <span>🎄</span>
-            <span>CÂY THÔNG LỚP EM 3D</span>
-          </div>
-          <div className="hidden md:flex px-2.5 py-1.5 rounded-xl bg-slate-950/75 border border-white/15 text-slate-300 text-[11px] font-bold">
-            Kéo để xoay 360° • Cuộn để phóng to
-          </div>
+      {/* Subtle Wish Caption (Only when controls hidden or tucked cleanly above compact dock) */}
+      {customWish.trim() && (
+        <div
+          className={`absolute left-1/2 -translate-x-1/2 z-10 pointer-events-none text-center px-4 transition-all ${
+            hideControls ? 'bottom-4' : 'bottom-[68px]'
+          }`}
+        >
+          <p className="text-xs sm:text-sm font-bold italic tracking-wide text-amber-100/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] whitespace-nowrap">
+            {customWish}
+          </p>
         </div>
       )}
 
-      {/* Top Right Quick Actions (Setup, Expand, Eye Hide HUD) */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
-        {!hideControls && (
-          <>
+      {/* Restore Dock Button when user hides HUD for TV display */}
+      {hideControls && (
+        <button
+          type="button"
+          onClick={() => setHideControls(false)}
+          className="absolute bottom-3 right-3 z-20 p-2.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/20 text-amber-300 shadow-xl cursor-pointer transition-all"
+          title="Hiện thanh điều khiển"
+        >
+          <Eye className="w-4 h-4" />
+        </button>
+      )}
+
+      {/* Expanded Drawer/Popover (Contains all secondary controls so full tree remains unobstructed) */}
+      {showMoreControls && !hideControls && (
+        <div className="absolute bottom-[74px] left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-md bg-slate-950/95 border border-amber-400/40 rounded-2xl p-4 text-white shadow-2xl space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-white/10">
+            <span className="text-xs font-black text-amber-300 uppercase flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Mở rộng · Tùy chỉnh cây thông
+            </span>
             <button
               type="button"
-              onClick={() => setShowSetup((v) => !v)}
-              className="px-3 py-1.5 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg cursor-pointer transition-all"
-              title="Thiết lập tên lớp, lời chúc chân cây thông"
+              onClick={() => setShowMoreControls(false)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Đóng"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Thiết lập</span>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-300 mb-1">Bản nhạc Noel</label>
+              <select
+                value={carolId}
+                onChange={(e) => {
+                  setCarolId(e.target.value as CarolId);
+                  if (!musicEnabled) setMusicEnabled(true);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-amber-400/40 text-amber-200 font-bold cursor-pointer focus:outline-none"
+              >
+                <option value="jingle" className="bg-slate-900">🔔 Jingle Bells</option>
+                <option value="wish" className="bg-slate-900">🎄 We Wish You</option>
+                <option value="silent" className="bg-slate-900">🌙 Silent Night</option>
+                <option value="deck" className="bg-slate-900">🎶 Deck the Halls</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-300 mb-1">Chủ đề màu</label>
+              <select
+                value={themeId}
+                onChange={(e) => setThemeId(e.target.value as TreeThemeId)}
+                className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-amber-400/40 text-amber-200 font-bold cursor-pointer focus:outline-none"
+              >
+                <option value="classic">🎄 Giáng Sinh Cổ Điển</option>
+                <option value="aurora">🌌 Bắc Cực Quang</option>
+                <option value="gold">✨ Vàng Kim</option>
+                <option value="pastel">🍬 Kẹo Ngọt Pastel</option>
+              </select>
+            </div>
+
+            <div className="col-span-2">
+              <label className="block text-[11px] font-bold text-slate-300 mb-1">Hiệu ứng tên học sinh</label>
+              <select
+                value={effectId}
+                onChange={(e) => setEffectId(e.target.value as TreeEffectId)}
+                className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-indigo-400/40 text-indigo-200 font-bold cursor-pointer focus:outline-none"
+              >
+                <option value="converge">✨ Tụ hội phép màu</option>
+                <option value="tiers">🌲 Thắp sáng từng tầng</option>
+                <option value="twinkle">⭐ Lấp lánh hiện hình</option>
+                <option value="orbit3d">🔄 Xoay 3D lung linh</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setHighlightedIds([]);
+                setRevealTrigger((v) => v + 1);
+              }}
+              className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-white/10"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+              <span>Chạy lại</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSnowEnabled((v) => !v)}
+              className={`px-2.5 py-2 rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-pointer border transition-all ${
+                snowEnabled
+                  ? 'bg-sky-500/25 border-sky-400/60 text-sky-200'
+                  : 'bg-slate-800 border-white/10 text-slate-400'
+              }`}
+            >
+              <Snowflake className="w-3.5 h-3.5" />
+              <span>Tuyết: {snowEnabled ? 'BẬT' : 'TẮT'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFireworkTrigger((v) => v + 1)}
+              className="px-2.5 py-2 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95"
+            >
+              <Flame className="w-3.5 h-3.5 text-amber-300" />
+              <span>Pháo hoa</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSantaEnabled((v) => !v)}
+              className={`px-2.5 py-2 rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-pointer border transition-all ${
+                santaEnabled
+                  ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
+                  : 'bg-slate-800 border-white/10 text-slate-400'
+              }`}
+            >
+              <span>🎅</span>
+              <span>Ông già Noel</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsExpanded((v) => !v)}
-              className="p-2 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-white/20 text-slate-200 hover:text-white shadow-lg cursor-pointer transition-all"
-              title={isExpanded ? 'Thu gọn khung cây thông' : 'Phóng to cây thông toàn màn hình'}
+              className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
             >
-              {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{isExpanded ? 'Thu gọn' : 'Phóng to'}</span>
             </button>
-          </>
-        )}
 
-        <button
-          type="button"
-          onClick={() => setHideControls((v) => !v)}
-          className="p-2 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-white/20 text-amber-300 hover:text-amber-200 shadow-lg cursor-pointer transition-all"
-          title={hideControls ? 'Hiện thanh công cụ' : 'Ẩn thanh công cụ để trình chiếu Tivi'}
-        >
-          {hideControls ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-        </button>
-      </div>
-
-      {/* Setup Popover (Auto-populated with current classroom, editable wish/title) */}
-      {showSetup && !hideControls && (
-        <div className="absolute top-14 right-3 z-30 w-80 bg-slate-950/95 border border-amber-400/40 rounded-2xl p-4 text-white shadow-2xl space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-white/10">
-            <span className="text-xs font-black text-amber-300 uppercase">Thiết Lập Cây Thông Lớp Em</span>
             <button
               type="button"
-              onClick={() => setShowSetup(false)}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              onClick={() => {
+                setShowMoreControls(false);
+                setHideControls(true);
+              }}
+              className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-amber-300 font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
             >
-              <X className="w-4 h-4" />
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>Ẩn nút</span>
             </button>
           </div>
-          <div className="space-y-2 text-xs">
-            <div>
-              <label className="block font-bold text-slate-300 mb-1">Tên lớp trên ngôi sao đỉnh:</label>
-              <input
-                type="text"
-                value={customClassTitle}
-                onChange={(e) => setCustomClassTitle(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-amber-200 font-black focus:outline-none focus:border-amber-400"
-                placeholder="VD: 12A2"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-300 mb-1">Lời chúc chân cây thông:</label>
-              <input
-                type="text"
-                value={customWish}
-                onChange={(e) => setCustomWish(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-semibold focus:outline-none focus:border-amber-400"
-              />
+
+          <div className="space-y-2 pt-2 border-t border-white/10 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">Tên lớp ngôi sao</label>
+                <input
+                  type="text"
+                  value={customClassTitle}
+                  onChange={(e) => setCustomClassTitle(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-amber-200 font-black focus:outline-none focus:border-amber-400"
+                  placeholder="VD: 12A2"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">Lời chúc chân cây</label>
+                <input
+                  type="text"
+                  value={customWish}
+                  onChange={(e) => setCustomWish(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-semibold focus:outline-none focus:border-amber-400"
+                />
+              </div>
             </div>
             <div className="text-[11px] text-emerald-300 font-bold">
-              Đang nạp tự động {students.length} học sinh từ lớp hiện tại.
+              Đang nạp {students.length} học sinh • Kéo 360° hoặc cuộn để thu phóng cây thông.
             </div>
           </div>
         </div>
       )}
 
-      {/* Bottom Wish Caption (Just like video footer) */}
-      <div
-        className={`absolute left-1/2 -translate-x-1/2 z-10 pointer-events-none text-center px-4 transition-all ${
-          hideControls ? 'bottom-4' : 'bottom-[78px] sm:bottom-[68px]'
-        }`}
-      >
-        <p className="text-sm sm:text-base font-bold italic tracking-wide text-amber-100/95 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] whitespace-nowrap">
-          {customWish}
-        </p>
-      </div>
-
-      {/* Unified Compact Bottom Dock (Matches Video Control Bar + Random Student Call Button) */}
+      {/* Minimal Bottom Dock: Only Call Student, Music, and Expand */}
       {!hideControls && (
-        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-5xl bg-slate-950/90 border border-white/15 rounded-2xl px-2.5 py-2 shadow-2xl flex flex-wrap items-center justify-center gap-1.5 text-xs">
-          {/* Primary Action: Call Student on Christmas Tree */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 bg-slate-950/92 border border-white/15 rounded-2xl px-2.5 py-1.5 shadow-2xl flex items-center justify-center gap-2 text-xs max-w-[95%]">
+          {/* Primary: Gọi học sinh */}
           <button
             type="button"
             onClick={handlePickOnTree}
             disabled={isPicking}
-            className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-white font-black flex items-center gap-1.5 shadow-lg cursor-pointer active:scale-95 disabled:opacity-60 transition-all"
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-white font-black flex items-center gap-1.5 shadow-lg cursor-pointer active:scale-95 disabled:opacity-60 transition-all whitespace-nowrap"
           >
-            <Sparkles className="w-4 h-4 text-yellow-200" />
-            <span>{isPicking ? 'ĐANG CHỌN TÊN...' : 'GỌI HỌC SINH TRÊN CÂY'}</span>
+            <Sparkles className="w-4 h-4 text-yellow-200 shrink-0" />
+            <span>{isPicking ? 'ĐANG CHỌN TÊN...' : 'GỌI HỌC SINH'}</span>
           </button>
 
-          {/* Chạy lại */}
+          {/* Nhạc Noel Toggle */}
           <button
             type="button"
-            onClick={() => {
-              setHighlightedIds([]);
-              setRevealTrigger((v) => v + 1);
-            }}
-            className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold flex items-center gap-1 cursor-pointer border border-white/10"
-            title="Chạy lại hiệu ứng cây thông"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden sm:inline">Chạy lại</span>
-          </button>
-
-          {/* Hiệu ứng Selector (4 effects matching video) */}
-          <select
-            value={effectId}
-            onChange={(e) => setEffectId(e.target.value as TreeEffectId)}
-            className="px-2 py-1.5 rounded-xl bg-slate-900 border border-indigo-400/40 text-indigo-200 font-bold cursor-pointer focus:outline-none"
-            title="Chọn kiểu hiệu ứng xuất hiện tên học sinh"
-          >
-            <option value="converge">✨ Tụ hội phép màu</option>
-            <option value="tiers">🌲 Thắp sáng từng tầng</option>
-            <option value="twinkle">⭐ Lấp lánh hiện hình</option>
-            <option value="orbit3d">🔄 Xoay 3D lung linh</option>
-          </select>
-
-          {/* Chủ đề màu cây (4 themes matching video) */}
-          <select
-            value={themeId}
-            onChange={(e) => setThemeId(e.target.value as TreeThemeId)}
-            className="px-2 py-1.5 rounded-xl bg-slate-900 border border-amber-400/40 text-amber-200 font-bold cursor-pointer focus:outline-none"
-            title="Chọn chủ đề màu sắc cây thông"
-          >
-            <option value="classic">🎄 Giáng Sinh Cổ Điển</option>
-            <option value="aurora">🌌 Bắc Cực Quang</option>
-            <option value="gold">✨ Vàng Kim</option>
-            <option value="pastel">🍬 Kẹo Ngọt Pastel</option>
-          </select>
-
-          {/* Snow Toggle */}
-          <button
-            type="button"
-            onClick={() => setSnowEnabled((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-xl font-bold flex items-center gap-1 cursor-pointer border transition-all ${
-              snowEnabled
-                ? 'bg-sky-500/25 border-sky-400/60 text-sky-200'
-                : 'bg-slate-800 border-white/10 text-slate-400'
+            onClick={() => setMusicEnabled((v) => !v)}
+            className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap ${
+              musicEnabled
+                ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                : 'bg-slate-800 hover:bg-slate-700 border-white/15 text-amber-200'
             }`}
-            title="Bật / Tắt tuyết rơi"
+            title={musicEnabled ? 'Tắt nhạc Noel' : 'Bật nhạc Noel'}
           >
-            <Snowflake className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Tuyết: {snowEnabled ? 'BẬT' : 'TẮT'}</span>
+            {musicEnabled ? <Volume2 className="w-4 h-4 shrink-0" /> : <Music className="w-4 h-4 shrink-0" />}
+            <span>Nhạc</span>
           </button>
 
-          {/* Fireworks Trigger */}
+          {/* Mở rộng */}
           <button
             type="button"
-            onClick={() => setFireworkTrigger((v) => v + 1)}
-            className="px-2.5 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-            title="Bắn pháo hoa chúc mừng"
-          >
-            <Flame className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden md:inline">Pháo hoa</span>
-          </button>
-
-          {/* Santa Sleigh Toggle */}
-          <button
-            type="button"
-            onClick={() => setSantaEnabled((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-xl font-bold flex items-center gap-1 cursor-pointer border transition-all ${
-              santaEnabled
-                ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
-                : 'bg-slate-800 border-white/10 text-slate-400'
+            onClick={() => setShowMoreControls((v) => !v)}
+            className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap ${
+              showMoreControls
+                ? 'bg-indigo-600 text-white border-indigo-400'
+                : 'bg-slate-800 hover:bg-slate-700 border-white/15 text-slate-200'
             }`}
-            title="Ông già Noel cưỡi tuần lộc bay qua"
+            title="Mở rộng tùy chỉnh hiệu ứng, màu sắc, tuyết, pháo hoa"
           >
-            <span>🎅</span>
-            <span className="hidden lg:inline">Ông già Noel</span>
+            <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Mở rộng</span>
           </button>
-
-          {/* 4 Carols Selector + Play/Mute */}
-          <div className="flex items-center gap-1 bg-slate-900 border border-white/15 rounded-xl px-1.5 py-0.5">
-            <select
-              value={carolId}
-              onChange={(e) => {
-                setCarolId(e.target.value as CarolId);
-                if (!musicEnabled) setMusicEnabled(true);
-              }}
-              className="bg-transparent text-amber-200 font-bold text-xs py-1 focus:outline-none cursor-pointer"
-              title="Chọn 1 trong 4 bản nhạc Noel"
-            >
-              <option value="jingle" className="bg-slate-900">🔔 Jingle Bells</option>
-              <option value="wish" className="bg-slate-900">🎄 We Wish You</option>
-              <option value="silent" className="bg-slate-900">🌙 Silent Night</option>
-              <option value="deck" className="bg-slate-900">🎶 Deck the Halls</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => setMusicEnabled((v) => !v)}
-              className={`p-1 rounded-lg cursor-pointer transition-all ${
-                musicEnabled ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
-              }`}
-              title={musicEnabled ? 'Tắt nhạc Noel' : 'Bật nhạc Noel'}
-            >
-              {musicEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            </button>
-          </div>
         </div>
       )}
     </div>

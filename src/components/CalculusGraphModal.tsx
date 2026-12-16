@@ -221,10 +221,12 @@ export const CalculusGraphModal: React.FC<CalculusGraphModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
+            className="min-w-[40px] min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white border-2 border-rose-300/80 shadow-lg transition-all cursor-pointer shrink-0 flex items-center justify-center gap-1.5 font-bold text-xs active:scale-95"
             title="Đóng"
+            aria-label="Đóng"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 stroke-[2.75]" />
+            <span>Đóng</span>
           </button>
         </div>
 
@@ -632,7 +634,15 @@ export const CalculusGraphModal: React.FC<CalculusGraphModalProps> = ({
       {/* Casio MathType Keyboard Sub-Modal for f(x) or g(x) */}
       <VirtualMathKeyboard
         isOpen={casioTarget !== null}
-        initialFormula={casioTarget === 'fn2' ? config.fn2 || 'y = x' : config.fn1 || 'y = x^2'}
+        initialFormula={
+          casioTarget === 'fn2'
+            ? isEditing || (config.fn2 && !['y = x', 'y = x + 2', 'y = 0.7'].includes(config.fn2.trim()))
+              ? config.fn2 || 'y = '
+              : 'y = '
+            : isEditing || (config.fn1 && !CALCULUS_PRESETS.some((p) => p.config.fn1.trim() === config.fn1.trim()))
+              ? config.fn1 || 'y = '
+              : 'y = '
+        }
         titleOverride={
           casioTarget === 'fn2'
             ? 'Nhập Hàm Số Thứ Hai g(x)'

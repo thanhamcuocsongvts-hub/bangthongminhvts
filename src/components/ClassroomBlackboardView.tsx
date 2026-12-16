@@ -439,7 +439,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
 
   // Custom Equation Dialog state (Hàm số toán học & vật lý do giáo viên tự nhập - Hỗ trợ nhiều đồ thị)
   const [showEquationModal, setShowEquationModal] = useState<boolean>(false);
-  const [equationInput, setEquationInput] = useState<string>('y = 2x^3-3x+1');
+  const [equationInput, setEquationInput] = useState<string>('y = ');
   const [editingEquationStrokeId, setEditingEquationStrokeId] = useState<string | null>(null);
   const [equationModalInitColor, setEquationModalInitColor] = useState<string>('#38bdf8');
   const [equationModalInitExtras, setEquationModalInitExtras] = useState<GraphFunctionSeries[]>([]);
@@ -533,7 +533,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
     });
   };
 
-  const openNewEquationModal = (initialEq = 'y = 2x^3-3x+1') => {
+  const openNewEquationModal = (initialEq = 'y = ') => {
     setEditingEquationStrokeId(null);
     setEquationInput(initialEq);
     setEquationModalInitColor(activeColor && activeColor !== '#ffffff' ? activeColor : '#38bdf8');
@@ -9275,7 +9275,11 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
             </button>
             {onOpenRandomPicker && (
               <button
-                onClick={onOpenRandomPicker}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenRandomPicker();
+                }}
                 className="p-2 rounded-xl bg-amber-500/80 hover:bg-amber-500 text-white cursor-pointer shrink-0"
                 title="Vòng quay gọi học sinh ngẫu nhiên"
               >
@@ -9350,10 +9354,14 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowDocumentModal(false)}
-                className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-700"
+                className="min-w-[40px] min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white border border-rose-400 shadow-md flex items-center justify-center gap-1.5 font-bold text-xs cursor-pointer transition-all active:scale-95"
+                title="Đóng"
+                aria-label="Đóng"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5 stroke-[2.75]" />
+                <span className="hidden sm:inline">Đóng</span>
               </button>
             </div>
 

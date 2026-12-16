@@ -3,8 +3,55 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { RotateCw, Shuffle, Sparkles, Maximize2, Minimize2, Gauge } from 'lucide-react';
+import {
+  RotateCw,
+  Shuffle,
+  Sparkles,
+  Maximize2,
+  Minimize2,
+  Gauge,
+  Music,
+  Volume2,
+  SlidersHorizontal,
+  Eye,
+  EyeOff,
+  X,
+} from 'lucide-react';
 import { ClassStudent } from '../types';
+
+type RubikTrackId = 'arcade' | 'cheerful' | 'chill';
+
+const RUBIK_MELODIES: Record<RubikTrackId, { label: string; tempoMs: number; notes: [number, number][] }> = {
+  arcade: {
+    label: 'Sôi động Game Show',
+    tempoMs: 175,
+    notes: [
+      [523.25, 1], [659.25, 1], [783.99, 1], [1046.5, 1],
+      [783.99, 0.5], [880.0, 0.5], [783.99, 1], [659.25, 1], [587.33, 1],
+      [523.25, 1], [587.33, 1], [659.25, 1], [783.99, 1],
+      [659.25, 1], [587.33, 1], [523.25, 2],
+    ],
+  },
+  cheerful: {
+    label: 'Vui tươi Lớp học',
+    tempoMs: 205,
+    notes: [
+      [587.33, 1], [659.25, 1], [739.99, 1], [880.0, 1],
+      [987.77, 1], [880.0, 1], [739.99, 1], [659.25, 1],
+      [587.33, 1], [739.99, 1], [880.0, 1], [1174.66, 2],
+      [987.77, 1], [880.0, 1], [739.99, 1], [587.33, 1],
+    ],
+  },
+  chill: {
+    label: 'Nhẹ nhàng Tập trung',
+    tempoMs: 250,
+    notes: [
+      [523.25, 1.5], [659.25, 1.5], [783.99, 1.5], [659.25, 1.5],
+      [440.0, 1.5], [523.25, 1.5], [659.25, 1.5], [523.25, 1.5],
+      [392.0, 1.5], [493.88, 1.5], [587.33, 1.5], [783.99, 1.5],
+    ],
+  },
+};
 
 interface RubikCubeStudentGameProps {
   students: ClassStudent[];
@@ -159,7 +206,14 @@ export const RubikCubeStudentGame: React.FC<RubikCubeStudentGameProps> = ({
   const [stage, setStage] = useState<'idle' | 'spinning' | 'aligning' | 'scanning' | 'winner'>('idle');
   const [speedMode, setSpeedMode] = useState<'normal' | 'fast'>('normal');
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(false);
+  const [trackId, setTrackId] = useState<RubikTrackId>('arcade');
+  const [showMoreControls, setShowMoreControls] = useState<boolean>(false);
+  const [hideControls, setHideControls] = useState<boolean>(false);
   const [statusLabel, setStatusLabel] = useState<string>('Sẵn sàng xoay Rubik 3D chọn học sinh');
+
+  const musicCtxRef = useRef<AudioContext | null>(null);
+  const musicTimerRef = useRef<number | null>(null);
 
   const stageRef = useRef(stage);
   stageRef.current = stage;
@@ -188,6 +242,78 @@ export const RubikCubeStudentGame: React.FC<RubikCubeStudentGameProps> = ({
   const startSpinActionRef = useRef<(() => void) | null>(null);
   const quickShuffleActionRef = useRef<(() => void) | null>(null);
 
+  // Synthesized procedural background music loop
+  useEffect(() => {
+    if (musicTimerRef.current) {
+      window.clearTimeout(musicTimerRef.current);
+      musicTimerRef.current = null;
+    }
+    if (!musicEnabled || !soundEnabled) return;
+
+    let cancelled = false;
+    let noteIndex = 0;
+    const track = RUBIK_MELODIES[trackId];
+
+    const playNext = () => {
+      if (cancelled) return;
+      try {
+        if (!musicCtxRef.current || musicCtxRef.current.state === 'closed') {
+          musicCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+        }
+        const ctx = musicCtxRef.current;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        const [freq, beats] = track.notes[noteIndex % track.notes.length];
+        const durationSec = (beats * track.tempoMs) / 1000;
+
+        const osc = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        overtone.type = 'sine';
+        osc.frequency.setValueAtTime(freq, ctx.currentTime);
+        overtone.frequency.setValueAtTime(freq * 2, ctx.currentTime);
+
+        gain.gain.setValueAtTime(0.001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.065, ctx.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + Math.max(0.1, durationSec * 0.9));
+
+        osc.connect(gain);
+        overtone.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime);
+        overtone.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + durationSec);
+        overtone.stop(ctx.currentTime + durationSec);
+
+        noteIndex++;
+        musicTimerRef.current = window.setTimeout(playNext, beats * track.tempoMs);
+      } catch {
+        // Ignore audio errors when blocked
+      }
+    };
+
+    playNext();
+
+    return () => {
+      cancelled = true;
+      if (musicTimerRef.current) {
+        window.clearTimeout(musicTimerRef.current);
+        musicTimerRef.current = null;
+      }
+    };
+  }, [musicEnabled, trackId, soundEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (musicTimerRef.current) window.clearTimeout(musicTimerRef.current);
+      if (musicCtxRef.current && musicCtxRef.current.state !== 'closed') {
+        musicCtxRef.current.close().catch(() => {});
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -214,8 +340,8 @@ export const RubikCubeStudentGame: React.FC<RubikCubeStudentGameProps> = ({
     scene.fog = new THREE.FogExp2(0x0b2265, 0.032);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 80);
-    const defaultCamPos = new THREE.Vector3(0, 0.25, 6.4);
-    const zoomCamPos = new THREE.Vector3(0, 0, 4.55);
+    const defaultCamPos = new THREE.Vector3(0, 0.25, 6.75);
+    const zoomCamPos = new THREE.Vector3(0, 0, 4.75);
     camera.position.copy(defaultCamPos);
 
     const renderer = new THREE.WebGLRenderer({
@@ -801,77 +927,155 @@ export const RubikCubeStudentGame: React.FC<RubikCubeStudentGameProps> = ({
       {/* Isolated WebGL Canvas Container */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Top Left Minimal Badge */}
-      <div className="absolute top-3 left-3 z-20 flex items-center gap-2 pointer-events-none">
-        <div className="px-3 py-1.5 rounded-xl bg-slate-950/85 border border-blue-400/40 text-blue-100 text-xs font-black flex items-center gap-1.5 shadow-lg">
-          <span>🧊</span>
-          <span>XOAY RUBIK 3D GỌI HỌC SINH</span>
+      {/* Restore Dock Button when controls hidden */}
+      {hideControls && (
+        <button
+          type="button"
+          onClick={() => setHideControls(false)}
+          className="absolute bottom-3 right-3 z-20 p-2.5 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-white/20 text-blue-200 shadow-xl cursor-pointer transition-all"
+          title="Hiện thanh điều khiển"
+        >
+          <Eye className="w-4 h-4" />
+        </button>
+      )}
+
+      {/* Expanded Drawer/Popover (Contains shuffle, speed, music track, fullscreen, hide HUD) */}
+      {showMoreControls && !hideControls && (
+        <div className="absolute bottom-[74px] left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-md bg-slate-950/95 border border-blue-400/40 rounded-2xl p-4 text-white shadow-2xl space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-white/10">
+            <span className="text-xs font-black text-blue-200 uppercase flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300" />
+              Mở rộng · Tùy chỉnh Rubik 3D
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowMoreControls(false)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Đóng"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="text-xs">
+            <label className="block text-[11px] font-bold text-slate-300 mb-1">Giai điệu nhạc nền</label>
+            <select
+              value={trackId}
+              onChange={(e) => {
+                setTrackId(e.target.value as RubikTrackId);
+                if (!musicEnabled) setMusicEnabled(true);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-amber-400/40 text-amber-200 font-bold cursor-pointer focus:outline-none"
+            >
+              <option value="arcade" className="bg-slate-900">🎵 Sôi động Game Show</option>
+              <option value="cheerful" className="bg-slate-900">🎶 Vui tươi Lớp học</option>
+              <option value="chill" className="bg-slate-900">✨ Nhẹ nhàng Tập trung</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => quickShuffleActionRef.current?.()}
+              disabled={isBusy}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-cyan-300" />
+              <span>Xáo ô tên</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSpeedMode((v) => (v === 'normal' ? 'fast' : 'normal'))}
+              disabled={isBusy}
+              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-blue-400/35 text-blue-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
+            >
+              <Gauge className="w-3.5 h-3.5 text-amber-300" />
+              <span>Tốc độ: {speedMode === 'fast' ? 'Nhanh' : 'Vừa'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsExpanded((v) => !v)}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-blue-200 font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+            >
+              {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{isExpanded ? 'Thu gọn' : 'Phóng to'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreControls(false);
+                setHideControls(true);
+              }}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-amber-300 font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>Ẩn nút</span>
+            </button>
+          </div>
+
+          <div className="pt-2 border-t border-white/10 text-[11px] font-bold text-blue-200">
+            {statusLabel}
+          </div>
         </div>
-        <div className="hidden md:flex px-2.5 py-1.5 rounded-xl bg-slate-950/75 border border-white/15 text-slate-200 text-[11px] font-bold">
-          {statusLabel}
+      )}
+
+      {/* Minimal Bottom Dock: Only Call Student, Music, and Expand */}
+      {!hideControls && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 bg-slate-950/92 border border-white/15 rounded-2xl px-2.5 py-1.5 shadow-2xl flex items-center justify-center gap-2 text-xs max-w-[95%]">
+          <button
+            type="button"
+            onClick={() => startSpinActionRef.current?.()}
+            disabled={isBusy}
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-white font-black flex items-center gap-1.5 shadow-lg cursor-pointer active:scale-95 disabled:opacity-60 transition-all whitespace-nowrap"
+          >
+            {isBusy ? (
+              <RotateCw className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-yellow-200 shrink-0" />
+            )}
+            <span>
+              {stage === 'spinning'
+                ? 'ĐANG XOAY...'
+                : stage === 'aligning'
+                ? 'ĐANG PHÓNG TO...'
+                : stage === 'scanning'
+                ? 'ĐANG CHỐT TÊN...'
+                : 'GỌI HỌC SINH'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMusicEnabled((v) => !v)}
+            className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap ${
+              musicEnabled
+                ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                : 'bg-slate-800 hover:bg-slate-700 border-white/15 text-amber-200'
+            }`}
+            title={musicEnabled ? 'Tắt nhạc nền' : 'Bật nhạc nền'}
+          >
+            {musicEnabled ? <Volume2 className="w-4 h-4 shrink-0" /> : <Music className="w-4 h-4 shrink-0" />}
+            <span>Nhạc</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowMoreControls((v) => !v)}
+            className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer border transition-all whitespace-nowrap ${
+              showMoreControls
+                ? 'bg-indigo-600 text-white border-indigo-400'
+                : 'bg-slate-800 hover:bg-slate-700 border-white/15 text-slate-200'
+            }`}
+            title="Mở rộng tùy chỉnh xáo ô, tốc độ, phóng to"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Mở rộng</span>
+          </button>
         </div>
-      </div>
-
-      {/* Top Right Expand Toggle */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setIsExpanded((v) => !v)}
-          className="p-2 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-white/20 text-blue-200 hover:text-white shadow-lg cursor-pointer transition-all"
-          title={isExpanded ? 'Thu gọn khung Rubik' : 'Phóng to Rubik toàn màn hình'}
-        >
-          {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-        </button>
-      </div>
-
-      {/* Unified Compact Bottom Dock */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[94%] max-w-3xl bg-slate-950/90 border border-white/15 rounded-2xl px-3 py-2 shadow-2xl flex flex-wrap items-center justify-center gap-2 text-xs">
-        <button
-          type="button"
-          onClick={() => startSpinActionRef.current?.()}
-          disabled={isBusy}
-          className="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-white font-black text-sm flex items-center gap-2 shadow-lg cursor-pointer active:scale-95 disabled:opacity-60 transition-all"
-        >
-          {isBusy ? (
-            <RotateCw className="w-4 h-4 animate-spin" />
-          ) : (
-            <Sparkles className="w-4 h-4 text-yellow-200" />
-          )}
-          <span>
-            {stage === 'spinning'
-              ? 'ĐANG XOAY RUBIK...'
-              : stage === 'aligning'
-              ? 'ĐANG PHÓNG TO MẶT RUBIK...'
-              : stage === 'scanning'
-              ? 'ĐANG CHỐT Ô MAY MẮN...'
-              : stage === 'winner'
-              ? 'XOAY RUBIK LẦN NỮA'
-              : 'XOAY RUBIK GỌI HỌC SINH'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => quickShuffleActionRef.current?.()}
-          disabled={isBusy}
-          className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          title="Xáo trộn lại tên học sinh trên các mặt Rubik"
-        >
-          <Shuffle className="w-3.5 h-3.5 text-cyan-300" />
-          <span>Xáo ô tên</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSpeedMode((v) => (v === 'normal' ? 'fast' : 'normal'))}
-          disabled={isBusy}
-          className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-blue-400/35 text-blue-200 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-          title="Chuyển đổi tốc độ xoay Rubik"
-        >
-          <Gauge className="w-3.5 h-3.5 text-amber-300" />
-          <span>Tốc độ: {speedMode === 'fast' ? 'Nhanh' : 'Vừa'}</span>
-        </button>
-      </div>
+      )}
     </div>
   );
 };

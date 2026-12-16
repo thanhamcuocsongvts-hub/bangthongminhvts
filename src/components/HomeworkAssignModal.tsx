@@ -257,10 +257,12 @@ export const HomeworkAssignModal: React.FC<HomeworkAssignModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+            className="min-w-[40px] min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white border-2 border-rose-300/80 shadow-lg transition-all cursor-pointer shrink-0 flex items-center justify-center gap-1.5 font-bold text-xs active:scale-95"
             title="Đóng"
+            aria-label="Đóng"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5 stroke-[2.75]" />
+            <span className="hidden sm:inline">Đóng</span>
           </button>
         </div>
 

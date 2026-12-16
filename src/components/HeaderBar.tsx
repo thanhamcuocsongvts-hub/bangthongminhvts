@@ -397,6 +397,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                         <div className="text-[10px] truncate text-slate-400">Thuật ngữ chuyên ngành</div>
                       </div>
                     </button>
+
+                    {/* Gọi Học Sinh */}
+                    <button
+                      onClick={() => {
+                        setShowMobileDrawer(false);
+                        onOpenRandomPicker();
+                      }}
+                      className="min-h-[54px] p-2.5 rounded-2xl bg-amber-950/50 hover:bg-amber-950/80 border border-amber-500/40 text-amber-200 flex items-center gap-2.5 text-left cursor-pointer active:scale-97 col-span-2"
+                    >
+                      <div className="p-2 rounded-xl shrink-0 bg-amber-500/20">
+                        <Dices className="w-4 h-4 text-amber-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black truncate text-amber-100">Gọi Học Sinh</div>
+                        <div className="text-[10px] truncate text-amber-300/80">Vòng quay, cây thông & Rubik gọi tên</div>
+                      </div>
+                    </button>
                   </div>
                 </div>
 
@@ -434,17 +451,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                         </button>
                       );
                     })}
-
-                    <button
-                      onClick={() => {
-                        setShowMobileDrawer(false);
-                        onOpenRandomPicker();
-                      }}
-                      className="min-h-[50px] p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center gap-2 cursor-pointer active:scale-97"
-                    >
-                      <Dices className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span className="truncate">Quay gọi tên</span>
-                    </button>
 
                     <button
                       onClick={() => {
@@ -875,8 +881,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
       </div>
 
-      {/* 2. CENTER: MENU CHÍNH THEO ĐÚNG THỨ TỰ: Bảng Xanh, Tạo Đề, Trò Chơi, Casio, Dạy Tiếng Anh, Ngân Hàng Từ */}
-      <nav className="flex items-center flex-nowrap justify-center gap-1 xl:gap-1.5 bg-slate-800/80 p-1 rounded-2xl border border-slate-700/60 min-w-0">
+      {/* 2. CENTER: MENU CHÍNH THEO ĐÚNG THỨ TỰ: Bảng Xanh, Tạo Đề, Trò Chơi, Casio, Dạy Tiếng Anh, Ngân Hàng Từ, Gọi Học Sinh */}
+      <nav className="flex items-center flex-nowrap justify-center gap-1 2xl:gap-1.5 bg-slate-800/80 p-1 rounded-2xl border border-slate-700/60 min-w-0">
         {/* 1. Bảng Xanh, 2. Tạo Đề, 3. Trò Chơi */}
         {(['whiteboard', 'quiz', 'games'] as ActiveTab[]).map((tabId) => {
           const tab = tabs.find((t) => t.id === tabId)!;
@@ -888,7 +894,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               id={`tab-btn-${tab.id}`}
               onClick={() => onTabChange(tab.id)}
               title={tab.desc}
-              className={`px-2 2xl:px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-all shrink-0 cursor-pointer ${
+              className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
                 isWhiteboard
                   ? isActive
                     ? 'bg-emerald-600 text-white font-black shadow-md border-2 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)] ring-1 ring-emerald-400/60 scale-[1.02]'
@@ -911,7 +917,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             id="tab-btn-casio"
             onClick={onOpenCasioCalculator}
             title="Máy Tính Casio fx-580VN X (Giả lập độc lập hoặc song song bảng)"
-            className={`px-2 2xl:px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-all shrink-0 cursor-pointer ${
+            className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
               isCasioActive
                 ? 'bg-sky-600 text-white shadow-xs border border-sky-400 font-bold scale-[1.02]'
                 : 'text-slate-300 hover:text-white hover:bg-slate-750 font-medium'
@@ -931,7 +937,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               id="tab-btn-english_teaching"
               onClick={() => onTabChange('english_teaching')}
               title={engTab.desc}
-              className={`px-2 2xl:px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-all shrink-0 cursor-pointer ${
+              className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
                 isActive
                   ? 'bg-slate-700 text-white shadow-xs border border-slate-600 font-bold scale-[1.02]'
                   : 'text-slate-300 hover:text-white hover:bg-slate-750 font-medium'
@@ -950,15 +956,27 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             id="tab-btn-glossary"
             onClick={onOpenGlossaryBank}
             title="Mở Ngân hàng thuật ngữ Tiếng Anh chuyên ngành của tất cả các môn học"
-            className="px-2 2xl:px-3 py-1.5 rounded-xl text-xs font-medium text-indigo-200 hover:text-white hover:bg-slate-750 flex items-center gap-1.5 transition-all shrink-0 cursor-pointer"
+            className="px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs font-medium text-indigo-200 hover:text-white hover:bg-slate-750 flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer"
           >
             <BookOpen className="w-4 h-4 text-indigo-400" />
             <span className="whitespace-nowrap">Ngân Hàng Từ</span>
           </button>
         )}
+
+        {/* 7. Gọi Học Sinh */}
+        <button
+          type="button"
+          id="tab-btn-random-picker"
+          onClick={onOpenRandomPicker}
+          title="Mở vòng quay & trò chơi gọi học sinh ngẫu nhiên"
+          className="px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs font-bold text-amber-200 hover:text-white bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer active:scale-95"
+        >
+          <Dices className="w-4 h-4 text-amber-400" />
+          <span className="whitespace-nowrap">Gọi Học Sinh</span>
+        </button>
       </nav>
 
-      {/* 3. RIGHT: MENU NÂNG CAO (Lưu Trữ, Tài Liệu, Phương Pháp, Lớp Học, Nhúng Web, Gọi HS, Dựng Hình & TN Ảo), A++, XUẤT, TOÀN MÀN HÌNH */}
+      {/* 3. RIGHT: MENU NÂNG CAO (Lưu Trữ, Tài Liệu, Phương Pháp, Lớp Học, Nhúng Web, Dựng Hình & TN Ảo), A++, XUẤT, TOÀN MÀN HÌNH */}
       <div className="flex items-center gap-1.5 shrink-0">
         {/* Dropdown Mục Nâng Cao */}
         <div className="relative shrink-0" ref={advancedMenuRef}>
@@ -969,12 +987,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               e.stopPropagation();
               setShowAdvancedMenu((prev) => !prev);
             }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95 border ${
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95 border ${
               activeAdvancedTab || showAdvancedMenu
                 ? 'bg-gradient-to-r from-amber-500/90 to-purple-600/90 border-amber-300 text-white shadow-[0_0_12px_rgba(245,158,11,0.4)]'
                 : 'bg-gradient-to-r from-slate-800 to-indigo-950 hover:from-slate-700 hover:to-indigo-900 border-purple-400/50 text-amber-200'
             }`}
-            title="Mở mục Nâng Cao: Lưu trữ, Tài liệu, Phương pháp, Lớp học, Nhúng web, Gọi HS, Dựng hình & TN ảo"
+            title="Mở mục Nâng Cao: Lưu trữ, Tài liệu, Phương pháp, Lớp học, Nhúng web, Dựng hình & TN ảo"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span className="text-[11px] font-black tracking-tight whitespace-nowrap">
@@ -1046,48 +1064,29 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 );
               })}
 
-              <div className="my-1 border-t border-slate-800" />
-
-              {/* Gọi Học Sinh Ngẫu Nhiên */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAdvancedMenu(false);
-                  onOpenRandomPicker();
-                }}
-                className="w-full px-3 py-2 rounded-xl flex items-center justify-between text-left hover:bg-slate-800 text-slate-200 transition-all cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400 shrink-0">
-                    <Dices className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-black">Gọi Học Sinh Ngẫu Nhiên</div>
-                    <div className="text-[10px] text-slate-400">Vòng quay may mắn chọn HS trả lời</div>
-                  </div>
-                </div>
-              </button>
-
               {/* Dựng Hình & Thí Nghiệm Ảo */}
               {onOpenStepByStepSimulation && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAdvancedMenu(false);
-                    onOpenStepByStepSimulation();
-                  }}
-                  className="w-full px-3 py-2 rounded-xl flex items-center justify-between text-left hover:bg-slate-800 text-slate-200 transition-all cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-400 shrink-0">
-                      <Layers className="w-4 h-4" />
+                <>
+                  <div className="my-1 border-t border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAdvancedMenu(false);
+                      onOpenStepByStepSimulation();
+                    }}
+                    className="w-full px-3 py-2 rounded-xl flex items-center justify-between text-left hover:bg-slate-800 text-slate-200 transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-400 shrink-0">
+                        <Layers className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-black">Dựng Hình & Thí Nghiệm Ảo</div>
+                        <div className="text-[10px] text-slate-400">Dựng hình toán & mô phỏng Lý, Hóa, Sinh</div>
+                      </div>
                     </div>
-                    <div>
-                      <div className="text-xs font-black">Dựng Hình & Thí Nghiệm Ảo</div>
-                      <div className="text-[10px] text-slate-400">Dựng hình toán & mô phỏng Lý, Hóa, Sinh</div>
-                    </div>
-                  </div>
-                </button>
+                  </button>
+                </>
               )}
             </div>
           )}
