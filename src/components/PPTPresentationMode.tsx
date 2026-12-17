@@ -175,7 +175,7 @@ export const PPTPresentationMode: React.FC<PPTPresentationModeProps> = ({
       />
 
       {!isPPT || showFileManager ? (
-        <div className="w-full h-full overflow-y-auto p-4 md:p-8 flex flex-col items-center justify-center custom-scrollbar">
+        <div className="w-full h-full min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y p-4 md:p-8 pb-20 md:pb-8 flex flex-col items-center justify-start md:justify-center custom-scrollbar">
           <div className="max-w-4xl w-full space-y-6">
             {/* Header Title */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">

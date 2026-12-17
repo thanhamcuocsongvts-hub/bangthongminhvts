@@ -330,7 +330,7 @@ export const DocumentReaderView: React.FC<DocumentReaderViewProps> = ({
   return (
     <div
       id="doc-reader-viewport"
-      className="relative w-full h-full min-h-[380px] flex flex-col bg-white rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-200 shadow-md p-2.5 sm:p-4 md:p-6 space-y-2.5 sm:space-y-4"
+      className="relative w-full h-full min-h-0 flex flex-col bg-white rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-200 shadow-md p-2.5 sm:p-4 md:p-6 space-y-2.5 sm:space-y-4"
     >
       {savedToast && (
         <div className="absolute top-3 right-3 z-50 px-3.5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-xl flex items-center gap-2 animate-fade-in border border-emerald-400">
@@ -525,7 +525,7 @@ export const DocumentReaderView: React.FC<DocumentReaderViewProps> = ({
 
       {/* VIEW MODE 1: NATIVE UNIVERSAL DOCUMENT VIEWER (PDF / WORD / EXCEL / IMAGE / PPTX) */}
       {activeViewMode === 'original' && (
-        <div className="flex-1 flex flex-col rounded-2xl overflow-hidden border border-slate-300 shadow-inner relative">
+        <div className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden border border-slate-300 shadow-inner relative">
           <UniversalDocumentViewer
             lesson={lesson}
             onLaunchSlides={onLaunchSlides}
@@ -538,7 +538,7 @@ export const DocumentReaderView: React.FC<DocumentReaderViewProps> = ({
 
       {/* VIEW MODE 2: ON-DEMAND AI EXTRACTIONS & QUERY ASSISTANT */}
       {activeViewMode === 'extracted' && (
-        <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+        <div className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y space-y-4 pr-1 pb-20 sm:pb-4">
           {/* Ask AI Input Box */}
           <form
             onSubmit={handleAskQuestion}
@@ -698,7 +698,7 @@ export const DocumentReaderView: React.FC<DocumentReaderViewProps> = ({
 
       {/* VIEW MODE 3: NOTES & EDITABLE CONTENT */}
       {activeViewMode === 'notes' && (
-        <div className="flex-1 flex flex-col space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+        <div className="flex-1 min-h-0 flex flex-col space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200 overflow-y-auto smooth-touch-scroll touch-pan-y">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black uppercase text-slate-700">
               Ghi Chú & Biên Soạn Nội Dung Giảng Dạy:

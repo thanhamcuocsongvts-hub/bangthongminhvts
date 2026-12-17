@@ -771,7 +771,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
 
   return (
     <div
-      className={`h-full w-full overflow-y-auto bg-slate-50 text-slate-900 ${
+      className={`h-full min-h-0 w-full overflow-y-auto smooth-touch-scroll touch-pan-y pb-20 sm:pb-6 bg-slate-50 text-slate-900 ${
         hasExternalSidePanel ? 'lg:pr-[390px]' : ''
       }`}
     >

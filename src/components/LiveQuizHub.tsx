@@ -3560,7 +3560,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
       {/* VIEW 1: AI QUESTION & MATRIX CREATOR (DEFAULT) */}
       {activeMode === 'creator' && (
-        <div className="flex-1 flex flex-col lg:flex-row overflow-hidden bg-slate-50">
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-slate-50">
           {/* Mobile Sub-Pane Switcher (< 1024px) */}
           <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center gap-2 shrink-0">
             <button
@@ -3590,7 +3590,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
           </div>
 
           {/* Left Panel: Matrix Upload & Creation Settings */}
-          <div className={`w-full lg:w-[460px] xl:w-[500px] border-r border-slate-200 bg-white flex-col flex-1 lg:flex-none lg:h-full overflow-y-auto p-3.5 sm:p-6 space-y-4 sm:space-y-5 ${
+          <div className={`w-full lg:w-[460px] xl:w-[500px] border-r border-slate-200 bg-white flex-col flex-1 min-h-0 lg:flex-none lg:h-full overflow-y-auto smooth-touch-scroll touch-pan-y p-3.5 sm:p-6 pb-20 lg:pb-6 space-y-4 sm:space-y-5 ${
             creatorMobilePane === 'setup' ? 'flex' : 'hidden lg:flex'
           }`}>
             {/* Header Banner */}
@@ -3925,7 +3925,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
           </div>
 
           {/* Right Panel: Questions Studio Preview */}
-          <div className={`flex-1 flex-col lg:h-full overflow-hidden bg-slate-100 ${
+          <div className={`flex-1 min-h-0 flex-col lg:h-full overflow-hidden bg-slate-100 ${
             creatorMobilePane === 'questions' ? 'flex' : 'hidden lg:flex'
           }`}>
             {/* Top Toolbar of Studio */}
@@ -4020,7 +4020,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
             </div>
 
             {/* Questions List */}
-            <div className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y p-3 sm:p-6 pb-20 lg:pb-6 space-y-3 sm:space-y-4">
               {generatedQuestions.length > 0 && (
                 <div
                   className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -4442,7 +4442,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
       {/* VIEW 2: LIVE QUIZ HUB (STUDENTS TAKING EXAM) */}
       {activeMode === 'live' && (
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Quiz Top Status Bar on 75" TV */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-6 py-2.5 sm:py-3.5 bg-slate-50 border-b border-slate-200 z-20 shrink-0">
             {/* Left: Question Counter & PIN Badge */}
@@ -4967,10 +4967,10 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
         <div
           className={`flex flex-col relative transition-colors duration-300 ${
             currentBoardTheme.isLight ? 'text-slate-900' : 'text-white'
-          } flex-1 ${
+          } flex-1 min-h-0 ${
             isPresentationFullScreen
-              ? 'overflow-y-auto'
-              : 'overflow-hidden'
+              ? 'overflow-y-auto smooth-touch-scroll touch-pan-y'
+              : 'overflow-y-auto lg:overflow-hidden smooth-touch-scroll touch-pan-y'
           }`}
           style={{
             background: currentBoardTheme.canvasBackground,
@@ -6683,7 +6683,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
         const safeCount = studentList.filter((s) => s.isFocusLocked).length;
 
         return (
-          <div className="flex-1 flex flex-col overflow-y-auto bg-slate-900 text-slate-100 p-3 sm:p-6 space-y-4 sm:space-y-6">
+          <div className="flex-1 min-h-0 flex flex-col overflow-y-auto smooth-touch-scroll touch-pan-y bg-slate-900 text-slate-100 p-3 sm:p-6 pb-20 sm:pb-6 space-y-4 sm:space-y-6">
             {/* Section 1: Exam Header & Countdown Command Center */}
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-6">
               {/* Left: Giant Digital Countdown & Duration Controller */}
@@ -7194,7 +7194,7 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
 
       {/* Analytics Dashboard Mode */}
       {activeMode === 'analytics' && (
-        <div className="flex-1 overflow-y-auto bg-slate-50 p-4 md:p-6">
+        <div className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y bg-slate-50 p-4 md:p-6 pb-20 md:pb-6">
           <AnalyticsDashboard
             lesson={currentLesson || { title: 'Bài giảng hiện tại', quizzes: questions }}
             roomState={roomState}

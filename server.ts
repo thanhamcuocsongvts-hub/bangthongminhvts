@@ -6428,6 +6428,7 @@ app.use((req, res, next) => {
   if (req.method === "GET" && !req.path.startsWith("/api") && !req.path.startsWith("/uploads")) {
     const distIndex = path.join(process.cwd(), "dist", "index.html");
     if (fs.existsSync(distIndex)) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       return res.sendFile(distIndex);
     }
   }
@@ -6454,10 +6455,19 @@ async function initVite() {
     }
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+          }
+        },
+      })
+    );
     app.get("*", (req, res) => {
       const indexPath = path.join(distPath, "index.html");
       if (fs.existsSync(indexPath)) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
         res.sendFile(indexPath);
       } else {
         res.status(500).send("Build output not found. Please run 'npm run build'.");

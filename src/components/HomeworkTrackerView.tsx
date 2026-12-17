@@ -845,8 +845,8 @@ export const HomeworkTrackerView: React.FC<HomeworkTrackerViewProps> = ({
 
       {/* Modal: Inspect Student Homework Process */}
       {inspectSubmission && selectedAssignment && (
-        <div className="fixed inset-0 z-[110] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-          <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden text-slate-900">
+        <div className="fixed inset-0 z-[110] bg-slate-950/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-5 overflow-y-auto smooth-touch-scroll touch-pan-y">
+          <div className="w-full max-w-4xl max-h-[90dvh] my-auto bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden text-slate-900">
             {/* Modal Header */}
             <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
               <div>

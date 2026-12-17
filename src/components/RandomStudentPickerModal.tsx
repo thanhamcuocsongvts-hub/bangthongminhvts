@@ -1364,12 +1364,14 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
       )
     : null;
 
-  const isThreeDGame =
+  const isWebGLThreeDGame =
     activeGame === 'christmas_tree' ||
     activeGame === 'space_rocket' ||
     activeGame === 'rubik_cube' ||
     activeGame === 'laser_battle' ||
-    activeGame === 'magic_cards' ||
+    activeGame === 'magic_cards';
+
+  const isVideoStageGame =
     activeGame === 'musical_chairs' ||
     activeGame === 'time_bomb' ||
     activeGame === 'golden_egg' ||
@@ -1387,13 +1389,177 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
     activeGame === 'swimming_race' ||
     activeGame === 'fortune_shake';
 
+  const renderCallCountControls = (compact = false) => (
+    <div className={`flex flex-wrap items-center gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-xs ${compact ? 'w-full justify-between' : ''}`}>
+      <span className="text-[10px] font-black uppercase text-indigo-700 px-1.5">Gọi:</span>
+      {[1, 2, 3, 4, 5].map((count) => {
+        const isActive = (count === 1 && mode === 'single') || (mode === 'group' && groupSize === count);
+        return (
+          <button
+            key={count}
+            type="button"
+            onClick={() => {
+              if (count === 1) {
+                setMode('single');
+                setGroupSize(1);
+              } else {
+                setMode('group');
+                setGroupSize(count);
+              }
+              setSelectedStudent(null);
+              setSelectedGroup([]);
+            }}
+            className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ${
+              isActive
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            {count} Em
+          </button>
+        );
+      })}
+
+      {/* Custom counter (+ / -) */}
+      <div className="flex items-center gap-1 border-l border-slate-200 pl-1.5 ml-1">
+        <button
+          type="button"
+          onClick={() => {
+            setMode('group');
+            setGroupSize((prev) => Math.max(1, prev - 1));
+            setSelectedStudent(null);
+            setSelectedGroup([]);
+          }}
+          className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
+          title="Giảm số học sinh gọi"
+        >
+          -
+        </button>
+        <span className="font-mono text-xs font-bold text-indigo-700 min-w-5 text-center">
+          {mode === 'single' ? 1 : groupSize}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setMode('group');
+            setGroupSize((prev) => Math.min(validStudents.length, prev + 1));
+            setSelectedStudent(null);
+            setSelectedGroup([]);
+          }}
+          className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
+          title="Tăng số học sinh gọi"
+        >
+          +
+        </button>
+      </div>
+
+      {/* Tất Cả Các Em Button */}
+      <button
+        type="button"
+        onClick={() => {
+          setMode('group');
+          setGroupSize(validStudents.length);
+          setSelectedStudent(null);
+          setSelectedGroup([]);
+        }}
+        className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ml-1 ${
+          mode === 'group' && groupSize >= validStudents.length
+            ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs'
+            : 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+        }`}
+        title="Gọi ngẫu nhiên tất cả học sinh cả lớp"
+      >
+        Tất Cả ({validStudents.length} Em)
+      </button>
+    </div>
+  );
+
+  const renderClassAndAudioControls = () => (
+    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+      {/* Classroom Selector */}
+      {allClasses && allClasses.length > 0 && (
+        <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200/90 rounded-xl px-2.5 py-1 min-h-[38px] text-blue-900 shadow-2xs max-w-full">
+          <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+          <span className="text-xs font-black text-blue-800 hidden sm:inline shrink-0">Lớp:</span>
+          <select
+            value={classroom?.id || ''}
+            onChange={(e) => {
+              const found = allClasses.find((c) => c.id === e.target.value);
+              if (found && onSelectClassroom) {
+                onSelectClassroom(found);
+                setSelectedStudent(null);
+                setSelectedGroup([]);
+              }
+            }}
+            className="text-xs font-black text-blue-950 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400 cursor-pointer max-w-[155px] sm:max-w-[200px] truncate"
+            title="Chọn đúng lớp học cần gọi tên học sinh tham gia trò chơi"
+          >
+            {allClasses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.students?.length || 0} HS)
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* AI Voice Preset Selector */}
+      <select
+        value={selectedVoice.id}
+        onChange={(e) => {
+          const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
+          if (found) setSelectedVoice(found);
+        }}
+        className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer max-w-[175px] sm:max-w-[230px] truncate"
+        title="Chọn phong cách giọng đọc AI"
+      >
+        {VOICE_TONE_PRESETS.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+      </select>
+
+      {/* AI Voice Toggle */}
+      <button
+        type="button"
+        onClick={() => {
+          setVoiceEnabled((prev) => {
+            const next = !prev;
+            if (!next) stopAllSpeech();
+            return next;
+          });
+        }}
+        className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+          voiceEnabled
+            ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
+            : 'bg-slate-100 text-slate-400 border border-slate-200'
+        }`}
+        title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
+      >
+        <Volume2 className={`w-4 h-4 shrink-0 ${voiceEnabled ? 'text-rose-600' : 'text-slate-400'}`} />
+        <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
+        <span className="md:hidden">AI</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setSoundEnabled((prev) => !prev)}
+        className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:bg-slate-200/60 transition-all cursor-pointer flex items-center justify-center shrink-0"
+        title={soundEnabled ? 'Tắt hiệu ứng âm thanh' : 'Bật hiệu ứng âm thanh'}
+      >
+        {soundEnabled ? <Volume2 className="w-5 h-5 text-indigo-600" /> : <VolumeX className="w-5 h-5 text-slate-400" />}
+      </button>
+    </div>
+  );
+
   const modalContent = (
-    <div className="fixed inset-0 z-[10050] bg-white flex flex-col select-none animate-in fade-in duration-200 pb-safe overflow-hidden">
-      <div className="w-full h-full flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-[10050] h-dvh w-screen bg-white flex flex-col select-none animate-in fade-in duration-200 overflow-hidden">
+      <div className="w-full h-full min-h-0 flex flex-col overflow-hidden">
         {activeGame === null ? (
           <>
-            {/* HUB MODE: Header Bar */}
-            <div className="flex items-start sm:items-center justify-between px-3.5 py-3 sm:px-6 sm:py-3.5 gap-2.5 border-b border-slate-200 bg-slate-50/95 shrink-0">
+            {/* HUB MODE: Slim Pinned Header Bar on Mobile, Full Controls on Desktop */}
+            <div className="flex items-center justify-between px-3.5 py-2.5 sm:px-6 sm:py-3.5 gap-2.5 border-b border-slate-200 bg-slate-50/95 shrink-0">
               <div className="flex-1 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-white shadow-md shadow-orange-500/20 shrink-0">
@@ -1409,81 +1575,9 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-                  {/* Classroom Selector */}
-                  {allClasses && allClasses.length > 0 && (
-                    <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200/90 rounded-xl px-2.5 py-1 min-h-[38px] text-blue-900 shadow-2xs max-w-full">
-                      <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span className="text-xs font-black text-blue-800 hidden sm:inline shrink-0">Lớp:</span>
-                      <select
-                        value={classroom?.id || ''}
-                        onChange={(e) => {
-                          const found = allClasses.find((c) => c.id === e.target.value);
-                          if (found && onSelectClassroom) {
-                            onSelectClassroom(found);
-                            setSelectedStudent(null);
-                            setSelectedGroup([]);
-                          }
-                        }}
-                        className="text-xs font-black text-blue-950 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-400 cursor-pointer max-w-[160px] sm:max-w-[200px] truncate"
-                        title="Chọn đúng lớp học cần gọi tên học sinh tham gia trò chơi"
-                      >
-                        {allClasses.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.students?.length || 0} HS)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* AI Voice Preset Selector */}
-                  <select
-                    value={selectedVoice.id}
-                    onChange={(e) => {
-                      const found = VOICE_TONE_PRESETS.find((p) => p.id === e.target.value);
-                      if (found) setSelectedVoice(found);
-                    }}
-                    className="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer max-w-[190px] sm:max-w-[230px] truncate"
-                    title="Chọn phong cách giọng đọc AI"
-                  >
-                    {VOICE_TONE_PRESETS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* AI Voice Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVoiceEnabled((prev) => {
-                        const next = !prev;
-                        if (!next) stopAllSpeech();
-                        return next;
-                      });
-                    }}
-                    className={`px-3 py-1.5 min-h-[38px] rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                      voiceEnabled
-                        ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 shadow-2xs'
-                        : 'bg-slate-100 text-slate-400 border border-slate-200'
-                    }`}
-                    title={voiceEnabled ? 'Giọng đọc AI: Đang BẬT' : 'Giọng đọc AI: Đang TẮT'}
-                  >
-                    <Volume2 className={`w-4 h-4 shrink-0 ${voiceEnabled ? 'text-rose-600' : 'text-slate-400'}`} />
-                    <span className="hidden md:inline">{voiceEnabled ? 'Giọng AI: BẬT' : 'Giọng AI: TẮT'}</span>
-                    <span className="md:hidden">AI</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSoundEnabled((prev) => !prev)}
-                    className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:bg-slate-200/60 transition-all cursor-pointer flex items-center justify-center shrink-0"
-                    title={soundEnabled ? 'Tắt hiệu ứng âm thanh' : 'Bật hiệu ứng âm thanh'}
-                  >
-                    {soundEnabled ? <Volume2 className="w-5 h-5 text-indigo-600" /> : <VolumeX className="w-5 h-5 text-slate-400" />}
-                  </button>
+                {/* Desktop / Tablet inline controls */}
+                <div className="hidden md:block">
+                  {renderClassAndAudioControls()}
                 </div>
               </div>
 
@@ -1500,103 +1594,30 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
               </button>
             </div>
 
-            {/* Sub-controls bar: Calling Options 1, 2, 3, 4, 5... Tất Cả Các Em */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 bg-slate-50 border-b border-slate-200 shrink-0 text-xs">
+            {/* Desktop Sub-controls bar (Pinned on >= md only, scrolls smoothly on mobile) */}
+            <div className="hidden md:flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 bg-slate-50 border-b border-slate-200 shrink-0 text-xs">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-slate-700">Lớp: {classroom?.name || 'Mặc định'}</span>
                 <span className="text-slate-300">|</span>
                 <span className="font-medium text-slate-500">{validStudents.length} học sinh</span>
               </div>
-
-              {/* Caller Options: 1, 2, 3, 4, 5, Custom (+/-), Tất Cả Các Em */}
-              <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-xs">
-                <span className="text-[10px] font-black uppercase text-indigo-700 px-1.5">Gọi:</span>
-                {[1, 2, 3, 4, 5].map((count) => {
-                  const isActive = (count === 1 && mode === 'single') || (mode === 'group' && groupSize === count);
-                  return (
-                    <button
-                      key={count}
-                      type="button"
-                      onClick={() => {
-                        if (count === 1) {
-                          setMode('single');
-                          setGroupSize(1);
-                        } else {
-                          setMode('group');
-                          setGroupSize(count);
-                        }
-                        setSelectedStudent(null);
-                        setSelectedGroup([]);
-                      }}
-                      className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ${
-                        isActive
-                          ? 'bg-indigo-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                    >
-                      {count} Em
-                    </button>
-                  );
-                })}
-
-                {/* Custom counter (+ / -) */}
-                <div className="flex items-center gap-1 border-l border-slate-200 pl-1.5 ml-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('group');
-                      setGroupSize((prev) => Math.max(1, prev - 1));
-                      setSelectedStudent(null);
-                      setSelectedGroup([]);
-                    }}
-                    className="w-5 h-5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
-                    title="Giảm số học sinh gọi"
-                  >
-                    -
-                  </button>
-                  <span className="font-mono text-xs font-bold text-indigo-700 min-w-5 text-center">
-                    {mode === 'single' ? 1 : groupSize}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('group');
-                      setGroupSize((prev) => Math.min(validStudents.length, prev + 1));
-                      setSelectedStudent(null);
-                      setSelectedGroup([]);
-                    }}
-                    className="w-5 h-5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 text-xs font-black cursor-pointer"
-                    title="Tăng số học sinh gọi"
-                  >
-                    +
-                  </button>
-                </div>
-
-                {/* Tất Cả Các Em Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('group');
-                    setGroupSize(validStudents.length);
-                    setSelectedStudent(null);
-                    setSelectedGroup([]);
-                  }}
-                  className={`px-2.5 py-1 rounded-xl font-black text-xs transition-all cursor-pointer ml-1 ${
-                    mode === 'group' && groupSize >= validStudents.length
-                      ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs'
-                      : 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                  }`}
-                  title="Gọi ngẫu nhiên tất cả học sinh cả lớp"
-                >
-                  Tất Cả ({validStudents.length} Em)
-                </button>
-              </div>
+              {renderCallCountControls(false)}
             </div>
 
-            {/* 11-GAME FULL-GRID SELECTOR HUB */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth touch-pan-y p-4 sm:p-6 md:p-8 bg-gradient-to-br from-slate-50 via-blue-50/40 to-amber-50/30">
-              <div className="max-w-7xl mx-auto w-full min-h-full flex flex-col">
-                <div className="my-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5 pb-4">
+            {/* 11-GAME FULL-GRID SELECTOR HUB (Unlocked Smooth Mobile Touch Scroll) */}
+            <div className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y p-3.5 sm:p-6 md:p-8 pb-safe bg-gradient-to-br from-slate-50 via-blue-50/40 to-amber-50/30">
+              <div className="max-w-7xl mx-auto w-full space-y-3.5 sm:space-y-4">
+                {/* Mobile Controls Strip inside Scroll Flow so phones get full vertical scroll room */}
+                <div className="md:hidden bg-white/90 border border-slate-200 rounded-2xl p-2.5 space-y-2 shadow-xs">
+                  <div className="flex items-center justify-between text-xs px-0.5">
+                    <span className="font-black text-slate-800">Lớp: {classroom?.name || 'Mặc định'}</span>
+                    <span className="font-semibold text-slate-500">{validStudents.length} học sinh</span>
+                  </div>
+                  {renderClassAndAudioControls()}
+                  {renderCallCountControls(true)}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5 pb-6">
                   {GAME_TABS.map((game) => (
                     <button
                       key={game.id}
@@ -1607,7 +1628,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                         setSelectedStudent(null);
                         setSelectedGroup([]);
                       }}
-                      className="group relative flex flex-col justify-between text-left rounded-3xl bg-white border-2 border-slate-200/90 hover:border-indigo-400 p-4 sm:p-5 shadow-sm hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] transition-all cursor-pointer overflow-hidden min-h-[168px] sm:min-h-[188px]"
+                      className="group relative flex flex-col justify-between text-left rounded-3xl bg-white border-2 border-slate-200/90 hover:border-indigo-400 p-3.5 sm:p-5 shadow-sm hover:shadow-xl hover:-translate-y-1 active:scale-[0.98] transition-all cursor-pointer overflow-hidden min-h-[162px] sm:min-h-[188px] touch-pan-y"
                     >
                       {game.badge && (
                         <span className="absolute top-3 right-3 px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 text-white text-[10px] font-black tracking-wider shadow-xs">
@@ -1615,14 +1636,14 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                         </span>
                       )}
 
-                      <div className="space-y-3">
+                      <div className="space-y-2.5 sm:space-y-3">
                         <div
-                          className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br ${game.gradient} flex items-center justify-center text-3xl sm:text-4xl shadow-md group-hover:scale-110 transition-transform`}
+                          className={`w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br ${game.gradient} flex items-center justify-center text-2xl sm:text-4xl shadow-md group-hover:scale-110 transition-transform`}
                         >
                           <span>{game.icon}</span>
                         </div>
                         <div>
-                          <h3 className="text-sm sm:text-base font-black text-slate-900 group-hover:text-indigo-700 transition-colors">
+                          <h3 className="text-sm sm:text-base font-black text-slate-900 group-hover:text-indigo-700 transition-colors leading-snug">
                             {game.label}
                           </h3>
                           <p className="text-xs text-slate-500 font-medium mt-1 line-clamp-2 leading-relaxed">
@@ -1631,8 +1652,8 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
                         </div>
                       </div>
 
-                      <div className="mt-4 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-black text-indigo-600 group-hover:text-indigo-700">
-                        <span>Mở toàn màn hình</span>
+                      <div className="mt-3 sm:mt-4 pt-2 sm:pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs font-black text-indigo-600 group-hover:text-indigo-700">
+                        <span>Mở ngay</span>
                         <span className="group-hover:translate-x-1 transition-transform">→</span>
                       </div>
                     </button>
@@ -1771,7 +1792,11 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
             {/* FULL-SCREEN GAME STAGE CONTAINER */}
             <div
               className={`flex-1 min-h-0 relative flex flex-col ${
-                isThreeDGame ? 'overflow-hidden bg-[#020617]' : 'overflow-y-auto p-4 sm:p-6 bg-slate-50 justify-center items-center'
+                isWebGLThreeDGame
+                  ? 'overflow-hidden bg-[#020617]'
+                  : isVideoStageGame
+                  ? 'overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-[#020617]'
+                  : 'overflow-y-auto smooth-touch-scroll touch-pan-y p-3 sm:p-6 bg-slate-50 items-center pb-safe'
               }`}
             >
               {/* 1. WHEEL OF NAMES */}
@@ -2200,7 +2225,7 @@ export const RandomStudentPickerModal: React.FC<RandomStudentPickerModalProps> =
 
               {/* Dismissible Floating Result Overlay in Full-Screen Mode */}
               {(selectedStudent || selectedGroup.length > 0) && (
-                <div className="absolute bottom-20 left-1/2 -translate-x-1/2 w-[94%] max-w-4xl z-[10070] pointer-events-auto">
+                <div className="absolute bottom-20 left-1/2 -translate-x-1/2 w-[94%] max-w-4xl z-[10070] pointer-events-auto max-h-[65dvh] overflow-y-auto smooth-touch-scroll">
                   {renderResultCard(true)}
                 </div>
               )}

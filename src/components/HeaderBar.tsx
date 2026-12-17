@@ -285,7 +285,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               </div>
 
               {/* Scrollable Grid Body */}
-              <div className="p-3.5 space-y-4 overflow-y-auto flex-1">
+              <div className="p-3.5 space-y-4 overflow-y-auto smooth-touch-scroll touch-pan-y flex-1 min-h-0">
                 {/* 1. Menu Chính: Bảng Xanh, Tạo Đề, Trò Chơi, Casio, Dạy Tiếng Anh, Ngân Hàng Từ */}
                 <div>
                   <div className="text-[11px] font-black uppercase tracking-wider text-slate-400 px-1 mb-2">
@@ -410,8 +410,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                         <Dices className="w-4 h-4 text-amber-400" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-black truncate text-amber-100">Gọi Học Sinh</div>
-                        <div className="text-[10px] truncate text-amber-300/80">Vòng quay, cây thông & Rubik gọi tên</div>
+                        <div className="text-xs font-black truncate text-amber-100">Gọi Học Sinh (11 Trò Chơi)</div>
+                        <div className="text-[10px] truncate text-amber-300/80">Ghế nhạc, Đĩa bay, Cào thẻ, Noel, Hành quân, Lắc quẻ...</div>
                       </div>
                     </button>
                   </div>

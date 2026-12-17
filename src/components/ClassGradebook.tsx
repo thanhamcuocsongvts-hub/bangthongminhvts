@@ -674,7 +674,7 @@ export const ClassGradebook: React.FC<ClassGradebookProps> = ({
   };
 
   return (
-    <div className="w-full h-full overflow-y-auto overflow-x-hidden p-2.5 sm:p-3 md:p-5 space-y-3 sm:space-y-5 pb-24 sm:pb-16 select-none text-slate-800 animate-fade-in custom-scrollbar">
+    <div className="w-full h-full min-h-0 overflow-y-auto overflow-x-hidden smooth-touch-scroll touch-pan-y p-2.5 sm:p-3 md:p-5 space-y-3 sm:space-y-5 pb-24 sm:pb-16 select-none text-slate-800 animate-fade-in custom-scrollbar">
       {/* Cloud Sync Status Banner */}
       {cloudSyncBanner && (
         <div className="p-3 sm:p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs md:text-sm font-bold flex items-center justify-between shadow-sm animate-fade-in">

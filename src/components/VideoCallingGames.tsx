@@ -452,7 +452,7 @@ export const MusicalChairsGame: React.FC<CallingGameProps> = ({
     : [];
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-amber-100 select-none flex flex-col justify-between">
+    <div className="relative w-full h-full min-h-[460px] md:min-h-0 overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-amber-100 select-none flex flex-col justify-between">
       <img
         src={bgMusicalChairs}
         alt="Sân trường chiếc ghế âm nhạc"
@@ -462,8 +462,8 @@ export const MusicalChairsGame: React.FC<CallingGameProps> = ({
       <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/25 pointer-events-none" />
 
       {/* Top Status Strip (Matches Video 00:04) */}
-      <div className="relative z-10 flex items-center justify-between px-4 pt-3 text-xs font-bold text-white">
-        <div className="bg-slate-950/75 border border-white/25 rounded-xl px-3.5 py-1.5 flex items-center gap-3 shadow-md">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 pt-3 text-xs font-bold text-white">
+        <div className="bg-slate-950/75 border border-white/25 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-2 sm:gap-3 shadow-md">
           <span>Cả lớp: <strong className="text-amber-300">{students.length} bạn</strong></span>
           <span className="text-white/40">·</span>
           <span>Đã lên bảng: <strong className="text-emerald-300">{calledIds.length} bạn</strong></span>
@@ -912,7 +912,7 @@ export const UfoCowPickerGame: React.FC<CallingGameProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-indigo-950 select-none flex flex-col justify-between">
+    <div className="relative w-full h-full min-h-[460px] md:min-h-0 overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-indigo-950 select-none flex flex-col justify-between">
       <img
         src={bgUfoFarm}
         alt="Nông trại đĩa bay gọi tên"
@@ -922,8 +922,8 @@ export const UfoCowPickerGame: React.FC<CallingGameProps> = ({
       <div className="absolute inset-0 bg-gradient-to-b from-indigo-950/25 via-transparent to-black/35 pointer-events-none" />
 
       {/* Top Info Bar (Matches Video 00:12) */}
-      <div className="relative z-10 flex items-center justify-between px-4 pt-3 text-xs font-bold text-white">
-        <div className="bg-slate-950/80 border border-cyan-400/40 rounded-xl px-3.5 py-1.5 flex items-center gap-3 shadow-md">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 pt-3 text-xs font-bold text-white">
+        <div className="bg-slate-950/80 border border-cyan-400/40 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-2 sm:gap-3 shadow-md">
           <span>Cả lớp: <strong className="text-amber-300">{students.length} bạn</strong></span>
           <span className="text-white/40">·</span>
           <span>Đã lên bảng: <strong className="text-emerald-300">{calledIds.length} bạn</strong></span>
@@ -940,7 +940,7 @@ export const UfoCowPickerGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Main Pasture Stage */}
-      <div className="relative z-10 flex-1 w-full">
+      <div className="relative z-10 flex-1 w-full min-h-[340px]">
         {/* Smooth 60fps Flying UFO */}
         <div
           style={{
@@ -1302,7 +1302,7 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
   const activeTheme = activeCardIdx !== null ? CARD_THEMES[activeCardIdx] : CARD_THEMES[0];
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-amber-50 select-none flex flex-col justify-between p-4">
+    <div className="relative w-full h-full overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-amber-50 select-none flex flex-col justify-between p-3 sm:p-4 gap-3">
       <img
         src={bgScratchCard}
         alt="Sân khấu cào thẻ trúng thưởng"
@@ -1311,9 +1311,9 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
       />
 
       {/* Top Title Banner (Matches Video 00:21) */}
-      <div className="relative z-10 text-center pt-1">
+      <div className="relative z-10 text-center pt-1 shrink-0">
         <div className="inline-block px-4 py-1 rounded-full bg-white/90 border border-amber-300 shadow-sm mb-1">
-          <span className="text-lg sm:text-xl font-black text-rose-700">
+          <span className="text-base sm:text-xl font-black text-rose-700">
             ✨ Cào thẻ trúng thưởng
           </span>
         </div>
@@ -1323,13 +1323,13 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Cheerful Teacher & Kids Framing the 4 Cards */}
-      <div className="relative z-10 flex-1 flex items-center justify-center gap-3 py-2">
+      <div className="relative z-10 flex-1 flex items-center justify-center gap-3 py-1">
         <div className="hidden xl:flex flex-col items-center gap-2 vg-kid-cheer">
           <ChibiStudentAvatar shirtColor="#3b82f6" hairColor="#1e293b" isCheering={true} sizeClass="w-16 h-20" />
           <ChibiStudentAvatar shirtColor="#ec4899" hairColor="#451a03" isGirl={true} isCheering={true} sizeClass="w-16 h-20" />
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5 w-full max-w-4xl">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-5 w-full max-w-4xl">
           {CARD_THEMES.map((theme, idx) => (
             <button
               key={theme.num}
@@ -1340,11 +1340,11 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
                 setActiveCardIdx(idx);
                 if (soundEnabled && onPlaySound) onPlaySound(660, 0.07, 'sine');
               }}
-              className={`group rounded-3xl bg-white border-4 ${theme.border} shadow-xl hover:-translate-y-2 hover:rotate-1 hover:shadow-2xl active:scale-95 transition-all p-2.5 flex flex-col justify-between min-h-[195px] sm:min-h-[235px] cursor-pointer`}
+              className={`group rounded-3xl bg-white border-4 ${theme.border} shadow-xl hover:-translate-y-2 hover:rotate-1 hover:shadow-2xl active:scale-95 transition-all p-2 sm:p-2.5 flex flex-col justify-between min-h-[155px] sm:min-h-[225px] cursor-pointer touch-pan-y`}
             >
-              <div className={`w-full py-3 rounded-2xl bg-gradient-to-r ${theme.header} text-white text-center shadow-sm`}>
+              <div className={`w-full py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r ${theme.header} text-white text-center shadow-sm`}>
                 <div className="text-[10px] font-black tracking-wider opacity-90">THẺ CÀO</div>
-                <div className="text-2xl font-black leading-none">{theme.num}</div>
+                <div className="text-xl sm:text-2xl font-black leading-none">{theme.num}</div>
               </div>
 
               <div className="relative my-2 flex-1 rounded-2xl bg-gradient-to-br from-slate-300 via-slate-200 to-slate-300 border-2 border-dashed border-slate-400 flex flex-col items-center justify-center p-2 overflow-hidden group-hover:from-amber-100 group-hover:to-amber-50 transition-colors">
@@ -1373,7 +1373,7 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Bottom Controls */}
-      <div className="relative z-10 flex items-center justify-center gap-3 pb-1">
+      <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 pb-1 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -1382,7 +1382,7 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
             setActiveCardIdx(Math.floor(Math.random() * 4));
             if (soundEnabled && onPlaySound) onPlaySound(700, 0.08, 'triangle');
           }}
-          className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-sm flex items-center gap-2 shadow-xl cursor-pointer active:scale-95 transition-all"
+          className="px-5 sm:px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-xl cursor-pointer active:scale-95 transition-all"
         >
           <Sparkles className="w-4 h-4" />
           <span>Chọn thẻ ngẫu nhiên</span>
@@ -1391,7 +1391,7 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
         <button
           type="button"
           onClick={() => dealNewCards(excludedIds)}
-          className="px-5 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-sm flex items-center gap-2 shadow-xl cursor-pointer active:scale-95 transition-all"
+          className="px-5 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-xl cursor-pointer active:scale-95 transition-all"
         >
           <RotateCcw className="w-4 h-4 text-amber-300" />
           <span>Lượt mới</span>
@@ -1400,7 +1400,7 @@ export const ScratchCardPickerGame: React.FC<CallingGameProps> = ({
 
       {/* Interactive Scratch Modal with Live Particle Burst (Matches Video 00:22-00:26) */}
       {activeCardIdx !== null && selectedStudent && (
-        <div className="absolute inset-0 z-40 bg-slate-950/65 flex items-center justify-center p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[10080] bg-slate-950/65 flex items-center justify-center p-4 animate-in fade-in duration-150 overflow-y-auto smooth-touch-scroll">
           <div className={`relative w-full max-w-md bg-white rounded-3xl border-4 ${activeTheme.border} p-5 shadow-2xl text-center space-y-4`}>
             <button
               type="button"
@@ -1711,7 +1711,7 @@ export const SantaGiftsPickerGame: React.FC<CallingGameProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-950 select-none flex flex-col justify-between">
+    <div className="relative w-full h-full min-h-[460px] md:min-h-0 overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-slate-950 select-none flex flex-col justify-between">
       <img
         src={bgSantaVillage}
         alt="Sân trường Giáng sinh ông già Noel phát quà"
@@ -1739,8 +1739,8 @@ export const SantaGiftsPickerGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Top Info */}
-      <div className="relative z-10 flex items-center justify-between px-4 pt-3 text-xs font-bold text-white">
-        <div className="bg-slate-950/80 border border-amber-300/40 rounded-xl px-3.5 py-1.5 flex items-center gap-3 shadow-md">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 pt-3 text-xs font-bold text-white">
+        <div className="bg-slate-950/80 border border-amber-300/40 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-2 sm:gap-3 shadow-md">
           <span>Cả lớp: <strong className="text-amber-300">{students.length} bạn</strong></span>
           <span className="text-white/40">·</span>
           <span>Đã nhận quà: <strong className="text-emerald-300">{receivedIds.length} bạn</strong></span>
@@ -1757,7 +1757,7 @@ export const SantaGiftsPickerGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Stage Area */}
-      <div className="relative z-10 flex-1 flex flex-col justify-between py-2 px-4">
+      <div className="relative z-10 flex-1 flex flex-col justify-between py-2 px-2.5 sm:px-4">
         {/* Sky Lane for 60fps Santa Sleigh & Reindeer */}
         <div className="relative h-24 w-full">
           <div
@@ -1774,7 +1774,7 @@ export const SantaGiftsPickerGame: React.FC<CallingGameProps> = ({
 
         {/* Courtyard Kids + Right Christmas Teacher */}
         <div className="relative w-full max-w-6xl mx-auto flex items-end justify-between gap-2 pb-2">
-          <div className="flex-1 grid grid-cols-5 gap-2 sm:gap-3 items-end">
+          <div className="flex-1 grid grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-3 items-end">
             {lineup.map((st, idx) => {
               const isTarget = giftTargetIdx === idx && (stage === 'dropping' || stage === 'winner');
               const dropOffsetPx = stage === 'dropping' ? (1 - giftDropProgress) * -170 : 0;
@@ -2150,7 +2150,7 @@ export const SoldierMarchPickerGame: React.FC<CallingGameProps> = ({
   const activeWeather = WEATHER_EVENTS[weatherIdx] ?? WEATHER_EVENTS[0];
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-sky-200 select-none flex">
+    <div className="relative w-full h-full overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-sky-200 select-none flex flex-col md:flex-row">
       <img
         src={bgSoldierMarch}
         alt="Đường hành quân lên đỉnh cờ"
@@ -2163,14 +2163,19 @@ export const SoldierMarchPickerGame: React.FC<CallingGameProps> = ({
         <div className="absolute inset-0 bg-slate-900/35 pointer-events-none z-10 transition-opacity duration-500" />
       )}
 
-      {/* Left Roster Panel: 2-Column Compact Numbered Grid (Matches Video 00:38) */}
-      <div className="relative z-20 w-44 sm:w-56 h-full bg-white/95 border-r border-emerald-200 p-2.5 flex flex-col justify-between shadow-xl shrink-0">
+      {/* Left Roster Panel: 2-Column Compact Numbered Grid (Stacks cleanly on top on mobile) */}
+      <div className="relative z-20 w-full md:w-56 h-36 md:h-full bg-white/95 border-b md:border-b-0 md:border-r border-emerald-200 p-2.5 flex flex-col justify-between shadow-xl shrink-0">
         <div className="min-h-0 flex flex-col flex-1">
-          <div className="text-xs font-black text-emerald-800 pb-2 border-b border-emerald-100 flex items-center gap-1.5">
-            <span>🎖️</span>
-            <span>Đội hình hành quân</span>
+          <div className="text-xs font-black text-emerald-800 pb-1.5 md:pb-2 border-b border-emerald-100 flex items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1.5">
+              <span>🎖️</span>
+              <span>Đội hình hành quân</span>
+            </span>
+            <span className="md:hidden text-[10px] font-bold text-slate-600">
+              Còn {Math.max(0, students.length - calledIds.length)}/{students.length}
+            </span>
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-1 overflow-y-auto pr-0.5">
+          <div className="mt-1.5 md:mt-2 grid grid-cols-3 md:grid-cols-2 gap-1 overflow-y-auto smooth-touch-scroll touch-pan-y pr-0.5">
             {rosterList.map((st, idx) => {
               const isSlowest = slowestStudent?.id === st.id;
               return (
@@ -2190,22 +2195,22 @@ export const SoldierMarchPickerGame: React.FC<CallingGameProps> = ({
           </div>
         </div>
 
-        <div className="pt-2 border-t border-emerald-100 text-[11px] font-bold text-slate-600">
+        <div className="hidden md:block pt-2 border-t border-emerald-100 text-[11px] font-bold text-slate-600">
           Còn {Math.max(0, students.length - calledIds.length)}/{students.length} bạn chưa gọi
         </div>
       </div>
 
       {/* Right Mountain Trail Arena */}
-      <div className="relative z-10 flex-1 flex flex-col justify-between overflow-hidden">
+      <div className="relative z-10 flex-1 min-h-[360px] md:min-h-0 flex flex-col justify-between overflow-hidden">
         {/* Top Countdown Seconds + Weather Status */}
-        <div className="flex items-center justify-between gap-2 px-4 pt-3 z-20">
-          <div className="flex items-center gap-2">
-            <div className="bg-amber-400 text-slate-950 rounded-xl px-3 py-1.5 text-xs font-black shadow-lg tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 pt-3 z-20">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="bg-amber-400 text-slate-950 rounded-xl px-3 py-1.5 text-xs font-black shadow-lg tabular-nums shrink-0">
               {stage === 'marching' ? `${raceSecondsLeft} giây` : '10 giây'}
             </div>
-            <div className="bg-slate-950/85 border border-white/25 text-white rounded-xl px-3.5 py-1.5 text-xs font-black flex items-center gap-2 shadow-lg">
-              <span>{stage === 'marching' ? activeWeather.icon : '🚩'}</span>
-              <span>
+            <div className="bg-slate-950/85 border border-white/25 text-white rounded-xl px-3 py-1.5 text-xs font-black flex items-center gap-1.5 shadow-lg max-w-full">
+              <span className="shrink-0">{stage === 'marching' ? activeWeather.icon : '🚩'}</span>
+              <span className="truncate sm:whitespace-normal">
                 {stage === 'marching'
                   ? activeWeather.text
                   : 'Cả lớp cùng hành quân — bạn về đích cuối lên bảng nhé!'}
@@ -2224,7 +2229,7 @@ export const SoldierMarchPickerGame: React.FC<CallingGameProps> = ({
         </div>
 
         {/* Trail, Obstacles & Soldiers */}
-        <div className="relative flex-1 w-full">
+        <div className="relative flex-1 w-full min-h-[240px]">
           {/* Weather 0: Rolling Boulders */}
           {stage === 'marching' && weatherIdx === 0 && (
             <div className="absolute inset-0 pointer-events-none z-25">
@@ -2489,7 +2494,7 @@ export const TetFortuneShakeGame: React.FC<CallingGameProps> = ({
   const cylinderTilt = stage === 'shaking' ? (shakeFrame % 2 === 0 ? -16 : 16) : 0;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-red-950 select-none flex flex-col justify-between">
+    <div className="relative w-full h-full overflow-y-auto md:overflow-hidden smooth-touch-scroll touch-pan-y bg-red-950 select-none flex flex-col justify-between gap-2">
       <img
         src={bgTetPavilion}
         alt="Gian nhà Tết lắc quẻ đầu xuân"
@@ -2517,8 +2522,8 @@ export const TetFortuneShakeGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Top Info */}
-      <div className="relative z-10 flex items-center justify-between px-4 pt-3 text-xs font-bold text-white">
-        <div className="bg-red-950/85 border border-amber-300/40 rounded-xl px-3.5 py-1.5 shadow-md">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 pt-3 text-xs font-bold text-white shrink-0">
+        <div className="bg-red-950/85 border border-amber-300/40 rounded-xl px-3 py-1.5 shadow-md">
           🎋 Còn {Math.max(0, students.length - calledIds.length)} / {students.length} bạn chưa gọi
         </div>
 
@@ -2533,7 +2538,7 @@ export const TetFortuneShakeGame: React.FC<CallingGameProps> = ({
       </div>
 
       {/* Main Tet Courtyard Stage */}
-      <div className="relative z-10 flex-1 flex items-center justify-between px-4 sm:px-10">
+      <div className="relative z-10 flex-1 flex flex-col md:flex-row items-center justify-center md:justify-between gap-3 px-3 sm:px-10 py-2">
         {/* Left: Expressive Ông Đồ + Shaking Bamboo Cylinder + Popping Stick */}
         <div className="relative flex flex-col items-center">
           {/* Popping Golden Fortune Stick (00:49) */}

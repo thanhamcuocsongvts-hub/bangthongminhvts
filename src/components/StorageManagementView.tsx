@@ -710,7 +710,7 @@ export const StorageManagementView: React.FC<StorageManagementViewProps> = ({
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-3 sm:p-4 md:p-8 pb-24 sm:pb-8 custom-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y p-3 sm:p-4 md:p-8 pb-24 sm:pb-8 custom-scrollbar">
         {/* SUBTAB 1: TỆP TÀI LIỆU (PDF, Word, PPTX, Excel, Hình ảnh) */}
         {activeSubTab === 'files' && (
           <div>

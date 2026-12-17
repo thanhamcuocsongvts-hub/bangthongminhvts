@@ -1758,7 +1758,7 @@ export default function App() {
             className={`flex-1 min-w-0 min-h-0 h-full relative ${
               activeTab === 'whiteboard' || activeTab === 'reader' || activeTab === 'quiz' || activeTab === 'methods' || activeTab === 'games'
                 ? 'overflow-hidden'
-                : 'overflow-y-auto'
+                : 'overflow-y-auto smooth-touch-scroll touch-pan-y'
             }`}
           >
             <AnimatePresence mode="wait">
@@ -1768,7 +1768,7 @@ export default function App() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.16, ease: 'easeOut' }}
-                className="w-full h-full"
+                className="w-full h-full min-h-0"
               >
                 {/* Tab 2: Document Reader View (Open Doc directly & AI Key Points) */}
                 {activeTab === 'reader' && (

@@ -679,7 +679,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 bg-radial from-slate-900 to-slate-950 flex flex-col items-center justify-center custom-scrollbar">
+          <div className="flex-1 min-h-0 overflow-y-auto smooth-touch-scroll touch-pan-y p-4 sm:p-6 md:p-8 pb-safe bg-radial from-slate-900 to-slate-950 flex flex-col items-center justify-start md:justify-center custom-scrollbar">
             {isUsingDefault && (
               <div className="mb-5 w-full max-w-5xl px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
                 <span>
@@ -833,7 +833,7 @@ export const EducationalGamesHub: React.FC<EducationalGamesHubProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 bg-radial from-slate-900 to-slate-950 flex flex-col custom-scrollbar">
+          <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden smooth-touch-scroll touch-pan-y p-2.5 sm:p-4 pb-safe bg-radial from-slate-900 to-slate-950 flex flex-col custom-scrollbar">
             {activeGame === 'race' && (
               <KnowledgeFighterGame
                 classroom={activeClassroom}
