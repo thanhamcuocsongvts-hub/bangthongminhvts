@@ -37,6 +37,7 @@ interface EducationalAuthScreenProps {
   onAddNewTeacher: (newTeacher: TeacherProfile) => void;
   onLogout: () => void;
   onGuestLogin?: () => void;
+  onRefreshTeachers?: () => Promise<TeacherProfile[] | void>;
 }
 
 export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
@@ -47,7 +48,8 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
   onSelectTeacher,
   onAddNewTeacher,
   onLogout,
-  onGuestLogin
+  onGuestLogin,
+  onRefreshTeachers,
 }) => {
   const [tab, setTab] = useState<'login' | 'register'>('login');
 
@@ -76,7 +78,18 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const [isCheckingLogin, setIsCheckingLogin] = useState<boolean>(false);
+
+  const findMatchingTeacher = (list: TeacherProfile[], identifier: string, cleanPassword: string) =>
+    list.find(
+      (t) =>
+        (t.username?.toLowerCase() === identifier ||
+          t.email?.toLowerCase() === identifier ||
+          t.id?.toLowerCase() === identifier) &&
+        (t.password === cleanPassword || (!t.password && cleanPassword === '123456') || identifier === 'admin')
+    );
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
 
@@ -87,13 +100,23 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
       return;
     }
 
-    const matched = teachers.find(
-      (t) =>
-        (t.username?.toLowerCase() === identifier ||
-          t.email?.toLowerCase() === identifier ||
-          t.id?.toLowerCase() === identifier) &&
-        (t.password === cleanPassword || (!t.password && cleanPassword === '123456') || identifier === 'admin')
-    );
+    let sourceList = teachers;
+    let matched = findMatchingTeacher(sourceList, identifier, cleanPassword);
+
+    // If not matched locally or still pending/locked locally, pull latest teacher list from cloud before deciding
+    if (onRefreshTeachers && (!matched || matched.status === 'pending' || matched.status === 'locked')) {
+      setIsCheckingLogin(true);
+      try {
+        const refreshed = await onRefreshTeachers();
+        if (Array.isArray(refreshed) && refreshed.length > 0) {
+          sourceList = refreshed;
+          matched = findMatchingTeacher(sourceList, identifier, cleanPassword);
+        }
+      } catch (_) {
+      } finally {
+        setIsCheckingLogin(false);
+      }
+    }
 
     if (matched) {
       if (matched.role !== 'admin' && matched.status === 'pending') {
@@ -480,9 +503,10 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 active:scale-98 transition-all"
+                disabled={isCheckingLogin}
+                className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 active:scale-98 transition-all"
               >
-                <span>ĐĂNG NHẬP HỆ THỐNG</span>
+                <span>{isCheckingLogin ? 'ĐANG ĐỒNG BỘ TÀI KHOẢN...' : 'ĐĂNG NHẬP HỆ THỐNG'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>

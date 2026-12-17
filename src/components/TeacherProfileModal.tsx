@@ -22,7 +22,7 @@ interface TeacherProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   teacher: TeacherProfile | null;
-  onUpdateTeacher: (updated: TeacherProfile) => void;
+  onUpdateTeacher: (updated: TeacherProfile) => Promise<void> | void;
   onLogout: () => void;
   onOpenAccountSwitcher: () => void;
   onOpenAdminPanel?: () => void;
@@ -117,16 +117,17 @@ export const TeacherProfileModal: React.FC<TeacherProfileModalProps> = ({
         phone: phone.trim(),
         avatar,
         password: updatedPassword,
+        updatedAt: new Date().toISOString(),
       };
 
-      onUpdateTeacher(updatedTeacher);
+      await onUpdateTeacher(updatedTeacher);
 
-      // Sync with server
-      await fetch('/api/teachers/update-profile', {
+      // Sync with Express server if running locally
+      fetch('/api/teachers/update-profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedTeacher),
-      }).catch((err) => console.warn('Sync profile error:', err));
+      }).catch(() => {});
 
       setSuccessMsg('Cập nhật thông tin và mật khẩu thành công!');
       setNewPassword('');

@@ -1,4 +1,4 @@
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   EnglishInteractiveExercise,
@@ -6,7 +6,7 @@ import {
   EnglishRegistrationRow,
   EnglishTeachingPackage,
 } from '../types';
-import { safeSetDoc } from './firebaseSafe';
+import { safeSetDoc, getDocServerFirst } from './firebaseSafe';
 import { getGeminiApiKey } from './geminiClient';
 import { normalizeAllMathInText } from './mathNormalization';
 import { normalizeTeacherOwnerId } from './teacherPrivacy';
@@ -773,7 +773,7 @@ export async function pullEnglishPackagesFromCloud(
 ): Promise<EnglishTeachingPackage[]> {
   const local = loadLocalEnglishPackages(teacherId);
   try {
-    const snap = await getDoc(getPackagesDocRef(teacherId));
+    const snap = await getDocServerFirst(getPackagesDocRef(teacherId));
     if (snap.exists() && Array.isArray(snap.data()?.items)) {
       const cloudItems = snap.data().items.map(normalizeEnglishTeachingPackage);
       const map = new Map<string, EnglishTeachingPackage>();
@@ -947,7 +947,7 @@ export async function pullRegistrationDataFromCloud(
 ): Promise<{ meta: EnglishRegistrationMeta; rows: EnglishRegistrationRow[] }> {
   const local = loadLocalRegistrationData(teacherId, fallbackTeacherName, fallbackSubject);
   try {
-    const snap = await getDoc(getRegistryDocRef(teacherId));
+    const snap = await getDocServerFirst(getRegistryDocRef(teacherId));
     if (snap.exists()) {
       const data = snap.data();
       const cloudMeta = data?.meta ? { ...DEFAULT_REGISTRATION_META, ...data.meta } : local.meta;

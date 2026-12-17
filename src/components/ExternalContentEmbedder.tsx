@@ -35,7 +35,7 @@ import {
 import { TouchWhiteboard } from './TouchWhiteboard';
 import { db } from '../lib/firebase';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { safeSetDoc } from '../utils/firebaseSafe';
+import { safeSetDoc, getDocServerFirst } from '../utils/firebaseSafe';
 
 export interface SavedEmbedLink {
   id: string;
@@ -569,13 +569,13 @@ export const ExternalContentEmbedder: React.FC<ExternalContentEmbedderProps> = (
     setIsSyncingLinks(true);
     let cloudLinks: SavedEmbedLink[] = [];
     try {
-      // 1. From Firestore dedicated document
-      const snap = await getDoc(doc(db, 'global_store', 'embedded_links'));
+      // 1. From Firestore dedicated document (server-first)
+      const snap = await getDocServerFirst(doc(db, 'global_store', 'embedded_links'), 'global_store/embedded_links');
       if (snap.exists() && snap.data()?.links && Array.isArray(snap.data()?.links) && snap.data()?.links.length > 0) {
         cloudLinks = snap.data()?.links as SavedEmbedLink[];
       } else {
         // Fallback: smartboard_data
-        const mainSnap = await getDoc(doc(db, 'global_store', 'smartboard_data'));
+        const mainSnap = await getDocServerFirst(doc(db, 'global_store', 'smartboard_data'), 'global_store/smartboard_data');
         if (mainSnap.exists() && mainSnap.data()?.savedEmbedLinks && Array.isArray(mainSnap.data()?.savedEmbedLinks) && mainSnap.data()?.savedEmbedLinks.length > 0) {
           cloudLinks = mainSnap.data()?.savedEmbedLinks as SavedEmbedLink[];
         }

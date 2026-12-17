@@ -371,6 +371,7 @@ export interface ClassRoom {
   subject: SubjectType;
   students: ClassStudent[];
   customColumns?: string[]; // Danh sách các cột mở rộng được nhập từ file Excel hoặc tạo thêm
+  updatedAt?: string;
 }
 
 export type Student = ClassStudent;
@@ -392,6 +393,7 @@ export interface TeacherProfile {
   savedLessonIds?: string[];
   isGoogleAccount?: boolean;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ExtractedKeyPoint {

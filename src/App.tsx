@@ -45,13 +45,100 @@ import { StudentHomeworkPortal } from './components/StudentHomeworkPortal';
 import { QRCodeSVG } from 'qrcode.react';
 import { loadLessonsFromDB, saveLessonsToDB, forceSyncLessonsToCloud, forcePullLessonsFromCloud, deleteLessonFromStorage } from './utils/storageUtils';
 import { getTeacherRoomPin, getLiveExamStorageKeys, normalizeTeacherOwnerId } from './utils/teacherPrivacy';
+import { pullSavedQuizzesFromCloud } from './utils/savedQuizzesService';
 import { db, auth } from './lib/firebase';
 import { signInAnonymously } from 'firebase/auth';
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { safeSetDoc } from './utils/firebaseSafe';
+import { doc, onSnapshot } from 'firebase/firestore';
+import {
+  safeSetDoc,
+  getDocServerFirst,
+  testFirestoreConnection,
+  logFirestoreError,
+  OperationType,
+} from './utils/firebaseSafe';
 import { useDeviceDetection } from './hooks/useDeviceDetection';
 import { PenTool, FolderOpen, Users, CheckSquare, Trophy, LogOut, Lock, Clock, User, ShieldCheck, Mail, Phone, School, Sparkles, AlertCircle, CheckCircle2, LayoutGrid, X, BookOpen, Compass, Globe, Languages } from 'lucide-react';
 import { TextToSpeechFloatingTooltip } from './components/TextToSpeechFloatingTooltip';
+
+const DELETED_TEACHERS_KEY = 'smartboard_deleted_teachers';
+const TEACHER_PREFS_PREFIX = 'smartboard_teacher_prefs_v1_';
+
+function getEntityTimestampMs(iso?: string | null): number {
+  if (!iso) return 0;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function sanitizeTeacherRecord(t: TeacherProfile): TeacherProfile {
+  return {
+    ...t,
+    classes: (t.classes || []).map((c: any) => ({
+      ...c,
+      students: cleanStudentList(c.students || []),
+    })),
+  };
+}
+
+function readDeletedTeacherIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_TEACHERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string' && id.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeletedTeacherIds(ids: string[]): void {
+  try {
+    const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.length > 0 && id !== 'teacher_admin_root')));
+    localStorage.setItem(DELETED_TEACHERS_KEY, JSON.stringify(unique.slice(-200)));
+  } catch {}
+}
+
+function mergeTeacherLists(
+  localList: TeacherProfile[],
+  cloudList: TeacherProfile[],
+  deletedIds: Set<string>
+): TeacherProfile[] {
+  const map = new Map<string, TeacherProfile>();
+
+  const upsert = (incomingRaw: TeacherProfile, isCloudSource: boolean) => {
+    if (!incomingRaw || !incomingRaw.id) return;
+    if (incomingRaw.id !== 'teacher_admin_root' && deletedIds.has(incomingRaw.id)) return;
+    const incoming = sanitizeTeacherRecord(incomingRaw);
+    const existing = map.get(incoming.id);
+    if (!existing) {
+      map.set(incoming.id, incoming);
+      return;
+    }
+    const existingTs = getEntityTimestampMs(existing.updatedAt || existing.createdAt);
+    const incomingTs = getEntityTimestampMs(incoming.updatedAt || incoming.createdAt);
+    if (incomingTs > existingTs || (incomingTs === existingTs && isCloudSource)) {
+      const mergedClasses =
+        incoming.classes && incoming.classes.length > 0
+          ? incoming.classes
+          : incomingTs === existingTs
+          ? existing.classes
+          : incoming.classes || [];
+      map.set(incoming.id, {
+        ...existing,
+        ...incoming,
+        classes: mergedClasses,
+      });
+    }
+  };
+
+  (localList || []).forEach((t) => upsert(t, false));
+  (cloudList || []).forEach((t) => upsert(t, true));
+
+  if (!map.has('teacher_admin_root') && !Array.from(map.values()).some((t) => t.username === 'admin')) {
+    map.set(ADMIN_TEACHER.id, sanitizeTeacherRecord(ADMIN_TEACHER));
+  }
+
+  return Array.from(map.values());
+}
 
 export default function App() {
   const { isMobile } = useDeviceDetection();
@@ -71,78 +158,289 @@ export default function App() {
     return params.get('homework') || params.get('hw') || '';
   });
 
-  const syncTeachersToCloud = async (newTeachers: any[], immediate: boolean = false) => {
-    setSyncStatus('syncing');
-    if ((window as any).teacherSyncTimeout) clearTimeout((window as any).teacherSyncTimeout);
+  const pendingTeachersSyncRef = useRef<{
+    teachers: TeacherProfile[];
+    changedTeacher?: TeacherProfile;
+    deletedIds?: string[];
+  } | null>(null);
+  const pendingLessonsSyncRef = useRef<LessonDoc[] | null>(null);
+  const pendingPrefsSyncRef = useRef<{ ownerId: string; prefs: Record<string, any> } | null>(null);
+  const isRestoringPrefsRef = useRef<boolean>(false);
 
-    const runSync = async () => {
+  const flushTeacherSyncNow = useCallback(
+    async (payload: { teachers: TeacherProfile[]; changedTeacher?: TeacherProfile; deletedIds?: string[] }) => {
       if (!navigator.onLine) {
         setSyncStatus('offline');
         return;
       }
+      setSyncStatus('syncing');
       try {
-        const sanitized = JSON.parse(JSON.stringify(newTeachers));
-        await safeSetDoc(doc(db, 'global_store', 'smartboard_data'), { teachers: sanitized, updatedAt: new Date().toISOString() }, { merge: true });
+        const sanitizedTeachers = JSON.parse(JSON.stringify(payload.teachers || []));
+        const deletedTeacherIds = payload.deletedIds ?? readDeletedTeacherIds();
+        const nowIso = new Date().toISOString();
+
+        const writes: Promise<any>[] = [];
+
+        if (payload.changedTeacher && payload.changedTeacher.id && payload.changedTeacher.id !== 'guest') {
+          const ownerId = normalizeTeacherOwnerId(payload.changedTeacher.id);
+          const sanitizedChanged = JSON.parse(JSON.stringify(payload.changedTeacher));
+          writes.push(
+            safeSetDoc(
+              doc(db, 'global_store', `teacher_profile_${ownerId}`),
+              {
+                teacher: sanitizedChanged,
+                updatedAt: sanitizedChanged.updatedAt || nowIso,
+              },
+              { merge: true, forceBypassQuotaCooldown: true }
+            )
+          );
+        }
+
+        writes.push(
+          safeSetDoc(
+            doc(db, 'global_store', 'smartboard_data'),
+            {
+              teachers: sanitizedTeachers,
+              deletedTeacherIds,
+              updatedAt: nowIso,
+            },
+            { merge: true, forceBypassQuotaCooldown: true }
+          )
+        );
+
         fetch('/api/teachers/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ teachers: sanitized }),
+          body: JSON.stringify({ teachers: sanitizedTeachers }),
+          keepalive: true,
         }).catch(() => {});
-        setSyncStatus('synced');
+
+        const results = await Promise.all(writes);
+        const anyOk = results.some((r) => r?.ok);
+        setSyncStatus(anyOk ? 'synced' : 'error');
       } catch (e) {
-        console.warn('Sync to Firestore notice:', e);
-        setSyncStatus('synced');
+        logFirestoreError(e, OperationType.WRITE, 'global_store/smartboard_data');
+        setSyncStatus('error');
+      }
+    },
+    []
+  );
+
+  const syncTeachersToCloud = async (
+    newTeachers: TeacherProfile[],
+    immediate: boolean = false,
+    changedTeacher?: TeacherProfile,
+    overrideDeletedIds?: string[]
+  ) => {
+    setSyncStatus('syncing');
+    if ((window as any).teacherSyncTimeout) clearTimeout((window as any).teacherSyncTimeout);
+
+    const payload = {
+      teachers: newTeachers,
+      changedTeacher,
+      deletedIds: overrideDeletedIds ?? readDeletedTeacherIds(),
+    };
+    pendingTeachersSyncRef.current = payload;
+
+    const runSync = async () => {
+      const currentPayload = pendingTeachersSyncRef.current;
+      pendingTeachersSyncRef.current = null;
+      if (currentPayload) {
+        await flushTeacherSyncNow(currentPayload);
       }
     };
 
     if (immediate) {
       await runSync();
     } else {
-      (window as any).teacherSyncTimeout = setTimeout(runSync, 1000);
+      (window as any).teacherSyncTimeout = setTimeout(runSync, 400);
     }
   };
 
-  const pullTeachersFromCloud = async () => {
+  const scheduleLessonsCloudSync = useCallback((nextLessons: LessonDoc[], immediate: boolean = false) => {
+    pendingLessonsSyncRef.current = nextLessons;
+    if ((window as any).lessonCloudSyncTimeout) clearTimeout((window as any).lessonCloudSyncTimeout);
+
+    const runSync = async () => {
+      const target = pendingLessonsSyncRef.current;
+      pendingLessonsSyncRef.current = null;
+      if (target) {
+        await forceSyncLessonsToCloud(target).catch(() => {});
+      }
+    };
+
+    if (immediate) {
+      void runSync();
+    } else {
+      (window as any).lessonCloudSyncTimeout = setTimeout(runSync, 600);
+    }
+  }, []);
+
+  const saveTeacherPrefsToCloud = useCallback(
+    (teacherId: string | undefined | null, prefsPatch: Record<string, any>, immediate: boolean = false) => {
+      if (!teacherId || teacherId === 'guest' || isRestoringPrefsRef.current) return;
+      const ownerId = normalizeTeacherOwnerId(teacherId);
+      const lsKey = `${TEACHER_PREFS_PREFIX}${ownerId}`;
+      let mergedPrefs: Record<string, any> = {};
+      try {
+        const raw = localStorage.getItem(lsKey);
+        if (raw) mergedPrefs = JSON.parse(raw) || {};
+      } catch {}
+      mergedPrefs = {
+        ...mergedPrefs,
+        ...prefsPatch,
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem(lsKey, JSON.stringify(mergedPrefs));
+      } catch {}
+
+      pendingPrefsSyncRef.current = { ownerId, prefs: mergedPrefs };
+      if ((window as any).teacherPrefsSyncTimeout) clearTimeout((window as any).teacherPrefsSyncTimeout);
+
+      const runWrite = async () => {
+        const pending = pendingPrefsSyncRef.current;
+        pendingPrefsSyncRef.current = null;
+        if (!pending) return;
+        await safeSetDoc(
+          doc(db, 'global_store', `teacher_prefs_${pending.ownerId}`),
+          pending.prefs,
+          { merge: true }
+        );
+      };
+
+      if (immediate) {
+        void runWrite();
+      } else {
+        (window as any).teacherPrefsSyncTimeout = setTimeout(runWrite, 450);
+      }
+    },
+    []
+  );
+
+  const flushAllPendingCloudSyncs = useCallback(async () => {
+    const tasks: Promise<any>[] = [];
+
+    if ((window as any).teacherSyncTimeout) {
+      clearTimeout((window as any).teacherSyncTimeout);
+      (window as any).teacherSyncTimeout = null;
+    }
+    if (pendingTeachersSyncRef.current) {
+      const payload = pendingTeachersSyncRef.current;
+      pendingTeachersSyncRef.current = null;
+      tasks.push(flushTeacherSyncNow(payload));
+    }
+
+    if ((window as any).lessonCloudSyncTimeout) {
+      clearTimeout((window as any).lessonCloudSyncTimeout);
+      (window as any).lessonCloudSyncTimeout = null;
+    }
+    if (pendingLessonsSyncRef.current) {
+      const lessonsToFlush = pendingLessonsSyncRef.current;
+      pendingLessonsSyncRef.current = null;
+      tasks.push(forceSyncLessonsToCloud(lessonsToFlush).catch(() => {}));
+    }
+
+    if ((window as any).teacherPrefsSyncTimeout) {
+      clearTimeout((window as any).teacherPrefsSyncTimeout);
+      (window as any).teacherPrefsSyncTimeout = null;
+    }
+    if (pendingPrefsSyncRef.current) {
+      const prefPending = pendingPrefsSyncRef.current;
+      pendingPrefsSyncRef.current = null;
+      tasks.push(
+        safeSetDoc(
+          doc(db, 'global_store', `teacher_prefs_${prefPending.ownerId}`),
+          prefPending.prefs,
+          { merge: true, forceBypassQuotaCooldown: true }
+        ).catch(() => {})
+      );
+    }
+
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }, [flushTeacherSyncNow]);
+
+  const pullTeachersFromCloud = useCallback(async (targetTeacherId?: string): Promise<TeacherProfile[]> => {
     setSyncStatus('syncing');
     try {
-      const snap = await getDoc(doc(db, 'global_store', 'smartboard_data'));
-      if (snap.exists() && snap.data().teachers) {
-        const cloudTeachers = snap.data().teachers;
-        setTeachers(cloudTeachers);
-        localStorage.setItem('smartboard_teachers', JSON.stringify(cloudTeachers));
-        setSyncStatus('synced');
-        return;
-      }
-      const res = await fetch('/api/teachers/sync');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.teachers && Array.isArray(data.teachers)) {
-          setTeachers(data.teachers);
-          localStorage.setItem('smartboard_teachers', JSON.stringify(data.teachers));
-          setSyncStatus('synced');
-          return;
-        }
-      }
-      // Fallback to /api/teachers
-      const fallbackRes = await fetch('/api/teachers');
-      if (fallbackRes.ok) {
-        const data = await fallbackRes.json();
-        if (data.teachers && Array.isArray(data.teachers)) {
-          setTeachers(data.teachers);
-          localStorage.setItem('smartboard_teachers', JSON.stringify(data.teachers));
-          setSyncStatus('synced');
-        }
-      }
-    } catch (e) {
-      console.warn('Pull teachers error:', e);
-      setSyncStatus('error');
-    }
-  };
+      const cloudCandidates: TeacherProfile[] = [];
+      let cloudDeletedIds = readDeletedTeacherIds();
 
+      const [mainSnapResult, profileSnapResult] = await Promise.allSettled([
+        getDocServerFirst(doc(db, 'global_store', 'smartboard_data'), 'global_store/smartboard_data'),
+        targetTeacherId && targetTeacherId !== 'guest'
+          ? getDocServerFirst(
+              doc(db, 'global_store', `teacher_profile_${normalizeTeacherOwnerId(targetTeacherId)}`),
+              `global_store/teacher_profile_${normalizeTeacherOwnerId(targetTeacherId)}`
+            )
+          : Promise.resolve(null),
+      ]);
+
+      if (mainSnapResult.status === 'fulfilled' && mainSnapResult.value?.exists()) {
+        const data = mainSnapResult.value.data();
+        if (Array.isArray(data?.deletedTeacherIds)) {
+          cloudDeletedIds = Array.from(new Set([...cloudDeletedIds, ...data.deletedTeacherIds]));
+          saveDeletedTeacherIds(cloudDeletedIds);
+        }
+        if (Array.isArray(data?.teachers)) {
+          cloudCandidates.push(...data.teachers);
+        }
+      }
+
+      if (profileSnapResult.status === 'fulfilled' && profileSnapResult.value && profileSnapResult.value.exists()) {
+        const pData = profileSnapResult.value.data();
+        if (pData?.teacher && pData.teacher.id) {
+          cloudCandidates.push({
+            ...pData.teacher,
+            updatedAt: pData.teacher.updatedAt || pData.updatedAt,
+          });
+        }
+      }
+
+      if (cloudCandidates.length === 0) {
+        try {
+          const res = await fetch('/api/teachers/sync');
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data?.teachers)) cloudCandidates.push(...data.teachers);
+          }
+        } catch {}
+      }
+
+      if (cloudCandidates.length === 0) {
+        try {
+          const fallbackRes = await fetch('/api/teachers');
+          if (fallbackRes.ok) {
+            const data = await fallbackRes.json();
+            if (Array.isArray(data?.teachers)) cloudCandidates.push(...data.teachers);
+          }
+        } catch {}
+      }
+
+      const deletedSet = new Set<string>(cloudDeletedIds);
+      const merged = mergeTeacherLists(teachersRef.current, cloudCandidates, deletedSet);
+      teachersRef.current = merged;
+      setTeachers(merged);
+      try {
+        localStorage.setItem('smartboard_teachers', JSON.stringify(merged));
+      } catch {}
+      setSyncStatus('synced');
+      return merged;
+    } catch (e) {
+      logFirestoreError(e, OperationType.GET, 'global_store/smartboard_data');
+      setSyncStatus('error');
+      return teachersRef.current;
+    }
+  }, []);
 
   useEffect(() => {
+    testFirestoreConnection(db, auth);
     // Auto anonymous login to enable Firebase Storage uploads
-    if (auth) { signInAnonymously(auth).catch(e => console.warn('Anon auth failed:', e)); }
+    if (auth) {
+      signInAnonymously(auth).catch((e) => console.warn('Anon auth failed:', e));
+    }
   }, []);
   
   // Teachers State & Persistence
@@ -218,16 +516,32 @@ export default function App() {
     return (teachers || []).filter((t) => t.status === 'pending').length;
   }, [teachers]);
 
-  // Guest mode cleanup on exit
+  const activeTeacherIdRef = useRef<string>(activeTeacherId);
+  useEffect(() => {
+    activeTeacherIdRef.current = activeTeacherId;
+  }, [activeTeacherId]);
+
+  // Flush any pending cloud writes on page hide / tab switch / close
   useEffect(() => {
     const handleBeforeUnload = () => {
-      if (isGuestMode) {
-        // We do not save guest data anywhere, it is naturally lost.
+      if (!isGuestMode) {
+        void flushAllPendingCloudSyncs();
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && !isGuestMode) {
+        void flushAllPendingCloudSyncs();
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isGuestMode]);
+    window.addEventListener('pagehide', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isGuestMode, flushAllPendingCloudSyncs]);
 
   // Sync teachers across devices (PC <-> Mobile)
   useEffect(() => {
@@ -263,13 +577,25 @@ export default function App() {
     window.addEventListener('lesson-cloud-synced', handleLessonCloudSynced);
     
     if (!navigator.onLine) setSyncStatus('offline');
-    // Subscribe to realtime updates
+    // Pull authoritative cloud teachers on boot so login screen & active session have latest data
+    void pullTeachersFromCloud(activeTeacherIdRef.current || undefined);
+
+    // Subscribe to realtime updates (merge by updatedAt, never clobber newer local edits)
     const unsub = onSnapshot(doc(db, 'global_store', 'smartboard_data'), (docSnap) => {
        if (docSnap.exists()) {
           const d = docSnap.data();
-          if (d.teachers) {
-            setTeachers(d.teachers);
-            localStorage.setItem('smartboard_teachers', JSON.stringify(d.teachers));
+          if (Array.isArray(d.deletedTeacherIds)) {
+            const combinedDel = Array.from(new Set([...readDeletedTeacherIds(), ...d.deletedTeacherIds]));
+            saveDeletedTeacherIds(combinedDel);
+          }
+          if (Array.isArray(d.teachers)) {
+            const deletedSet = new Set<string>(readDeletedTeacherIds());
+            const merged = mergeTeacherLists(teachersRef.current, d.teachers, deletedSet);
+            teachersRef.current = merged;
+            setTeachers(merged);
+            try {
+              localStorage.setItem('smartboard_teachers', JSON.stringify(merged));
+            } catch (_) {}
           }
           if (d.savedEmbedLinks && Array.isArray(d.savedEmbedLinks)) {
             try {
@@ -279,7 +605,7 @@ export default function App() {
           }
        }
     }, (err) => {
-       console.warn('[Smartboard] Data onSnapshot notice:', err?.message);
+       logFirestoreError(err, OperationType.GET, 'global_store/smartboard_data');
     });
 
     // Subscribe to realtime updates for embed links
@@ -292,10 +618,10 @@ export default function App() {
       }
     }, () => {});
 
-    // Initial background bidirectional sync for embed links across PC & Mobile
+    // Initial background bidirectional sync for embed links across PC & Mobile (server-first)
     (async () => {
       try {
-        const snap = await getDoc(doc(db, 'global_store', 'embedded_links'));
+        const snap = await getDocServerFirst(doc(db, 'global_store', 'embedded_links'), 'global_store/embedded_links');
         const stored = localStorage.getItem('smartboard_saved_embed_links');
         const local = stored ? JSON.parse(stored) : null;
         if (snap.exists() && snap.data()?.links && Array.isArray(snap.data()?.links) && snap.data()?.links.length > 0) {
@@ -565,7 +891,10 @@ export default function App() {
     try {
       localStorage.setItem('smartboard_ui_text_scale', textScale);
     } catch {}
-  }, [textScale]);
+    if (!isGuestMode && activeTeacherId) {
+      saveTeacherPrefsToCloud(activeTeacherId, { textScale });
+    }
+  }, [textScale, activeTeacherId, isGuestMode, saveTeacherPrefsToCloud]);
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const lastRoomMutationAtRef = useRef<number>(0);
   const prevSyncedLessonIdRef = useRef<string>('');
@@ -592,6 +921,9 @@ export default function App() {
 
   const handleChangeCasioDisplayMode = (mode: CasioDisplayMode) => {
     setCasioDisplayMode(mode);
+    if (!isGuestMode && activeTeacherId) {
+      saveTeacherPrefsToCloud(activeTeacherId, { casioDisplayMode: mode });
+    }
     if (mode === 'with_blackboard') {
       setShowCasioModal(false);
       setIsCasioDockedOpen(true);
@@ -707,7 +1039,10 @@ export default function App() {
   useEffect(() => {
     if (isGuestMode) return;
     localStorage.setItem('smartboard_active_lesson', activeLessonId);
-  }, [activeLessonId, isGuestMode]);
+    if (activeTeacherId && activeLessonId) {
+      saveTeacherPrefsToCloud(activeTeacherId, { activeLessonId });
+    }
+  }, [activeLessonId, isGuestMode, activeTeacherId, saveTeacherPrefsToCloud]);
 
   // Open temporary lesson for presentation without saving to Document Library
   const handleOpenTemporaryLesson = useCallback((lesson: LessonDoc) => {
@@ -766,9 +1101,10 @@ export default function App() {
         localStorage.setItem('smartboard_lessons', JSON.stringify(next));
       } catch {}
       saveLessonsToDB(next).catch(() => {});
+      scheduleLessonsCloudSync(next, true);
       return next;
     });
-  }, [activeTeacher]);
+  }, [activeTeacher, scheduleLessonsCloudSync]);
 
   // Clean library from corrupted or redundant items
   const handleCleanLibrary = useCallback(() => {
@@ -792,9 +1128,10 @@ export default function App() {
         localStorage.setItem('smartboard_lessons', JSON.stringify(deduped));
       } catch {}
       saveLessonsToDB(deduped).catch(() => {});
+      scheduleLessonsCloudSync(deduped, true);
       return deduped;
     });
-  }, []);
+  }, [scheduleLessonsCloudSync]);
 
   // Centralized Lesson Delete Handler: Permanently cleans from memory, storage, backend & cloud
   const handleDeleteLesson = useCallback(async (id: string, lessonTitle?: string) => {
@@ -897,20 +1234,69 @@ export default function App() {
     localStorage.setItem('smartboard_active_teacher', activeTeacherId);
   }, [activeTeacherId, isGuestMode]);
 
-  // Fetch Room State from backend periodically (isolated strictly to active teacher's PIN)
+  // Fetch Room State from Express server or Firestore fallback (works on both local server and Vercel)
   const fetchRoom = useCallback(async (pin: string) => {
     const targetPin = pin || teacherRoomPin;
-    const storageKeys = teacherLiveStorageKeys;
+    const storageKeys = getLiveExamStorageKeys(activeTeacherIdRef.current || activeTeacher?.id);
     const startedAt = Date.now();
     try {
-      const res = await fetch(`/api/rooms/${targetPin}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      let data: any = null;
+      try {
+        const res = await fetch(`/api/rooms/${targetPin}`);
+        if (res.ok) {
+          data = await res.json();
+        }
+      } catch {}
+
+      if (!data) {
+        try {
+          const roomSnap = await getDocServerFirst(doc(db, 'rooms', targetPin), `rooms/${targetPin}`);
+          if (roomSnap.exists()) {
+            const fsRoom = roomSnap.data();
+            if (fsRoom && Array.isArray(fsRoom.questions) && fsRoom.questions.length > 0) {
+              data = {
+                pin: targetPin,
+                title: fsRoom.title || 'Bài tập đã lưu',
+                activeQuestionIndex: fsRoom.activeQuestionIndex ?? 0,
+                isLive: fsRoom.isLive ?? true,
+                startedAt: fsRoom.startedAt || fsRoom.updatedAt || new Date().toISOString(),
+                questions: fsRoom.questions,
+                submissions: fsRoom.submissions || {},
+                activeStudents: fsRoom.activeStudents || [],
+                examSettings: fsRoom.examSettings,
+              };
+            }
+          }
+        } catch {}
+      }
+
       if (lastRoomMutationAtRef.current > startedAt - 200) {
         return;
       }
 
-      // If server restarted and only holds default sample questions while this teacher already chose a custom quiz locally, restore it once
+      if (!data) {
+        try {
+          const savedQsRaw = localStorage.getItem(storageKeys.questionsKey);
+          const savedTitle = localStorage.getItem(storageKeys.titleKey) || '';
+          if (savedQsRaw) {
+            const parsedQs = JSON.parse(savedQsRaw);
+            if (Array.isArray(parsedQs) && parsedQs.length > 0) {
+              setRoomState({
+                pin: targetPin,
+                title: savedTitle || 'Bài tập đã chọn',
+                activeQuestionIndex: 0,
+                isLive: true,
+                startedAt: new Date().toISOString(),
+                questions: parsedQs,
+                submissions: {},
+                activeStudents: [],
+              });
+            }
+          }
+        } catch {}
+        return;
+      }
+
       const isServerDefaultSample =
         Array.isArray(data?.questions) &&
         data.questions.length === 4 &&
@@ -952,11 +1338,152 @@ export default function App() {
         }
       }
 
+      if (Array.isArray(data?.questions) && data.questions.length > 0 && data.questions[0]?.id !== 'q_sample_1') {
+        try {
+          localStorage.setItem(storageKeys.questionsKey, JSON.stringify(data.questions));
+          if (data.title) localStorage.setItem(storageKeys.titleKey, data.title);
+        } catch {}
+      }
+
       setRoomState(data);
     } catch (e) {
       console.warn('Could not fetch room', e);
     }
-  }, [teacherRoomPin, teacherLiveStorageKeys]);
+  }, [teacherRoomPin, activeTeacher?.id]);
+
+  // Restore UI & session preferences for the logged-in teacher from Firestore server
+  const restoreTeacherPrefsFromCloud = useCallback(async (teacherId: string) => {
+    if (!teacherId || teacherId === 'guest') return;
+    const ownerId = normalizeTeacherOwnerId(teacherId);
+    const lsKey = `${TEACHER_PREFS_PREFIX}${ownerId}`;
+    try {
+      let localPrefs: any = null;
+      try {
+        const raw = localStorage.getItem(lsKey);
+        if (raw) localPrefs = JSON.parse(raw);
+      } catch {}
+
+      const snap = await getDocServerFirst(
+        doc(db, 'global_store', `teacher_prefs_${ownerId}`),
+        `global_store/teacher_prefs_${ownerId}`
+      );
+      const cloudPrefs = snap.exists() ? snap.data() : null;
+      const localTs = getEntityTimestampMs(localPrefs?.updatedAt);
+      const cloudTs = getEntityTimestampMs(cloudPrefs?.updatedAt);
+      const chosen = cloudPrefs && cloudTs >= localTs ? cloudPrefs : localPrefs;
+      if (!chosen) return;
+
+      try {
+        localStorage.setItem(lsKey, JSON.stringify(chosen));
+      } catch {}
+
+      isRestoringPrefsRef.current = true;
+      if (chosen.textScale === 'normal' || chosen.textScale === 'large' || chosen.textScale === 'huge') {
+        setTextScale(chosen.textScale);
+      }
+      if (chosen.casioDisplayMode === 'standalone' || chosen.casioDisplayMode === 'with_blackboard') {
+        setCasioDisplayMode(chosen.casioDisplayMode);
+      }
+      if (chosen.casioDockPosition === 'left' || chosen.casioDockPosition === 'right') {
+        setCasioDockPosition(chosen.casioDockPosition);
+      }
+      if (typeof chosen.activeLessonId === 'string' && chosen.activeLessonId) {
+        setActiveLessonId(chosen.activeLessonId);
+        localStorage.setItem('smartboard_active_lesson', chosen.activeLessonId);
+      }
+      if (typeof chosen.activeClassId === 'string' && chosen.activeClassId) {
+        localStorage.setItem('smartboard_active_class_id', chosen.activeClassId);
+      }
+      setTimeout(() => {
+        isRestoringPrefsRef.current = false;
+      }, 100);
+    } catch {
+      isRestoringPrefsRef.current = false;
+    }
+  }, []);
+
+  // Unified login / account switch completion that immediately pulls latest server state for that teacher
+  const handleCompleteTeacherLogin = useCallback(
+    async (
+      selectedTeacher: TeacherProfile,
+      options?: { initialTab?: ActiveTab; closeAuthModal?: boolean; closeAdminModal?: boolean }
+    ) => {
+      setIsGuestMode(false);
+      setGuestTeacherData(null);
+      setActiveTeacherId(selectedTeacher.id);
+      activeTeacherIdRef.current = selectedTeacher.id;
+      localStorage.setItem('smartboard_active_teacher', selectedTeacher.id);
+      if (options?.initialTab) setActiveTab(options.initialTab);
+      if (options?.closeAuthModal) setShowTeacherAuthModal(false);
+      if (options?.closeAdminModal) setShowAdminModal(false);
+
+      // Clean foreign lesson cache
+      if (activeOpenedLesson?.author && selectedTeacher.name && activeOpenedLesson.author !== selectedTeacher.name) {
+        setActiveOpenedLesson(null);
+        try {
+          localStorage.removeItem('smartboard_active_lesson_obj');
+        } catch {}
+      }
+
+      // Immediately pull fresh cloud data from Firestore server (bypassing stale cache)
+      const ownerPin = getTeacherRoomPin(selectedTeacher.id);
+      const pulls = await Promise.allSettled([
+        pullTeachersFromCloud(selectedTeacher.id),
+        forcePullLessonsFromCloud(),
+        pullSavedQuizzesFromCloud(selectedTeacher.id, selectedTeacher.name),
+        restoreTeacherPrefsFromCloud(selectedTeacher.id),
+        fetchRoom(ownerPin),
+      ]);
+
+      const pulledLessonsRes = pulls[1];
+      if (pulledLessonsRes.status === 'fulfilled' && Array.isArray(pulledLessonsRes.value)) {
+        const validDb = pulledLessonsRes.value.filter(
+          (l: any) => l && l.id && typeof l.title === 'string' && l.title.trim().length > 0 && !('username' in l) && !('classes' in l)
+        );
+        if (validDb.length > 0 || pulledLessonsRes.value.length === 0) {
+          setLessons(validDb);
+          try {
+            localStorage.setItem('smartboard_lessons', JSON.stringify(validDb));
+          } catch {}
+        }
+      }
+    },
+    [activeOpenedLesson?.author, pullTeachersFromCloud, restoreTeacherPrefsFromCloud, fetchRoom]
+  );
+
+  // Also subscribe to per-teacher profile document & sync on initial session if already logged in
+  useEffect(() => {
+    if (!activeTeacherId || isGuestMode) return;
+    const ownerId = normalizeTeacherOwnerId(activeTeacherId);
+    const profilePath = `global_store/teacher_profile_${ownerId}`;
+    const unsubProfile = onSnapshot(
+      doc(db, 'global_store', `teacher_profile_${ownerId}`),
+      (snap) => {
+        if (snap.exists() && snap.data()?.teacher?.id) {
+          const cloudProfile: TeacherProfile = {
+            ...snap.data().teacher,
+            updatedAt: snap.data().teacher.updatedAt || snap.data().updatedAt,
+          };
+          const deletedSet = new Set<string>(readDeletedTeacherIds());
+          const merged = mergeTeacherLists(teachersRef.current, [cloudProfile], deletedSet);
+          teachersRef.current = merged;
+          setTeachers(merged);
+          try {
+            localStorage.setItem('smartboard_teachers', JSON.stringify(merged));
+          } catch {}
+        }
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.GET, profilePath);
+      }
+    );
+
+    const tFound = teachersRef.current.find((t) => t.id === activeTeacherId);
+    void restoreTeacherPrefsFromCloud(activeTeacherId);
+    void pullSavedQuizzesFromCloud(activeTeacherId, tFound?.name);
+
+    return () => unsubProfile();
+  }, [activeTeacherId, isGuestMode, restoreTeacherPrefsFromCloud]);
 
   // Reset room & opened foreign lesson state cleanly when switching teacher accounts
   useEffect(() => {
@@ -1195,9 +1722,29 @@ export default function App() {
       if (generatedQuestions.length > 0) {
         const updatedQuizzes = [...(currentLesson.quizzes || []), ...generatedQuestions];
         const updatedLessons = lessons.map((l) =>
-          l.id === currentLesson.id ? { ...l, quizzes: updatedQuizzes } : l
+          l.id === currentLesson.id ? { ...l, quizzes: updatedQuizzes, lastModified: new Date().toISOString() } : l
         );
         setLessons(updatedLessons);
+        scheduleLessonsCloudSync(updatedLessons, true);
+
+        try {
+          localStorage.setItem(teacherLiveStorageKeys.questionsKey, JSON.stringify(updatedQuizzes));
+          localStorage.setItem(teacherLiveStorageKeys.titleKey, currentLesson.title || '');
+        } catch {}
+
+        safeSetDoc(
+          doc(db, 'rooms', teacherRoomPin),
+          {
+            pin: teacherRoomPin,
+            teacherId: normalizeTeacherOwnerId(activeTeacher?.id),
+            title: currentLesson.title,
+            questions: updatedQuizzes,
+            activeQuestionIndex: 0,
+            isLive: true,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ).catch(() => {});
 
         await fetch('/api/rooms', {
           method: 'POST',
@@ -1207,7 +1754,7 @@ export default function App() {
             title: currentLesson.title,
             questions: updatedQuizzes,
           }),
-        });
+        }).catch(() => {});
 
         fetchRoom(teacherRoomPin);
         setActiveTab('quiz');
@@ -1220,70 +1767,97 @@ export default function App() {
     }
   };
 
-  // Update teacher data (e.g. from Gradebook)
-  const handleUpdateActiveTeacher = (updatedTeacher: TeacherProfile) => {
+  // Update teacher data (e.g. from Gradebook, Profile Modal, or Random Picker)
+  const handleUpdateActiveTeacher = async (updatedTeacher: TeacherProfile): Promise<void> => {
     if (isGuestMode) {
       setGuestTeacherData(updatedTeacher);
       return;
     }
-    setTeachers((prev) => {
-      const exists = prev.some((t) => t.id === updatedTeacher.id);
-      const next = exists
-        ? prev.map((t) => (t.id === updatedTeacher.id ? updatedTeacher : t))
-        : [...prev, updatedTeacher];
-
-      teachersRef.current = next;
-      localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      if (updatedTeacher.classes) {
-        localStorage.setItem('smartboard_active_classroom_list', JSON.stringify(updatedTeacher.classes));
-        window.dispatchEvent(new CustomEvent('smartboard_classes_updated', { detail: updatedTeacher.classes }));
-      }
-
-      // Save directly to server backend classes endpoint for instant persistence
-      if (updatedTeacher.id) {
-        fetch(`/api/teachers/${updatedTeacher.id}/classes`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ classes: updatedTeacher.classes || [] }),
-        }).catch((e) => console.warn('Save classes to server notice:', e));
-      }
-
-      syncTeachersToCloud(next);
-      return next;
+    const stampedTeacher: TeacherProfile = sanitizeTeacherRecord({
+      ...updatedTeacher,
+      updatedAt: new Date().toISOString(),
     });
+    const prevList = teachersRef.current;
+    const exists = prevList.some((t) => t.id === stampedTeacher.id);
+    const next = exists
+      ? prevList.map((t) => (t.id === stampedTeacher.id ? stampedTeacher : t))
+      : [...prevList, stampedTeacher];
+
+    teachersRef.current = next;
+    setTeachers(next);
+    try {
+      localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+      if (stampedTeacher.classes) {
+        localStorage.setItem('smartboard_active_classroom_list', JSON.stringify(stampedTeacher.classes));
+        window.dispatchEvent(new CustomEvent('smartboard_classes_updated', { detail: stampedTeacher.classes }));
+      }
+    } catch {}
+
+    if (stampedTeacher.id) {
+      fetch(`/api/teachers/${stampedTeacher.id}/classes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classes: stampedTeacher.classes || [] }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+
+    await syncTeachersToCloud(next, true, stampedTeacher);
   };
 
   // Delete Teacher (Admin)
-  const handleDeleteTeacher = (teacherId: string) => {
-    setTeachers((prev) => {
-      const next = prev.filter((t) => t.id !== teacherId);
-      localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      syncTeachersToCloud(next);
-      return next;
-    });
+  const handleDeleteTeacher = async (teacherId: string) => {
+    const nextDeletedIds = Array.from(new Set([...readDeletedTeacherIds(), teacherId]));
+    saveDeletedTeacherIds(nextDeletedIds);
+
+    const next = teachersRef.current.filter((t) => t.id !== teacherId);
+    teachersRef.current = next;
+    setTeachers(next);
+    localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+
     if (activeTeacherId === teacherId) {
       setActiveTeacherId('');
       localStorage.removeItem('smartboard_active_teacher');
     }
+    await syncTeachersToCloud(next, true, undefined, nextDeletedIds);
   };
 
   // Reset Password for Teacher (Admin)
-  const handleResetPassword = (teacherId: string, newPassword: string = '123456') => {
-    setTeachers((prev) => {
-      const next = prev.map((t) => (t.id === teacherId ? { ...t, password: newPassword } : t));
-      localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      syncTeachersToCloud(next);
-      return next;
+  const handleResetPassword = async (teacherId: string, newPassword: string = '123456') => {
+    const nowIso = new Date().toISOString();
+    let changed: TeacherProfile | undefined;
+    const next = teachersRef.current.map((t) => {
+      if (t.id === teacherId) {
+        changed = { ...t, password: newPassword, updatedAt: nowIso };
+        return changed;
+      }
+      return t;
     });
+    teachersRef.current = next;
+    setTeachers(next);
+    localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+    await syncTeachersToCloud(next, true, changed);
   };
 
-  // Logout Teacher
-  const handleLogout = () => {
+  // Logout Teacher (flushes any pending edits to Firestore before clearing session)
+  const handleLogout = async () => {
+    if (!isGuestMode) {
+      if (activeTeacherIdRef.current) {
+        try {
+          const activeClsId = localStorage.getItem('smartboard_active_class_id');
+          if (activeClsId) {
+            saveTeacherPrefsToCloud(activeTeacherIdRef.current, { activeClassId: activeClsId }, true);
+          }
+        } catch {}
+      }
+      await flushAllPendingCloudSyncs();
+    }
     if (isGuestMode) {
       setIsGuestMode(false);
       setGuestTeacherData(null);
     }
     setActiveTeacherId('');
+    activeTeacherIdRef.current = '';
     setRoomState(null);
     setActiveOpenedLesson(null);
     hasRecoveredLocalQuizRef.current = false;
@@ -1392,24 +1966,28 @@ export default function App() {
   // If not logged in, show educational login/register portal
   if (!activeTeacher) {
     return (
-            <EducationalAuthScreen
+      <EducationalAuthScreen
         isModal={false}
         teachers={teachers}
         activeTeacher={null}
+        onRefreshTeachers={() => pullTeachersFromCloud()}
         onSelectTeacher={(t) => {
-          setActiveTeacherId(t.id);
-          localStorage.setItem('smartboard_active_teacher', t.id);
-          setActiveTab('whiteboard');
+          void handleCompleteTeacherLogin(t, { initialTab: 'whiteboard' });
         }}
         onAddNewTeacher={(newT) => {
-          setTeachers((prev) => {
-            const next = [...prev, newT];
-            localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-            syncTeachersToCloud(next);
-            return next;
-          });
-          
-          // Newly registered teachers must wait for Admin approval before login
+          const nowIso = new Date().toISOString();
+          const stampedNewT: TeacherProfile = {
+            ...newT,
+            createdAt: newT.createdAt || nowIso,
+            updatedAt: nowIso,
+          };
+          const filteredDeleted = readDeletedTeacherIds().filter((id) => id !== stampedNewT.id);
+          saveDeletedTeacherIds(filteredDeleted);
+          const next = [...teachersRef.current, stampedNewT];
+          teachersRef.current = next;
+          setTeachers(next);
+          localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+          void syncTeachersToCloud(next, true, stampedNewT, filteredDeleted);
         }}
         onLogout={handleLogout}
       />
@@ -1572,8 +2150,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTeacherId('teacher_admin_root');
-                  localStorage.setItem('smartboard_active_teacher', 'teacher_admin_root');
+                  const adminObj = teachersRef.current.find((t) => t.id === 'teacher_admin_root') || ADMIN_TEACHER;
+                  void handleCompleteTeacherLogin(adminObj);
                   setShowAdminModal(true);
                 }}
                 className="w-full py-3 px-4 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-amber-500/20 active:scale-98 transition-all cursor-pointer"
@@ -1616,35 +2194,39 @@ export default function App() {
             teachers={teachers}
             activeTeacher={activeTeacher}
             onDeleteTeacher={(id) => {
-              const next = teachers.filter((t) => t.id !== id);
-              setTeachers(next);
-              localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-              syncTeachersToCloud(next);
+              void handleDeleteTeacher(id);
             }}
             onResetPassword={(id, newPassword) => {
-              const next = teachers.map((t) => (t.id === id ? { ...t, password: newPassword || '123456' } : t));
-              setTeachers(next);
-              localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-              syncTeachersToCloud(next);
+              void handleResetPassword(id, newPassword || '123456');
             }}
             onUpdateTeacher={(updated) => {
-              const next = teachers.map((t) => (t.id === updated.id ? updated : t));
+              const stampedUpdated: TeacherProfile = {
+                ...updated,
+                updatedAt: new Date().toISOString(),
+              };
+              const next = teachersRef.current.map((t) => (t.id === stampedUpdated.id ? stampedUpdated : t));
+              teachersRef.current = next;
               setTeachers(next);
               localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-              syncTeachersToCloud(next);
+              void syncTeachersToCloud(next, true, stampedUpdated);
             }}
             onAddNewTeacher={(newT) => {
-              setTeachers((prev) => {
-                const next = [...prev, newT];
-                localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-                syncTeachersToCloud(next);
-                return next;
-              });
+              const nowIso = new Date().toISOString();
+              const stampedNewT: TeacherProfile = {
+                ...newT,
+                createdAt: newT.createdAt || nowIso,
+                updatedAt: nowIso,
+              };
+              const filteredDeleted = readDeletedTeacherIds().filter((id) => id !== stampedNewT.id);
+              saveDeletedTeacherIds(filteredDeleted);
+              const next = [...teachersRef.current, stampedNewT];
+              teachersRef.current = next;
+              setTeachers(next);
+              localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+              void syncTeachersToCloud(next, true, stampedNewT, filteredDeleted);
             }}
             onSelectTeacher={(t) => {
-              setActiveTeacherId(t.id);
-              localStorage.setItem('smartboard_active_teacher', t.id);
-              setShowAdminModal(false);
+              void handleCompleteTeacherLogin(t, { closeAdminModal: true });
             }}
           />
         )}
@@ -1782,11 +2364,14 @@ export default function App() {
                     onSaveToLibrary={handleSaveToLibrary}
                     isSavedInLibrary={isCurrentLessonSavedInLibrary}
                     onUpdateLesson={(updatedDoc) => {
-                      setActiveOpenedLesson(updatedDoc);
-                      if (lessons.some((l) => l.id === updatedDoc.id)) {
-                        setLessons((prev) =>
-                          prev.map((l) => (l.id === updatedDoc.id ? updatedDoc : l))
-                        );
+                      const stampedDoc = { ...updatedDoc, lastModified: new Date().toISOString() };
+                      setActiveOpenedLesson(stampedDoc);
+                      if (lessons.some((l) => l.id === stampedDoc.id)) {
+                        setLessons((prev) => {
+                          const next = prev.map((l) => (l.id === stampedDoc.id ? stampedDoc : l));
+                          scheduleLessonsCloudSync(next);
+                          return next;
+                        });
                       }
                     }}
                     onDeleteLesson={(id) => {
@@ -1819,11 +2404,14 @@ export default function App() {
                     onSaveToLibrary={handleSaveToLibrary}
                     isSavedInLibrary={isCurrentLessonSavedInLibrary}
                     onUpdateLesson={(updatedDoc) => {
-                      setActiveOpenedLesson(updatedDoc);
-                      if (lessons.some((l) => l.id === updatedDoc.id)) {
-                        setLessons((prev) =>
-                          prev.map((l) => (l.id === updatedDoc.id ? updatedDoc : l))
-                        );
+                      const stampedDoc = { ...updatedDoc, lastModified: new Date().toISOString() };
+                      setActiveOpenedLesson(stampedDoc);
+                      if (lessons.some((l) => l.id === stampedDoc.id)) {
+                        setLessons((prev) => {
+                          const next = prev.map((l) => (l.id === stampedDoc.id ? stampedDoc : l));
+                          scheduleLessonsCloudSync(next);
+                          return next;
+                        });
                       }
                     }}
                     onDeleteLesson={(id) => {
@@ -2141,10 +2729,25 @@ export default function App() {
                     (!currentLesson.author || !activeTeacher?.name || currentLesson.author === activeTeacher.name)
                   ) {
                     const updatedLessons = lessons.map((l) =>
-                      l.id === currentLesson.id ? { ...l, quizzes: newQuestions } : l
+                      l.id === currentLesson.id ? { ...l, quizzes: newQuestions, lastModified: new Date().toISOString() } : l
                     );
                     setLessons(updatedLessons);
+                    scheduleLessonsCloudSync(updatedLessons);
                   }
+                  try {
+                    localStorage.setItem(teacherLiveStorageKeys.questionsKey, JSON.stringify(newQuestions));
+                  } catch {}
+                  safeSetDoc(
+                    doc(db, 'rooms', teacherRoomPin),
+                    {
+                      pin: teacherRoomPin,
+                      teacherId: normalizeTeacherOwnerId(activeTeacher?.id),
+                      title: currentLesson.title,
+                      questions: newQuestions,
+                      updatedAt: new Date().toISOString(),
+                    },
+                    { merge: true }
+                  ).catch(() => {});
                   fetch('/api/rooms', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -2173,7 +2776,9 @@ export default function App() {
                   setShowRandomPickerModal(true);
                 }}
                 onForceSyncToCloud={() => syncTeachersToCloud(teachersRef.current, true)}
-                onForcePullFromCloud={pullTeachersFromCloud}
+                onForcePullFromCloud={async () => {
+                  await pullTeachersFromCloud(activeTeacher?.id);
+                }}
                 isCloudSyncing={syncStatus === 'syncing'}
                 syncStatus={syncStatus}
               />
@@ -2216,7 +2821,13 @@ export default function App() {
                 onChangeDisplayMode={handleChangeCasioDisplayMode}
                 dockPosition={casioDockPosition}
                 onToggleDockPosition={() =>
-                  setCasioDockPosition((prev) => (prev === 'right' ? 'left' : 'right'))
+                  setCasioDockPosition((prev) => {
+                    const nextPos = prev === 'right' ? 'left' : 'right';
+                    if (!isGuestMode && activeTeacherId) {
+                      saveTeacherPrefsToCloud(activeTeacherId, { casioDockPosition: nextPos });
+                    }
+                    return nextPos;
+                  })
                 }
                 onClose={() => setIsCasioDockedOpen(false)}
               />
@@ -2232,24 +2843,25 @@ export default function App() {
           onClose={() => setShowTeacherAuthModal(false)}
           teachers={teachers}
           activeTeacher={activeTeacher}
+          onRefreshTeachers={() => pullTeachersFromCloud()}
           onSelectTeacher={(t) => {
-            setActiveTeacherId(t.id);
-            localStorage.setItem('smartboard_active_teacher', t.id);
-            setShowTeacherAuthModal(false);
+            void handleCompleteTeacherLogin(t, { closeAuthModal: true });
           }}
           onAddNewTeacher={(newT) => {
-            setTeachers((prev) => {
-              const next = [...prev, newT];
-              localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      syncTeachersToCloud(next);
-              try { localStorage.setItem('smartboard_lessons', JSON.stringify(next)); } catch {}
-                    saveLessonsToDB(next).catch(() => {});
-                    return next;
-            });
-            
-            setActiveTeacherId(newT.id);
-            localStorage.setItem('smartboard_active_teacher', newT.id);
-            setShowTeacherAuthModal(false);
+            const nowIso = new Date().toISOString();
+            const stampedNewT: TeacherProfile = {
+              ...newT,
+              createdAt: newT.createdAt || nowIso,
+              updatedAt: nowIso,
+            };
+            const filteredDeleted = readDeletedTeacherIds().filter((id) => id !== stampedNewT.id);
+            saveDeletedTeacherIds(filteredDeleted);
+            const next = [...teachersRef.current, stampedNewT];
+            teachersRef.current = next;
+            setTeachers(next);
+            localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+            void syncTeachersToCloud(next, true, stampedNewT, filteredDeleted);
+            void handleCompleteTeacherLogin(stampedNewT, { closeAuthModal: true });
           }}
           onLogout={handleLogout}
           onGuestLogin={() => {
@@ -2298,50 +2910,46 @@ export default function App() {
           teachers={teachers}
           activeTeacher={activeTeacher}
           onDeleteTeacher={(id) => {
-            const next = teachers.filter((t) => t.id !== id);
-            setTeachers(next);
-            localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-            syncTeachersToCloud(next);
-            
-            // Xóa tài liệu liên quan
-            const teacherToDelete = teachers.find(x => x.id === id);
-            const nextLessons = lessons.filter(l => l.author !== teacherToDelete?.name);
+            const teacherToDelete = teachersRef.current.find((x) => x.id === id);
+            void handleDeleteTeacher(id);
+            const nextLessons = lessons.filter((l) => l.author !== teacherToDelete?.name);
             if (nextLessons.length !== lessons.length) {
               setLessons(nextLessons);
-              saveLessonsToDB(nextLessons).catch(()=>{});
+              saveLessonsToDB(nextLessons).catch(() => {});
+              scheduleLessonsCloudSync(nextLessons, true);
             }
           }}
           onResetPassword={(id, newPassword) => {
-            const next = teachers.map((t) => t.id === id ? { ...t, password: newPassword || '123456' } : t);
-            setTeachers(next);
-            localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      syncTeachersToCloud(next);
+            void handleResetPassword(id, newPassword || '123456');
           }}
           onUpdateTeacher={(updated) => {
-            const next = teachers.map((t) => (t.id === updated.id ? updated : t));
+            const stampedUpdated: TeacherProfile = {
+              ...updated,
+              updatedAt: new Date().toISOString(),
+            };
+            const next = teachersRef.current.map((t) => (t.id === stampedUpdated.id ? stampedUpdated : t));
+            teachersRef.current = next;
             setTeachers(next);
             localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      syncTeachersToCloud(next);
-            
-            
+            void syncTeachersToCloud(next, true, stampedUpdated);
           }}
           onAddNewTeacher={(newT) => {
-            setTeachers((prev) => {
-              const next = [...prev, newT];
-              localStorage.setItem('smartboard_teachers', JSON.stringify(next));
-      syncTeachersToCloud(next);
-              try { localStorage.setItem('smartboard_lessons', JSON.stringify(next)); } catch {}
-                    saveLessonsToDB(next).catch(() => {});
-                    return next;
-            });
-            
+            const nowIso = new Date().toISOString();
+            const stampedNewT: TeacherProfile = {
+              ...newT,
+              createdAt: newT.createdAt || nowIso,
+              updatedAt: nowIso,
+            };
+            const filteredDeleted = readDeletedTeacherIds().filter((id) => id !== stampedNewT.id);
+            saveDeletedTeacherIds(filteredDeleted);
+            const next = [...teachersRef.current, stampedNewT];
+            teachersRef.current = next;
+            setTeachers(next);
+            localStorage.setItem('smartboard_teachers', JSON.stringify(next));
+            void syncTeachersToCloud(next, true, stampedNewT, filteredDeleted);
           }}
-          
-          
           onSelectTeacher={(t) => {
-            setActiveTeacherId(t.id);
-            localStorage.setItem('smartboard_active_teacher', t.id);
-            setShowAdminModal(false);
+            void handleCompleteTeacherLogin(t, { closeAdminModal: true });
           }}
         />
       )}
@@ -2409,6 +3017,20 @@ export default function App() {
               localStorage.setItem(teacherLiveStorageKeys.questionsKey, JSON.stringify(updatedQuizzes));
               localStorage.setItem(teacherLiveStorageKeys.titleKey, resolvedTitle);
             } catch (_) {}
+
+            safeSetDoc(
+              doc(db, 'rooms', teacherRoomPin),
+              {
+                pin: teacherRoomPin,
+                teacherId: normalizeTeacherOwnerId(activeTeacher?.id),
+                title: resolvedTitle,
+                questions: updatedQuizzes,
+                activeQuestionIndex: 0,
+                isLive: true,
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            ).catch(() => {});
 
             setRoomState((prev) => ({
               ...(prev || {

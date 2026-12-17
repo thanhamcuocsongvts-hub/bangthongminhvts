@@ -1,7 +1,7 @@
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { TeachingMethodExercise, TeachingMethodPlan } from '../types';
-import { safeSetDoc } from './firebaseSafe';
+import { safeSetDoc, getDocServerFirst } from './firebaseSafe';
 import { getGeminiApiKey } from './geminiClient';
 import { normalizeAllMathInText } from './mathNormalization';
 import { normalizeTeacherOwnerId } from './teacherPrivacy';
@@ -103,7 +103,7 @@ export function saveLocalTeachingMethods(teacherId: string | null | undefined, l
 export async function pullTeachingMethodsFromCloud(teacherId?: string | null): Promise<TeachingMethodPlan[]> {
   const local = loadLocalTeachingMethods(teacherId);
   try {
-    const snap = await getDoc(getFirestoreDocRef(teacherId));
+    const snap = await getDocServerFirst(getFirestoreDocRef(teacherId));
     if (snap.exists() && Array.isArray(snap.data()?.items)) {
       const cloudItems = snap.data().items.map(normalizeTeachingMethodPlan);
       const map = new Map<string, TeachingMethodPlan>();

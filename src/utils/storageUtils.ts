@@ -37,7 +37,15 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-import { safeSetDoc, isFirestoreQuotaExhausted } from './firebaseSafe';
+import {
+  safeSetDoc,
+  getDocServerFirst,
+  logFirestoreError,
+  OperationType,
+  isQuotaError,
+  markFirestoreQuotaExhausted,
+  clearFirestoreQuotaFlag,
+} from './firebaseSafe';
 
 /**
  * Save large lesson documents to IndexedDB
@@ -186,9 +194,14 @@ export async function addLessonToCloudWithBatch(newLesson: any): Promise<void> {
 
     // Commit all updates atomically!
     await batch.commit();
+    clearFirestoreQuotaFlag();
     window.dispatchEvent(new CustomEvent('sync-status', { detail: 'synced' }));
-  } catch (err) {
-    console.warn('[addLessonToCloudWithBatch] Firestore batched write notice:', err);
+  } catch (err: any) {
+    if (isQuotaError(err)) {
+      markFirestoreQuotaExhausted(err?.message);
+    } else {
+      logFirestoreError(err, OperationType.WRITE, `global_store/smartboard_lessons`);
+    }
   }
 }
 
@@ -442,6 +455,7 @@ export async function forceSyncLessonsToCloud(lessons: any[]): Promise<{ success
     }).catch((serverErr) => console.warn('Backend server lesson sync note:', serverErr))
   );
 
+  let firestoreWriteOk = true;
   syncPromises.push(
     (async () => {
       try {
@@ -461,9 +475,15 @@ export async function forceSyncLessonsToCloud(lessons: any[]): Promise<{ success
           };
         });
         const cleanData = JSON.parse(JSON.stringify(sanitizedLessons));
-        await safeSetDoc(doc(db, 'global_store', 'smartboard_lessons'), { lessons: cleanData }, { merge: true });
+        const res = await safeSetDoc(
+          doc(db, 'global_store', 'smartboard_lessons'),
+          { lessons: cleanData, version: Date.now(), lastUpdatedAt: new Date().toISOString() },
+          { merge: true, forceBypassQuotaCooldown: true }
+        );
+        firestoreWriteOk = res.ok;
       } catch (firestoreErr) {
-        console.warn('Firestore lesson sync notice:', firestoreErr);
+        firestoreWriteOk = false;
+        logFirestoreError(firestoreErr, OperationType.WRITE, 'global_store/smartboard_lessons');
       }
     })()
   );
@@ -473,8 +493,8 @@ export async function forceSyncLessonsToCloud(lessons: any[]): Promise<{ success
   const now = new Date();
   const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
 
-  window.dispatchEvent(new CustomEvent('sync-status', { detail: 'synced' }));
-  return { success: true, count: validLessons.length, timestamp: timeStr };
+  window.dispatchEvent(new CustomEvent('sync-status', { detail: firestoreWriteOk ? 'synced' : 'error' }));
+  return { success: firestoreWriteOk, count: validLessons.length, timestamp: timeStr };
 }
 
 /**
@@ -540,13 +560,13 @@ export async function loadLessonsFromDB(): Promise<any[] | null> {
   const deletedTitles = new Set<string>();
   const deletedFiles = new Set<string>();
 
-  // 0. Fetch Firestore Deletion Tombstones first to prevent resurrecting deleted files
+  // 0. Fetch Firestore Deletion Tombstones from server first to prevent resurrecting deleted files
   try {
     const authModule = await import('../lib/firebase');
     const firestoreModule = await import('firebase/firestore');
     const db = authModule.db;
-    const { doc, getDoc } = firestoreModule;
-    const delSnap = await getDoc(doc(db, 'global_store', 'smartboard_deletions'));
+    const { doc } = firestoreModule;
+    const delSnap = await getDocServerFirst(doc(db, 'global_store', 'smartboard_deletions'), 'global_store/smartboard_deletions');
     if (delSnap.exists()) {
       const d = delSnap.data();
       if (d.wipeVersion) {
@@ -564,7 +584,9 @@ export async function loadLessonsFromDB(): Promise<any[] | null> {
         d.deletedFiles.forEach((f: string) => deletedFiles.add(f.toLowerCase().trim()));
       }
     }
-  } catch (_) {}
+  } catch (err) {
+    logFirestoreError(err, OperationType.GET, 'global_store/smartboard_deletions');
+  }
 
   // Check local deleted tombstones as well
   try {
@@ -586,7 +608,7 @@ export async function loadLessonsFromDB(): Promise<any[] | null> {
     return false;
   };
 
-  // 1. Fetch from backend API (/api/lessons) - shared across all devices
+  // 1. Fetch from backend API (/api/lessons) - shared across local server devices
   try {
     const res = await fetch('/api/lessons');
     if (res.ok) {
@@ -597,17 +619,15 @@ export async function loadLessonsFromDB(): Promise<any[] | null> {
         });
       }
     }
-  } catch (e) {
-    console.warn("Backend /api/lessons read failed", e);
-  }
+  } catch (_) {}
 
-  // 2. Fetch from Firestore global store
+  // 2. Fetch from Firestore global store (server-first so re-login always gets latest)
   try {
     const authModule = await import('../lib/firebase');
     const firestoreModule = await import('firebase/firestore');
     const db = authModule.db;
-    const { doc, getDoc } = firestoreModule;
-    const docSnap = await getDoc(doc(db, 'global_store', 'smartboard_lessons'));
+    const { doc } = firestoreModule;
+    const docSnap = await getDocServerFirst(doc(db, 'global_store', 'smartboard_lessons'), 'global_store/smartboard_lessons');
     if (docSnap.exists()) {
       const data = docSnap.data();
       if (data && Array.isArray(data.lessons)) {
@@ -628,8 +648,8 @@ export async function loadLessonsFromDB(): Promise<any[] | null> {
         });
       }
     }
-  } catch(e) {
-    console.warn("Firestore read failed", e);
+  } catch (e) {
+    logFirestoreError(e, OperationType.GET, 'global_store/smartboard_lessons');
   }
 
   // 3. Fetch from local IndexedDB cache

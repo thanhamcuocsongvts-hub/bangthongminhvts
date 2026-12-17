@@ -7,8 +7,10 @@
 
 import { QuizQuestion } from '../types';
 import { auth, db } from '../lib/firebase';
-import { doc, getDoc, getDocFromServer, onSnapshot, setDoc } from 'firebase/firestore';
+import { doc, getDocFromServer, onSnapshot, setDoc } from 'firebase/firestore';
 import {
+  clearFirestoreQuotaFlag,
+  getDocServerFirst,
   isFirestoreQuotaExhausted,
   isQuotaError,
   markFirestoreQuotaExhausted,
@@ -623,10 +625,11 @@ export async function syncSavedEducationalItemsToCloud(
       });
 
       // 1. Lưu trực tiếp vào Firestore doc riêng của đúng tài khoản giáo viên này
-      if (!isFirestoreQuotaExhausted()) {
+      if (!isFirestoreQuotaExhausted() || immediate) {
         const docPath = `teacher_saved_quizzes/${ownerId}`;
         try {
           await setDoc(doc(db, 'teacher_saved_quizzes', ownerId), payload);
+          clearFirestoreQuotaFlag();
           cloudSynced = true;
         } catch (fsErr: any) {
           if (isQuotaError(fsErr)) {
@@ -697,9 +700,9 @@ export async function pullSavedQuizzesFromCloud(
   let cloudDeletedIds: string[] = [];
   const docPath = `teacher_saved_quizzes/${ownerId}`;
 
-  // 1. Tải từ Firestore doc riêng của tài khoản
+  // 1. Tải từ Firestore doc riêng của tài khoản (ưu tiên đọc trực tiếp từ server khi đăng nhập/đồng bộ)
   try {
-    const snap = await getDoc(doc(db, 'teacher_saved_quizzes', ownerId));
+    const snap = await getDocServerFirst(doc(db, 'teacher_saved_quizzes', ownerId), docPath);
     if (snap.exists()) {
       const data = snap.data();
       if (Array.isArray(data?.items)) {
