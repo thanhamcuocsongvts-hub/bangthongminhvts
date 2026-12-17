@@ -2626,7 +2626,7 @@ STRICT REQUIREMENTS:
     }
   }
 
-  if (pathname === '/api/english-teaching/normalize-subtitles' && req.method === 'POST') {
+  if (url.includes('/api/english-teaching/normalize-subtitles') && req.method === 'POST') {
     const { pkg, apiKey: bodyApiKey = '' } = req.body || {};
     if (!pkg || typeof pkg !== 'object') {
       return res.status(400).json({ success: false, error: 'Thiếu dữ liệu bài giảng.' });
