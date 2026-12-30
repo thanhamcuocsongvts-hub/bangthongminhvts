@@ -526,7 +526,7 @@ export const DocumentReaderView: React.FC<DocumentReaderViewProps> = ({
       {/* VIEW MODE 1: NATIVE UNIVERSAL DOCUMENT VIEWER (PDF / WORD / EXCEL / IMAGE / PPTX) */}
       {activeViewMode === 'original' && (
         <div className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden border border-slate-300 shadow-inner relative bg-slate-50">
-          {lesson.id === 'empty_lesson' && !lesson.fileUrl && !lesson.fileData ? (
+          {lesson.id === 'empty_lesson' && !lesson.fileUrl && !lesson.localBlobUrl ? (
             <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
               <div className="w-16 h-16 rounded-3xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shadow-xs">
                 <FolderOpen className="w-8 h-8" />
