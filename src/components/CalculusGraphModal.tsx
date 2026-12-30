@@ -390,7 +390,7 @@ export const CalculusGraphModal: React.FC<CalculusGraphModalProps> = ({
                       className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Calculator className="w-3 h-3" />
-                      <span>Bàn phím Casio</span>
+                      <span>Bàn phím MTCT</span>
                     </button>
                   </div>
                   <input
@@ -475,7 +475,7 @@ export const CalculusGraphModal: React.FC<CalculusGraphModalProps> = ({
                           className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                         >
                           <Calculator className="w-3 h-3" />
-                          <span>Casio</span>
+                          <span>MTCT</span>
                         </button>
                       )}
                     </div>

@@ -850,7 +850,7 @@ export const EnglishTeachingHub: React.FC<EnglishTeachingHubProps> = ({
                 className="min-h-[40px] px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Calculator className="w-4 h-4" />
-                <span>Casio 580</span>
+                <span>MTCT</span>
               </button>
             )}
 

@@ -185,7 +185,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   ? 'bg-sky-600 border-sky-400 text-white shadow-sm shadow-sky-500/30'
                   : 'bg-slate-800 border-slate-700 text-sky-300'
               }`}
-              title="Máy tính Casio fx-580VN X"
+              title="Máy tính cầm tay MTCT"
             >
               <Calculator className="w-4 h-4" />
             </button>
@@ -345,9 +345,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                         <Calculator className="w-4 h-4 text-sky-400" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-black truncate text-white">Casio</div>
+                        <div className="text-xs font-black truncate text-white">MTCT</div>
                         <div className={`text-[10px] truncate ${isCasioActive ? 'text-sky-100' : 'text-slate-400'}`}>
-                          Máy tính 580VN X
+                          Máy tính cầm tay
                         </div>
                       </div>
                     </button>
@@ -916,7 +916,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             id="tab-btn-casio"
             onClick={onOpenCasioCalculator}
-            title="Máy Tính Casio fx-580VN X (Giả lập độc lập hoặc song song bảng)"
+            title="Máy Tính Cầm Tay MTCT (Giả lập độc lập hoặc song song bảng)"
             className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
               isCasioActive
                 ? 'bg-sky-600 text-white shadow-xs border border-sky-400 font-bold scale-[1.02]'
@@ -924,7 +924,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             }`}
           >
             <Calculator className="w-4 h-4 text-sky-400" />
-            <span className="whitespace-nowrap">Casio</span>
+            <span className="whitespace-nowrap">MTCT</span>
           </button>
         )}
 

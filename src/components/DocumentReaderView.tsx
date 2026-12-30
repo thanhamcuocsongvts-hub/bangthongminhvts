@@ -525,14 +525,46 @@ export const DocumentReaderView: React.FC<DocumentReaderViewProps> = ({
 
       {/* VIEW MODE 1: NATIVE UNIVERSAL DOCUMENT VIEWER (PDF / WORD / EXCEL / IMAGE / PPTX) */}
       {activeViewMode === 'original' && (
-        <div className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden border border-slate-300 shadow-inner relative">
-          <UniversalDocumentViewer
-            lesson={lesson}
-            onLaunchSlides={onLaunchSlides}
-            onLaunchQuiz={onLaunchQuiz}
-            onOpenFile={() => setShowOpenFileModal(true)}
-            onOpenTemporaryLesson={onOpenTemporaryLesson}
-          />
+        <div className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden border border-slate-300 shadow-inner relative bg-slate-50">
+          {lesson.id === 'empty_lesson' && !lesson.fileUrl && !lesson.fileData ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
+              <div className="w-16 h-16 rounded-3xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shadow-xs">
+                <FolderOpen className="w-8 h-8" />
+              </div>
+              <div className="max-w-md space-y-1.5">
+                <h3 className="text-lg font-black text-slate-900">Chưa có tài liệu nào được mở</h3>
+                <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                  Thầy/Cô có thể mở nhanh một tài liệu từ Kho Lưu Trữ hoặc tải tệp mới (PDF, Word, PowerPoint, Excel, Ảnh) từ máy tính để trình chiếu và giảng dạy.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowOpenFileModal(true)}
+                  className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-md cursor-pointer active:scale-95 transition-all"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  <span>Chọn từ Kho Tài Liệu ({allLessons.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-4 py-2.5 rounded-2xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs sm:text-sm flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 transition-all"
+                >
+                  <Upload className="w-4 h-4 text-indigo-600" />
+                  <span>Tải Tệp Mới Từ Máy</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <UniversalDocumentViewer
+              lesson={lesson}
+              onLaunchSlides={onLaunchSlides}
+              onLaunchQuiz={onLaunchQuiz}
+              onOpenFile={() => setShowOpenFileModal(true)}
+              onOpenTemporaryLesson={onOpenTemporaryLesson}
+            />
+          )}
         </div>
       )}
 

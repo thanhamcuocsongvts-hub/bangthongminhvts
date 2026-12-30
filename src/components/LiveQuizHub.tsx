@@ -5819,10 +5819,10 @@ export const LiveQuizHub: React.FC<LiveQuizHubProps> = ({
                     ? 'bg-cyan-500 text-slate-950 border-cyan-200 shadow-lg font-black ring-2 ring-cyan-300/60'
                     : currentBoardTheme.secondaryBtnClass
                 }`}
-                title="Chèn / Tắt máy tính Casio fx-580VN X song song khi trình chiếu"
+                title="Chèn / Tắt máy tính cầm tay MTCT song song khi trình chiếu"
               >
                 <Calculator className={`w-4 h-4 ${casioState.isOpen ? 'text-slate-950' : 'text-cyan-500'}`} />
-                <span>{casioState.isOpen ? 'Đang Chèn 580' : 'Máy tính 580'}</span>
+                <span>{casioState.isOpen ? 'Đang Chèn MTCT' : 'MTCT'}</span>
               </button>
 
               {/* Nút Toàn Màn Hình / Thu Nhỏ chiếu Tivi 75 inch */}

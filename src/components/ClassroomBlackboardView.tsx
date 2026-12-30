@@ -4130,7 +4130,7 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                     ? 'bg-cyan-500 text-slate-950 border-cyan-300 shadow'
                     : 'bg-slate-900/90 text-cyan-300 border-white/20 hover:bg-slate-800'
                 }`}
-                title="Chèn / Tắt máy tính Casio 580"
+                title="Chèn / Tắt máy tính cầm tay MTCT"
               >
                 <Calculator className="w-4 h-4" />
               </button>
@@ -4344,10 +4344,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                   ? 'bg-cyan-500 text-slate-950 border-cyan-200 ring-2 ring-cyan-300/60'
                   : 'bg-slate-900/85 hover:bg-slate-800 text-cyan-300 border-cyan-400/40'
               }`}
-              title="Chèn / Tắt máy tính Casio fx-580VN X song song với bảng"
+              title="Chèn / Tắt máy tính cầm tay MTCT song song với bảng"
             >
               <Calculator className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">{casioState.isOpen ? 'Đang Chèn 580' : 'Casio 580'}</span>
+              <span className="hidden lg:inline">{casioState.isOpen ? 'Đang Chèn MTCT' : 'MTCT'}</span>
             </button>
 
             {/* 1-Click Clean Board / Immersive Mode */}
@@ -4409,10 +4409,10 @@ export const ClassroomBlackboardView: React.FC<ClassroomBlackboardViewProps> = (
                 ? 'bg-cyan-500 text-slate-950 border-cyan-200'
                 : 'bg-slate-900/90 hover:bg-slate-800 text-cyan-300 border-cyan-400/40'
             }`}
-            title="Chèn / Tắt máy tính Casio fx-580VN X"
+            title="Chèn / Tắt máy tính cầm tay MTCT"
           >
             <Calculator className="w-3.5 h-3.5" />
-            <span>{casioState.isOpen ? 'Tắt 580' : 'Casio 580'}</span>
+            <span>{casioState.isOpen ? 'Tắt MTCT' : 'MTCT'}</span>
           </button>
 
           <button

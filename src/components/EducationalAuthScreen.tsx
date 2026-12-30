@@ -188,7 +188,7 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
   };
 
   return (
-    <div className={`w-full ${isModal ? 'max-w-4xl rounded-3xl border border-slate-200/90 shadow-2xl' : 'w-full min-h-screen rounded-none border-0 shadow-none'} bg-white overflow-hidden flex flex-col md:flex-row select-none transition-all`}>
+    <div className={`w-full ${isModal ? 'max-w-4xl rounded-3xl border border-slate-200/90 shadow-2xl' : 'w-full min-h-screen rounded-none border-0 shadow-none'} bg-white overflow-hidden flex flex-col-reverse md:flex-row select-none transition-all`}>
       <div className="md:w-5/12 bg-gradient-to-br from-indigo-900 via-indigo-800 to-slate-900 p-8 text-white flex flex-col justify-between relative overflow-hidden">
         <div className="absolute -right-16 -top-16 w-56 h-56 rounded-full bg-indigo-500/20 blur-2xl pointer-events-none" />
         <div className="absolute -left-16 -bottom-16 w-56 h-56 rounded-full bg-blue-500/20 blur-2xl pointer-events-none" />
@@ -300,9 +300,9 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
                   <Calculator className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <div className="font-bold text-white">Máy tính Casio giả lập &amp; Sổ điểm điện tử</div>
+                  <div className="font-bold text-white">Máy tính cầm tay MTCT &amp; Sổ điểm điện tử</div>
                   <div className="text-[11px] text-indigo-100/75 leading-snug">
-                    Máy tính Casio trực quan trên bảng cùng quản lý lớp học, hồ sơ &amp; bảo mật dữ liệu từng Thầy/Cô.
+                    Máy tính cầm tay MTCT trực quan trên bảng cùng quản lý lớp học, hồ sơ &amp; bảo mật dữ liệu từng Thầy/Cô.
                   </div>
                 </div>
               </div>
@@ -689,30 +689,48 @@ export const EducationalAuthScreen: React.FC<EducationalAuthScreenProps> = ({
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Nhập địa chỉ email giáo viên đã đăng ký. Hệ thống sẽ hỗ trợ đặt lại mật khẩu truy cập SmartBoard.
+              Nhập Tên đăng nhập (Username), Số điện thoại hoặc Email đã đăng ký để nhận hướng dẫn đặt lại mật khẩu.
             </p>
             <input
-              type="email"
+              type="text"
               value={forgotEmail}
               onChange={(e) => setForgotEmail(e.target.value)}
-              placeholder="email@truongthpt.edu.vn"
+              placeholder="Ví dụ: nguyenvana hoặc 0912xxx..."
               className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setShowForgotModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
               >
                 Đóng
               </button>
               <button
+                type="button"
                 onClick={() => {
-                  showToast('Đã gửi hướng dẫn khôi phục mật khẩu về email của Thầy/Cô!');
-                  setTimeout(() => setShowForgotModal(false), 1500);
+                  const q = forgotEmail.trim().toLowerCase();
+                  if (!q) {
+                    showToast('Vui lòng nhập tên đăng nhập, SĐT hoặc email trước khi gửi!', 'error');
+                    return;
+                  }
+                  const found = teachers.find(
+                    (t) =>
+                      t.username?.toLowerCase() === q ||
+                      t.email?.toLowerCase() === q ||
+                      (t.phone && t.phone.replace(/\D/g, '') === q.replace(/\D/g, '') && q.replace(/\D/g, '').length >= 8)
+                  );
+                  if (!found) {
+                    showToast('Không tìm thấy tài khoản phù hợp. Vui lòng kiểm tra lại hoặc liên hệ Quản trị viên.', 'error');
+                    return;
+                  }
+                  showToast(`Đã ghi nhận yêu cầu khôi phục cho "${found.name}". Vui lòng liên hệ Quản trị viên trường để cấp lại mật khẩu!`, 'success');
+                  setForgotEmail('');
+                  setShowForgotModal(false);
                 }}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 cursor-pointer"
               >
-                Gửi Hướng Dẫn
+                Gửi Yêu Cầu
               </button>
             </div>
           </div>

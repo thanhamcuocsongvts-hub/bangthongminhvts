@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { speakText, stopAllSpeech, unlockWebAudio } from '../utils/aiSpeechService';
 import { createDirectGeminiClient, getGeminiApiKey } from '../utils/geminiClient';
+import { MathFormulaRenderer } from './MathFormulaRenderer';
 
 export type GradeLevel = 'primary' | 'secondary' | 'highschool';
 
@@ -2797,8 +2798,8 @@ Khi giáo viên yêu cầu tạo một bài dựng hình hoặc thí nghiệm �
                   Bảng Thông Số Live (Telemetry HUD)
                 </div>
                 {activeSimulation.telemetryFormula && (
-                  <div className="text-xs font-mono text-cyan-300 font-bold">
-                    ${activeSimulation.telemetryFormula}$
+                  <div className="text-xs text-cyan-300 font-bold overflow-x-auto scrollbar-none">
+                    <MathFormulaRenderer content={`$${activeSimulation.telemetryFormula}$`} />
                   </div>
                 )}
                 {activeSimulation.parameters?.length > 0 && (
@@ -2872,31 +2873,34 @@ Khi giáo viên yêu cầu tạo một bài dựng hình hoặc thí nghiệm �
 
             {/* Bottom Real-time Parameter Sliders Strip */}
             {activeSimulation.parameters?.length > 0 && (
-              <div className="mt-3 p-3 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center gap-4 shrink-0 shadow-md">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-400 shrink-0">
-                  <Sliders className="w-4 h-4" />
+              <div className="mt-3 p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2 shrink-0 shadow-md overflow-hidden">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-400">
+                  <Sliders className="w-4 h-4 shrink-0" />
                   <span>Tham số tương tác:</span>
                 </div>
-                {activeSimulation.parameters.map((param) => {
-                  const val = paramValues[param.id] ?? param.defaultValue;
-                  const displayStr = param.format ? param.format(val) : `${val} ${param.unit}`;
-                  return (
-                    <div key={param.id} className="flex-1 min-w-[200px] flex items-center gap-3">
-                      <span className="text-xs font-bold text-slate-300 whitespace-nowrap">
-                        {param.label}: <b className="text-cyan-300">{displayStr}</b>
-                      </span>
-                      <input
-                        type="range"
-                        min={param.min}
-                        max={param.max}
-                        step={param.step}
-                        value={val}
-                        onChange={(e) => handleParamChange(param.id, parseFloat(e.target.value))}
-                        className="flex-1 accent-indigo-500 cursor-pointer h-2 bg-slate-800 rounded-lg"
-                      />
-                    </div>
-                  );
-                })}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 w-full">
+                  {activeSimulation.parameters.map((param) => {
+                    const val = paramValues[param.id] ?? param.defaultValue;
+                    const displayStr = param.format ? param.format(val) : `${val} ${param.unit}`;
+                    return (
+                      <div key={param.id} className="min-w-0 flex flex-col gap-1 bg-slate-950/60 px-3 py-2 rounded-xl border border-slate-800/80">
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-300">
+                          <span className="truncate">{param.label}</span>
+                          <b className="text-cyan-300 font-mono shrink-0">{displayStr}</b>
+                        </div>
+                        <input
+                          type="range"
+                          min={param.min}
+                          max={param.max}
+                          step={param.step}
+                          value={val}
+                          onChange={(e) => handleParamChange(param.id, parseFloat(e.target.value))}
+                          className="w-full accent-indigo-500 cursor-pointer h-2 bg-slate-800 rounded-lg"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -2953,8 +2957,8 @@ Khi giáo viên yêu cầu tạo một bài dựng hình hoặc thí nghiệm �
               <p className="text-xs text-slate-300 leading-relaxed">{activeStep.description}</p>
 
               {activeStep.formula && (
-                <div className="bg-slate-950/70 px-3 py-1.5 rounded-xl border border-slate-800/80 font-mono text-xs text-cyan-300">
-                  ${activeStep.formula}$
+                <div className="bg-slate-950/70 px-3 py-1.5 rounded-xl border border-slate-800/80 text-xs text-cyan-300 overflow-x-auto scrollbar-none">
+                  <MathFormulaRenderer content={`$${activeStep.formula}$`} />
                 </div>
               )}
             </div>

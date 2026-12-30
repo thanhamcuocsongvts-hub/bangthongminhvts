@@ -242,19 +242,33 @@ const findSlotWithContext = (
 };
 
 /**
- * Chuyển đổi Cây Biểu Thức sang chuỗi LaTeX chuẩn cho KaTeX
+ * Chuyển đổi Cây Biểu Thức sang chuỗi LaTeX chuẩn cho KaTeX (hỗ trợ con trỏ nhấp nháy & trạng thái S/A như máy thật)
  */
-const serializeSlotToLatex = (slot: any, cursor: any, isRoot = false): string => {
+const serializeSlotToLatex = (
+  slot: any,
+  cursor: any,
+  isRoot = false,
+  cursorVisible = true,
+  cursorMode: 'normal' | 'shift' | 'alpha' = 'normal'
+): string => {
   if (!slot) return '';
   const isCursorInThisSlot = cursor && cursor.slotId === slot.id;
-  const cursorMark = '{\\color{#0e140e}\\rule[-1.5pt]{1.8pt}{1.05em}}';
+  const cursorMark = !cursorVisible
+    ? '{\\phantom{\\rule[-1.5pt]{1.8pt}{1.05em}}}'
+    : cursorMode === 'shift'
+    ? '{\\colorbox{#141c14}{\\color{#c8d3c5}\\scriptstyle\\mathsf{S}}}'
+    : cursorMode === 'alpha'
+    ? '{\\colorbox{#141c14}{\\color{#c8d3c5}\\scriptstyle\\mathsf{A}}}'
+    : '{\\color{#0e140e}\\rule[-1.5pt]{1.8pt}{1.05em}}';
 
   if (slot.items.length === 0) {
     if (isRoot) {
       return isCursorInThisSlot ? cursorMark : '';
     }
     return isCursorInThisSlot
-      ? `{\\color{#0e140e}\\blacksquare}`
+      ? cursorVisible
+        ? `{\\color{#0e140e}\\blacksquare}`
+        : `{\\color{#4a574a}\\square}`
       : `{\\color{#4a574a}\\square}`;
   }
 
@@ -264,63 +278,68 @@ const serializeSlotToLatex = (slot: any, cursor: any, isRoot = false): string =>
       out += cursorMark;
     }
     if (i < slot.items.length) {
-      out += serializeNodeToLatex(slot.items[i], cursor);
+      out += serializeNodeToLatex(slot.items[i], cursor, cursorVisible, cursorMode);
     }
   }
   return out;
 };
 
-const serializeNodeToLatex = (node: any, cursor: any): string => {
+const serializeNodeToLatex = (
+  node: any,
+  cursor: any,
+  cursorVisible = true,
+  cursorMode: 'normal' | 'shift' | 'alpha' = 'normal'
+): string => {
   if (!node) return '';
   if (node.type === 'token') return node.latex;
 
   switch (node.type) {
     case 'frac': {
-      const num = serializeSlotToLatex(node.slots.num, cursor, false);
-      const den = serializeSlotToLatex(node.slots.den, cursor, false);
+      const num = serializeSlotToLatex(node.slots.num, cursor, false, cursorVisible, cursorMode);
+      const den = serializeSlotToLatex(node.slots.den, cursor, false, cursorVisible, cursorMode);
       return `\\frac{${num}}{${den}}`;
     }
     case 'mixedfrac': {
-      const whole = serializeSlotToLatex(node.slots.whole, cursor, false);
-      const num = serializeSlotToLatex(node.slots.num, cursor, false);
-      const den = serializeSlotToLatex(node.slots.den, cursor, false);
+      const whole = serializeSlotToLatex(node.slots.whole, cursor, false, cursorVisible, cursorMode);
+      const num = serializeSlotToLatex(node.slots.num, cursor, false, cursorVisible, cursorMode);
+      const den = serializeSlotToLatex(node.slots.den, cursor, false, cursorVisible, cursorMode);
       return `${whole}\\frac{${num}}{${den}}`;
     }
     case 'sqrt': {
-      const rad = serializeSlotToLatex(node.slots.rad, cursor, false);
+      const rad = serializeSlotToLatex(node.slots.rad, cursor, false, cursorVisible, cursorMode);
       return `\\sqrt{${rad}}`;
     }
     case 'cbrt': {
-      const rad = serializeSlotToLatex(node.slots.rad, cursor, false);
+      const rad = serializeSlotToLatex(node.slots.rad, cursor, false, cursorVisible, cursorMode);
       return `\\sqrt[3]{${rad}}`;
     }
     case 'nthroot': {
-      const deg = serializeSlotToLatex(node.slots.deg, cursor, false);
-      const rad = serializeSlotToLatex(node.slots.rad, cursor, false);
+      const deg = serializeSlotToLatex(node.slots.deg, cursor, false, cursorVisible, cursorMode);
+      const rad = serializeSlotToLatex(node.slots.rad, cursor, false, cursorVisible, cursorMode);
       return `\\sqrt[${deg}]{${rad}}`;
     }
     case 'pow': {
-      const exp = serializeSlotToLatex(node.slots.exp, cursor, false);
+      const exp = serializeSlotToLatex(node.slots.exp, cursor, false, cursorVisible, cursorMode);
       return `^{${exp}}`;
     }
     case 'log2': {
-      const base = serializeSlotToLatex(node.slots.base, cursor, false);
-      const arg = serializeSlotToLatex(node.slots.arg, cursor, false);
+      const base = serializeSlotToLatex(node.slots.base, cursor, false, cursorVisible, cursorMode);
+      const arg = serializeSlotToLatex(node.slots.arg, cursor, false, cursorVisible, cursorMode);
       return `\\log_{${base}}\\left(${arg}\\right)`;
     }
     case 'abs': {
-      const inner = serializeSlotToLatex(node.slots.inner, cursor, false);
+      const inner = serializeSlotToLatex(node.slots.inner, cursor, false, cursorVisible, cursorMode);
       return `\\left|${inner}\\right|`;
     }
     case 'int': {
-      const lower = serializeSlotToLatex(node.slots.lower, cursor, false);
-      const upper = serializeSlotToLatex(node.slots.upper, cursor, false);
-      const body = serializeSlotToLatex(node.slots.body, cursor, false);
+      const lower = serializeSlotToLatex(node.slots.lower, cursor, false, cursorVisible, cursorMode);
+      const upper = serializeSlotToLatex(node.slots.upper, cursor, false, cursorVisible, cursorMode);
+      const body = serializeSlotToLatex(node.slots.body, cursor, false, cursorVisible, cursorMode);
       return `\\int_{${lower}}^{${upper}}\\left(${body}\\right)\\,\\mathrm{d}x`;
     }
     case 'deriv': {
-      const body = serializeSlotToLatex(node.slots.body, cursor, false);
-      const at = serializeSlotToLatex(node.slots.at, cursor, false);
+      const body = serializeSlotToLatex(node.slots.body, cursor, false, cursorVisible, cursorMode);
+      const at = serializeSlotToLatex(node.slots.at, cursor, false, cursorVisible, cursorMode);
       return `\\left.\\frac{\\mathrm{d}}{\\mathrm{d}x}\\left(${body}\\right)\\right|_{x=${at}}`;
     }
     default:
@@ -1577,6 +1596,15 @@ interface CasioState {
   statInputBuffer: string;
   statResults: any[];
   statResultIndex: number;
+  justEvaluated: boolean;
+  calcHistory: Array<{
+    rootSlot: any;
+    resultLatex: string;
+    exactResultLatex: string;
+    decimalResultLatex: string;
+    ansValue: number;
+  }>;
+  historyIndex: number;
 }
 
 const createEmptyEqnMatrix = () => [
@@ -2623,6 +2651,9 @@ function createInitialCasioState(): CasioState {
     statInputBuffer: '',
     statResults: [],
     statResultIndex: 0,
+    justEvaluated: false,
+    calcHistory: [],
+    historyIndex: -1,
   };
 }
 
@@ -2672,6 +2703,70 @@ function CasioFx580VNXInner({
     }
     return base;
   });
+
+  // Con trỏ LCD nhấp nháy chuẩn 530ms như Casio fx-580VN X thật
+  const [cursorBlinkVisible, setCursorBlinkVisible] = useState(true);
+  const [showKeyTrail, setShowKeyTrail] = useState(true);
+  const [keyTrail, setKeyTrail] = useState<Array<{ id: number; label: string; style: 'shift' | 'alpha' | 'accent' | 'sci' | 'num' }>>([]);
+  const keyTrailSeqRef = useRef(1);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCursorBlinkVisible((v) => !v);
+    }, 530);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const recordKeyTrail = useCallback((keyId: string, shiftActive?: boolean, alphaActive?: boolean) => {
+    const labelMap: Record<string, { label: string; style: 'shift' | 'alpha' | 'accent' | 'sci' | 'num' }> = {
+      shift: { label: 'SHIFT', style: 'shift' },
+      alpha: { label: 'ALPHA', style: 'alpha' },
+      menu: { label: shiftActive ? 'SETUP' : 'MENU', style: shiftActive ? 'shift' : 'sci' },
+      on: { label: 'ON', style: 'sci' },
+      optn: { label: 'OPTN', style: 'sci' },
+      calc: { label: shiftActive ? 'SOLVE' : 'CALC', style: shiftActive ? 'shift' : 'sci' },
+      int: { label: shiftActive ? 'd/dx' : '∫dx', style: 'sci' },
+      xvar: { label: 'x', style: 'sci' },
+      frac: { label: '■/■', style: 'sci' },
+      sqrt: { label: shiftActive ? '∛■' : '√■', style: 'sci' },
+      x2: { label: shiftActive ? 'x³' : 'x²', style: 'sci' },
+      pow: { label: shiftActive ? 'ˣ√■' : 'x■', style: 'sci' },
+      log2: { label: 'log■', style: 'sci' },
+      ln: { label: shiftActive ? 'eˣ' : 'ln', style: 'sci' },
+      neg: { label: '(-)', style: 'sci' },
+      dms: { label: '°′″', style: 'sci' },
+      inv: { label: shiftActive ? 'x!' : 'x⁻¹', style: 'sci' },
+      sin: { label: shiftActive ? 'sin⁻¹' : 'sin', style: 'sci' },
+      cos: { label: shiftActive ? 'cos⁻¹' : 'cos', style: 'sci' },
+      tan: { label: shiftActive ? 'tan⁻¹' : 'tan', style: 'sci' },
+      sto: { label: 'STO', style: 'sci' },
+      eng: { label: 'ENG', style: 'sci' },
+      lparen: { label: '(', style: 'sci' },
+      rparen: { label: ')', style: 'sci' },
+      sd: { label: 'S⇔D', style: 'sci' },
+      mplus: { label: 'M+', style: 'sci' },
+      del: { label: 'DEL', style: 'accent' },
+      ac: { label: 'AC', style: 'accent' },
+      mul: { label: '×', style: 'num' },
+      div: { label: '÷', style: 'num' },
+      add: { label: '+', style: 'num' },
+      sub: { label: '−', style: 'num' },
+      dot: { label: '.', style: 'num' },
+      exp10: { label: shiftActive ? 'π' : '×10ˣ', style: shiftActive ? 'shift' : 'num' },
+      ans: { label: 'Ans', style: 'num' },
+      eq: { label: '=', style: 'accent' },
+      dpad_UP: { label: '▲', style: 'sci' },
+      dpad_DOWN: { label: '▼', style: 'sci' },
+      dpad_LEFT: { label: '◀', style: 'sci' },
+      dpad_RIGHT: { label: '▶', style: 'sci' },
+    };
+    const numMatch = /^num(\d)$/.exec(keyId);
+    const info = numMatch
+      ? { label: numMatch[1], style: 'num' as const }
+      : labelMap[keyId] || { label: keyId.toUpperCase(), style: 'sci' as const };
+    setCursorBlinkVisible(true);
+    setKeyTrail((prev) => [...prev.slice(-11), { id: keyTrailSeqRef.current++, ...info }]);
+  }, []);
 
   /**
    * Điều hướng D-Pad
@@ -2888,6 +2983,72 @@ function CasioFx580VNXInner({
           ? 'vctCalcSlot'
           : 'rootSlot';
       const activeRoot = (prev as any)[rootField];
+
+      // Hành vi Casio thật sau khi vừa bấm [=]: bấm ◀ để sửa từ cuối, ▶ để sửa từ đầu
+      if (prev.mode === 'COMP' && prev.justEvaluated) {
+        if (direction === 'LEFT') {
+          return {
+            ...prev,
+            justEvaluated: false,
+            cursor: { slotId: activeRoot.id, index: activeRoot.items.length },
+          };
+        }
+        if (direction === 'RIGHT') {
+          return {
+            ...prev,
+            justEvaluated: false,
+            cursor: { slotId: activeRoot.id, index: 0 },
+          };
+        }
+      }
+
+      // Lịch sử Replay ▲ / ▼ trong chế độ COMP (như phím Replay của Casio thật)
+      if (prev.mode === 'COMP' && (direction === 'UP' || direction === 'DOWN') && prev.calcHistory.length > 0) {
+        const ctxCheck = findSlotWithContext(activeRoot, prev.cursor.slotId);
+        const insideVerticalStruct =
+          ctxCheck?.parentNode && (ctxCheck.parentNode.type === 'frac' || ctxCheck.parentNode.type === 'int');
+        if (!insideVerticalStruct) {
+          let nextHistIdx = prev.historyIndex;
+          if (direction === 'UP') {
+            nextHistIdx = prev.historyIndex === -1 ? prev.calcHistory.length - 1 : Math.max(0, prev.historyIndex - 1);
+          } else {
+            nextHistIdx =
+              prev.historyIndex === -1
+                ? -1
+                : prev.historyIndex < prev.calcHistory.length - 1
+                ? prev.historyIndex + 1
+                : -1;
+          }
+          if (nextHistIdx >= 0 && prev.calcHistory[nextHistIdx]) {
+            const entry = prev.calcHistory[nextHistIdx];
+            const clonedSlot = cloneTree(entry.rootSlot);
+            return {
+              ...prev,
+              rootSlot: clonedSlot,
+              cursor: { slotId: clonedSlot.id, index: clonedSlot.items.length },
+              resultLatex: entry.resultLatex,
+              exactResultLatex: entry.exactResultLatex,
+              decimalResultLatex: entry.decimalResultLatex,
+              justEvaluated: true,
+              historyIndex: nextHistIdx,
+            };
+          }
+          if (nextHistIdx === -1) {
+            const emptySlot = createSlot();
+            return {
+              ...prev,
+              rootSlot: emptySlot,
+              cursor: { slotId: emptySlot.id, index: 0 },
+              resultLatex: '',
+              exactResultLatex: '',
+              decimalResultLatex: '',
+              justEvaluated: false,
+              historyIndex: -1,
+            };
+          }
+        }
+      }
+
       const ctx = findSlotWithContext(activeRoot, prev.cursor.slotId);
       if (!ctx) return prev;
       const { slot, parentNode, slotKey, parentSlot, parentIndex } = ctx;
@@ -4074,25 +4235,66 @@ function CasioFx580VNXInner({
         if (evalRes.ok) {
           const baseDec = prev.inputOutput.endsWith('DecimalO');
           const preferDec = prev.shift ? !baseDec : baseDec;
+          const displayRes = preferDec ? evalRes.decimalLatex : evalRes.exactLatex;
+          const historyEntry = {
+            rootSlot: cloneTree(prev.rootSlot),
+            resultLatex: displayRes,
+            exactResultLatex: evalRes.exactLatex,
+            decimalResultLatex: evalRes.decimalLatex,
+            ansValue: evalRes.value,
+          };
+          const nextHistory = [...prev.calcHistory.slice(-19), historyEntry];
           return {
             ...prev,
             ansValue: evalRes.value,
             exactResultLatex: evalRes.exactLatex,
             decimalResultLatex: evalRes.decimalLatex,
-            resultLatex: preferDec ? evalRes.decimalLatex : evalRes.exactLatex,
+            resultLatex: displayRes,
             showingDecimal: preferDec,
+            justEvaluated: true,
+            calcHistory: nextHistory,
+            historyIndex: nextHistory.length - 1,
             shift: false,
             alpha: false,
           };
         }
-        return { ...prev, resultLatex: evalRes.errorLatex, exactResultLatex: '', decimalResultLatex: '', shift: false, alpha: false };
+        return {
+          ...prev,
+          resultLatex: evalRes.errorLatex,
+          exactResultLatex: '',
+          decimalResultLatex: '',
+          justEvaluated: true,
+          shift: false,
+          alpha: false,
+        };
       }
 
-      const newRoot = cloneTree((prev as any)[rootField]);
-      const ctx = findSlotWithContext(newRoot, prev.cursor.slotId);
+      // Hành vi chuẩn Casio thật ngay sau khi bấm [=] ở chế độ COMP:
+      // - Bấm phép toán (+, -, ×, ÷, x², x³, x⁻¹, ^) -> tự chèn Ans ở đầu
+      // - Bấm số / hàm / dấu ngoặc -> xóa biểu thức cũ và bắt đầu phép tính mới
+      let baseRootTree = cloneTree((prev as any)[rootField]);
+      let baseCursor = { ...prev.cursor };
+      if (prev.mode === 'COMP' && prev.justEvaluated && chosenAction.type !== 'del') {
+        const isChainOperator =
+          chosenAction.type === 'pow2' ||
+          chosenAction.type === 'pow3' ||
+          chosenAction.type === 'pow_neg1' ||
+          (chosenAction.type === 'struct' && chosenAction.nodeType === 'pow') ||
+          (chosenAction.type === 'token' &&
+            ['+', '-', '\\times', '\\div'].includes(chosenAction.latex));
+        const freshSlot = createSlot();
+        if (isChainOperator) {
+          freshSlot.items.push(createToken('\\mathrm{Ans}'));
+        }
+        baseRootTree = freshSlot;
+        baseCursor = { slotId: freshSlot.id, index: freshSlot.items.length };
+      }
+
+      const newRoot = baseRootTree;
+      const ctx = findSlotWithContext(newRoot, baseCursor.slotId);
       if (!ctx) return prev;
       const { slot, parentNode, parentSlot, parentIndex } = ctx;
-      let newCursor = { ...prev.cursor };
+      let newCursor = { ...baseCursor };
 
       if (chosenAction.type === 'del') {
         if (prev.alpha && prev.undoStack.length > 0) {
@@ -4102,6 +4304,7 @@ function CasioFx580VNXInner({
             [rootField]: lastSnap.rootSlot,
             cursor: lastSnap.cursor,
             undoStack: prev.undoStack.slice(0, -1),
+            justEvaluated: false,
             alpha: false,
             shift: false,
           };
@@ -4113,7 +4316,15 @@ function CasioFx580VNXInner({
           parentSlot.items.splice(parentIndex, 1);
           newCursor = { slotId: parentSlot.id, index: parentIndex };
         }
-        return { ...prev, [rootField]: newRoot, cursor: newCursor, resultLatex: '', shift: false, alpha: false };
+        return {
+          ...prev,
+          [rootField]: newRoot,
+          cursor: newCursor,
+          resultLatex: '',
+          justEvaluated: false,
+          shift: false,
+          alpha: false,
+        };
       }
 
       const undoSnapshot = { rootSlot: cloneTree((prev as any)[rootField]), cursor: { ...prev.cursor } };
@@ -4121,11 +4332,27 @@ function CasioFx580VNXInner({
 
       if (chosenAction.type === 'struct') {
         const structNode = createStructureNode(chosenAction.nodeType);
-        if (chosenAction.nodeType === 'frac' && newCursor.index > 0 && slot.items[newCursor.index - 1]?.type === 'token') {
-          const prevToken = slot.items.splice(newCursor.index - 1, 1)[0];
-          structNode.slots.num.items.push(prevToken);
-          slot.items.splice(newCursor.index - 1, 0, structNode);
-          newCursor = { slotId: structNode.slots.den.id, index: 0 };
+        if (chosenAction.nodeType === 'frac' && newCursor.index > 0) {
+          // Gom toàn bộ số/biến liền trước vào tử số (ví dụ 123 rồi bấm [■/■] -> 123/□ như Casio thật)
+          let startIdx = newCursor.index;
+          while (
+            startIdx > 0 &&
+            slot.items[startIdx - 1]?.type === 'token' &&
+            /^[0-9.xA-FM\\]$/.test(slot.items[startIdx - 1].latex.charAt(0)) &&
+            !['+', '-', '\\times', '\\div', '(', ')'].includes(slot.items[startIdx - 1].latex)
+          ) {
+            startIdx--;
+          }
+          if (startIdx < newCursor.index) {
+            const movedTokens = slot.items.splice(startIdx, newCursor.index - startIdx);
+            structNode.slots.num.items.push(...movedTokens);
+            slot.items.splice(startIdx, 0, structNode);
+            newCursor = { slotId: structNode.slots.den.id, index: 0 };
+          } else {
+            slot.items.splice(newCursor.index, 0, structNode);
+            const firstSlotKey = structNode.slotOrder[0];
+            newCursor = { slotId: structNode.slots[firstSlotKey].id, index: 0 };
+          }
         } else {
           slot.items.splice(newCursor.index, 0, structNode);
           const firstSlotKey = structNode.slotOrder[0];
@@ -4153,6 +4380,8 @@ function CasioFx580VNXInner({
         [rootField]: newRoot,
         cursor: newCursor,
         resultLatex: '',
+        justEvaluated: false,
+        historyIndex: -1,
         shift: false,
         alpha: false,
         undoStack: nextUndoStack,
@@ -4200,8 +4429,9 @@ function CasioFx580VNXInner({
       } catch (_) {}
     }
 
+    recordKeyTrail(keyId, calcState.shift, calcState.alpha);
     handleKeyPress(keyItem);
-  }, [handleKeyPress]);
+  }, [handleKeyPress, recordKeyTrail, calcState.shift, calcState.alpha]);
 
   const handleFastCursor = useCallback((
     direction: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT',
@@ -4234,16 +4464,119 @@ function CasioFx580VNXInner({
       } catch (_) {}
     }
 
+    recordKeyTrail(`dpad_${direction}`);
     moveCursor(direction);
-  }, [moveCursor]);
+  }, [moveCursor, recordKeyTrail]);
+
+  // Hỗ trợ bàn phím vật lý máy tính khi đang dùng MTCT
+  useEffect(() => {
+    const allKeysFlat = [...SCIENTIFIC_ROWS.flat(), ...NUMPAD_ROWS.flat()].filter(Boolean) as any[];
+    const findKey = (id: string) => allKeysFlat.find((k) => k.id === id) || { id };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        const k = findKey(`num${e.key}`);
+        recordKeyTrail(k.id, calcState.shift, calcState.alpha);
+        handleKeyPress(k);
+      } else if (e.key === '+') {
+        e.preventDefault();
+        const k = findKey('add');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        const k = findKey('sub');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === '*') {
+        e.preventDefault();
+        const k = findKey('mul');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === '/') {
+        e.preventDefault();
+        const k = findKey('div');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === '.') {
+        e.preventDefault();
+        const k = findKey('dot');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === '(') {
+        e.preventDefault();
+        const k = findKey('lparen');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === ')') {
+        e.preventDefault();
+        const k = findKey('rparen');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === 'Enter' || e.key === '=') {
+        e.preventDefault();
+        const k = findKey('eq');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        const k = findKey('del');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        const k = findKey('ac');
+        recordKeyTrail(k.id);
+        handleKeyPress(k);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        recordKeyTrail('dpad_LEFT');
+        moveCursor('LEFT');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        recordKeyTrail('dpad_RIGHT');
+        moveCursor('RIGHT');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        recordKeyTrail('dpad_UP');
+        moveCursor('UP');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        recordKeyTrail('dpad_DOWN');
+        moveCursor('DOWN');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleKeyPress, moveCursor, recordKeyTrail, calcState.shift, calcState.alpha]);
 
   useEffect(() => {
     latestPreservedCasioState = calcState;
   }, [calcState]);
 
+  const activeCursorMode: 'normal' | 'shift' | 'alpha' = calcState.shift
+    ? 'shift'
+    : calcState.alpha
+    ? 'alpha'
+    : 'normal';
+
   const currentLatexExpression = useMemo(
-    () => serializeSlotToLatex(calcState.rootSlot, calcState.cursor, true),
-    [calcState.rootSlot, calcState.cursor]
+    () =>
+      serializeSlotToLatex(
+        calcState.rootSlot,
+        calcState.justEvaluated ? null : calcState.cursor,
+        true,
+        cursorBlinkVisible,
+        activeCursorMode
+      ),
+    [calcState.rootSlot, calcState.cursor, calcState.justEvaluated, cursorBlinkVisible, activeCursorMode]
   );
 
   return (
@@ -4271,9 +4604,9 @@ function CasioFx580VNXInner({
             : 'mb-3 sm:mb-4 px-2.5 py-2 sm:px-4 sm:py-2 rounded-2xl sm:rounded-full w-full sm:w-auto pr-10 sm:pr-4'
         } flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 bg-[#0d1c14] border border-white/20 text-white/90 text-xs shadow-lg`}
       >
-        <span className="font-medium tracking-wide flex items-center gap-1.5">
+        <span className="font-bold tracking-wide flex items-center gap-1.5">
           <span className="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
-          Casio fx-580VN X
+          MTCT • fx-580VN X
         </span>
         {!isDocked && (
           <>
@@ -4457,7 +4790,7 @@ function CasioFx580VNXInner({
               <div className="px-1.5 mb-2 flex items-start justify-between">
                 <div>
                   <div className="text-white font-black tracking-[0.14em] text-[17px] leading-none font-sans">
-                    CASIO
+                    MTCT
                   </div>
                   <div className="mt-1 text-zinc-200 font-bold italic text-[12px] tracking-wider font-serif">
                     fx-580VN X
@@ -4480,13 +4813,18 @@ function CasioFx580VNXInner({
                 </div>
               </div>
 
-              {/* 2. KHUNG MÀN HÌNH LCD KA-TEX */}
+              {/* 2. KHUNG MÀN HÌNH LCD KA-TEX (MÔ PHỎNG MA TRẬN ĐIỂM 192×63 CLASSWIZ) */}
               <div className="mx-0.5 mb-2.5 rounded-[16px] p-[7px] bg-gradient-to-b from-[#272a30] via-[#181a1f] to-[#23262c] shadow-[inset_0_3px_8px_rgba(0,0,0,0.9),0_1px_1px_rgba(255,255,255,0.12)] border border-zinc-700/60">
                 <div className="rounded-[11px] p-[3px] bg-[#111317] shadow-inner">
                   <div
                     className="relative h-[110px] w-full rounded-[8px] px-2.5 py-1.5 flex flex-col justify-between overflow-hidden shadow-[inset_0_3px_7px_rgba(0,0,0,0.38)] border border-[#96a392]"
                     style={{
                       background: 'linear-gradient(180deg, #c6d1c3 0%, #bdcab9 60%, #b3c0af 100%)',
+                      backgroundImage: `
+                        linear-gradient(180deg, rgba(198,209,195,0.95) 0%, rgba(189,202,185,0.95) 60%, rgba(179,192,175,0.95) 100%),
+                        radial-gradient(rgba(20,28,20,0.09) 0.65px, transparent 0.65px)
+                      `,
+                      backgroundSize: '100% 100%, 3px 3px',
                     }}
                   >
                     {/* Thanh trạng thái Casio chuẩn */}
@@ -5302,6 +5640,61 @@ function CasioFx580VNXInner({
         </div>
       </div>
 
+      {/* Dải hiển thị chuỗi phím bấm thực tế (giúp học sinh theo dõi từng thao tác bấm MTCT) */}
+      <div className="relative z-10 mt-2 w-[356px] sm:w-[388px] rounded-xl bg-[#0d1c14] border border-emerald-400/25 px-3 py-1.5 text-white/90 shadow-md select-none">
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+            <span>⌨️ Chuỗi phím vừa bấm:</span>
+          </span>
+          <div className="flex items-center gap-2">
+            {keyTrail.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setKeyTrail([])}
+                className="text-[9.5px] text-amber-300 hover:underline cursor-pointer"
+              >
+                Xóa chuỗi
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowKeyTrail((v) => !v)}
+              className="text-[9.5px] text-white/70 hover:text-white cursor-pointer"
+            >
+              {showKeyTrail ? 'Ẩn' : 'Hiện'}
+            </button>
+          </div>
+        </div>
+        {showKeyTrail && (
+          <div className="mt-1 flex items-center gap-1 overflow-x-auto scrollbar-none pb-0.5 min-h-[24px]">
+            {keyTrail.length === 0 ? (
+              <span className="text-[9.5px] text-white/45 italic">
+                Bấm phím trên MTCT hoặc bàn phím máy tính để hiển thị thao tác...
+              </span>
+            ) : (
+              keyTrail.map((item) => (
+                <span
+                  key={item.id}
+                  className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono font-black border shrink-0 shadow-2xs ${
+                    item.style === 'shift'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : item.style === 'alpha'
+                      ? 'bg-rose-500 text-white border-rose-400'
+                      : item.style === 'accent'
+                      ? 'bg-sky-500 text-white border-sky-400'
+                      : item.style === 'num'
+                      ? 'bg-zinc-100 text-zinc-900 border-zinc-300'
+                      : 'bg-zinc-800 text-zinc-100 border-zinc-600'
+                  }`}
+                >
+                  {item.label}
+                </span>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Thanh chuyển nhanh chế độ */}
       <div className="relative z-10 mt-2.5 w-[356px] sm:w-[388px] rounded-xl bg-[#0d1c14] border border-white/20 px-3 py-2 text-white/90 shadow-lg select-none" style={{ touchAction: 'manipulation' }}>
         <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
@@ -5520,8 +5913,8 @@ export const CasioCalculatorModal: React.FC<{
         type="button"
         onClick={onClose}
         className="fixed top-3 right-3 sm:top-4 sm:right-5 z-[10070] min-w-[44px] h-11 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white shadow-[0_6px_20px_rgba(225,29,72,0.55)] border-2 border-white/85 flex items-center justify-center gap-1.5 font-black text-xs transition-all cursor-pointer active:scale-95"
-        aria-label="Đóng máy tính Casio"
-        title="Đóng máy tính Casio fx-580VN X"
+        aria-label="Đóng máy tính MTCT"
+        title="Đóng máy tính cầm tay MTCT"
       >
         <X className="w-5 h-5 stroke-[2.75]" />
         <span className="hidden sm:inline">Đóng</span>
