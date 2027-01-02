@@ -101,6 +101,8 @@ export interface LessonDoc {
   lastModified: string;
   syncedToCloud: boolean;
   author: string;
+  ownerId?: string;
+  teacherId?: string;
   rawText: string;
   slides: SlideItem[];
   quizzes: QuizQuestion[];

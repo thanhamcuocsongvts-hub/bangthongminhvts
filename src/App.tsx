@@ -14,6 +14,7 @@ import {
 } from './types';
 import { HeaderBar, ActiveTab } from './components/HeaderBar';
 import { SidebarNav } from './components/SidebarNav';
+import { AppThemeId, APP_THEMES, loadSavedAppTheme, saveAppTheme } from './utils/appTheme';
 import { ClassroomBlackboardView } from './components/ClassroomBlackboardView';
 import { PresentationView } from './components/PresentationView';
 import { PPTPresentationMode } from './components/PPTPresentationMode';
@@ -166,6 +167,15 @@ export default function App() {
       return false;
     }
   });
+
+  const [appTheme, setAppTheme] = useState<AppThemeId>(() => loadSavedAppTheme());
+
+  const handleAppThemeChange = useCallback((nextTheme: AppThemeId) => {
+    setAppTheme(nextTheme);
+    saveAppTheme(nextTheme);
+  }, []);
+
+  const currentThemeConfig = APP_THEMES[appTheme] || APP_THEMES['light-sky'];
 
   const handleToggleSidebar = useCallback(() => {
     setIsSidebarCollapsed((prev) => {
@@ -1086,9 +1096,12 @@ export default function App() {
 
   // Explicitly Save Lesson to Document Library (Kho bài giảng)
   const handleSaveToLibrary = useCallback((lessonToSave: LessonDoc) => {
+    const ownerId = normalizeTeacherOwnerId(activeTeacher?.id || activeTeacher?.username || 'guest');
     const docWithAuthor: LessonDoc = {
       ...lessonToSave,
       author: activeTeacher?.name || lessonToSave.author || 'Giáo viên',
+      ownerId: lessonToSave.ownerId || ownerId,
+      teacherId: lessonToSave.teacherId || ownerId,
       lastModified: new Date().toISOString(),
     };
     setActiveOpenedLesson(docWithAuthor);
@@ -2272,8 +2285,25 @@ export default function App() {
     setActiveTab('whiteboard');
   };
 
+  const teacherScopedLessons = useMemo(() => {
+    if (!activeTeacher) return [];
+    const ownerId = normalizeTeacherOwnerId(activeTeacher.id || activeTeacher.username || 'guest');
+    const nameNorm = (activeTeacher.name || '').trim().toLowerCase();
+    const userNorm = (activeTeacher.username || '').trim().toLowerCase();
+    return lessons.filter((l) => {
+      if (!l) return false;
+      const itemOwner = l.ownerId || l.teacherId;
+      if (itemOwner) {
+        return normalizeTeacherOwnerId(String(itemOwner)) === ownerId;
+      }
+      const authorNorm = String(l.author || '').trim().toLowerCase();
+      if (!authorNorm || authorNorm === 'đồng bộ cloud' || authorNorm === 'giáo viên') return false;
+      return (nameNorm.length > 0 && authorNorm === nameNorm) || (userNorm.length > 0 && authorNorm === userNorm);
+    });
+  }, [lessons, activeTeacher]);
+
   return (
-    <div className="w-screen h-dvh flex flex-col bg-[#f8fafc] text-slate-800 overflow-hidden select-none">
+    <div className={`w-screen h-dvh flex flex-col overflow-hidden select-none transition-colors ${currentThemeConfig.appBg}`}>
       {/* Top Compact Header Bar (Luôn hiển thị trừ khi đang ở Toàn màn hình tính năng hoặc Đấu trường Trò Chơi) */}
       {!isFeatureFullscreen && activeTab !== 'games' && (
         <HeaderBar
@@ -2310,6 +2340,8 @@ export default function App() {
           onOpenGlossaryBank={() => setShowGlossaryBankModal(true)}
           sidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
+          appTheme={appTheme}
+          onAppThemeChange={handleAppThemeChange}
         />
       )}
 
@@ -2321,6 +2353,7 @@ export default function App() {
             onTabChange={setActiveTab}
             collapsed={isSidebarCollapsed}
             onToggleCollapse={handleToggleSidebar}
+            appTheme={appTheme}
             isCasioActive={showCasioModal || (casioDisplayMode === 'with_blackboard' && isCasioDockedOpen)}
             onOpenCasioCalculator={handleOpenCasioButton}
             onOpenStepByStepSimulation={() => setShowStepByStepModal(true)}
@@ -2339,12 +2372,10 @@ export default function App() {
             ? 'p-1.5 sm:p-2 overflow-hidden bg-slate-950'
             : 'p-0 overflow-hidden bg-slate-950'
           : activeTab === 'whiteboard'
-          ? 'p-1.5 sm:p-3 md:p-4 overflow-hidden bg-white'
+          ? `p-1.5 sm:p-2.5 md:p-3 overflow-hidden ${currentThemeConfig.mainBg}`
           : isMobile
-          ? isCasioDockedActive
-            ? 'p-1.5 overflow-hidden bg-[#f8fafc]'
-            : 'p-1.5 overflow-hidden bg-[#f8fafc]'
-          : 'p-2 sm:p-3 overflow-hidden bg-[#f8fafc]'
+          ? `p-1.5 overflow-hidden ${currentThemeConfig.mainBg}`
+          : `p-2 sm:p-3 overflow-hidden ${currentThemeConfig.mainBg}`
       } relative`}>
         <div
           className={`w-full h-full flex flex-col ${
@@ -2373,7 +2404,7 @@ export default function App() {
                   <DocumentReaderView
                     lesson={currentLesson}
                     textScale={textScale}
-                    allLessons={lessons}
+                    allLessons={teacherScopedLessons}
                     onSelectLesson={handleSelectLesson}
                     onAddNewLesson={handleSaveToLibrary}
                     onOpenTemporaryLesson={handleOpenTemporaryLesson}
@@ -2405,7 +2436,7 @@ export default function App() {
                   <ClassroomBlackboardView
                     classroom={activeTeacher?.classes?.[0] || null}
                     activeTeacher={activeTeacher || null}
-                    lessons={lessons.filter(l => l.author === activeTeacher?.name) || []}
+                    lessons={teacherScopedLessons}
                     activeLessonId={activeLessonId}
                     onSelectLesson={(id) => {
                       const target = lessons.find((l) => l.id === id);
@@ -2800,12 +2831,13 @@ export default function App() {
               />
             )}
 
-            {/* Tab 7: Kho Lưu Trữ & Đồng Bộ Cloud Đa Thiết Bị */}
+            {/* Tab 7: Kho Lưu Trữ & Đồng Bộ Cloud Đa Thiết Bị (Cô lập tuyệt đối theo tài khoản) */}
             {activeTab === 'documents' && (
               <StorageManagementView
                 activeTeacher={activeTeacher}
-                lessons={lessons}
+                lessons={teacherScopedLessons}
                 activeLessonId={activeLessonId}
+                appTheme={appTheme}
                 onSelectLesson={(id) => {
                   const sel = lessons.find((l) => l.id === id);
                   if (sel) {

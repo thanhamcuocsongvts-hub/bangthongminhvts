@@ -5,10 +5,11 @@ import {
   FolderOpen, ShieldCheck, KeyRound, RefreshCw, LogOut, 
   LogIn, Dices, Type, ChevronDown, Smartphone, Menu, X,
   GraduationCap, Sparkles, Zap, Sprout, Gamepad2, Presentation,
-  Calculator, Layers, Compass, Languages, PanelLeftClose, PanelLeftOpen
+  Calculator, Layers, Compass, Languages, PanelLeftClose, PanelLeftOpen, Palette, Check
 } from 'lucide-react';
 import { TextScale, TeacherProfile } from '../types';
 import { useDeviceDetection } from '../hooks/useDeviceDetection';
+import { AppThemeId, APP_THEMES, APP_THEME_LIST } from '../utils/appTheme';
 
 export type ActiveTab =
   | 'whiteboard'
@@ -49,6 +50,8 @@ interface HeaderBarProps {
   onOpenGlossaryBank?: () => void;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
+  appTheme?: AppThemeId;
+  onAppThemeChange?: (theme: AppThemeId) => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -79,17 +82,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenGlossaryBank,
   sidebarCollapsed = false,
   onToggleSidebar,
+  appTheme = 'light-sky',
+  onAppThemeChange,
 }) => {
   const { isMobile } = useDeviceDetection();
+  const theme = APP_THEMES[appTheme] || APP_THEMES['light-sky'];
+  const isDark = theme.isDark;
   const [showTeacherMenu, setShowTeacherMenu] = useState<boolean>(false);
   const [showStudentMenu, setShowStudentMenu] = useState<boolean>(false);
   const [showAdvancedMenu, setShowAdvancedMenu] = useState<boolean>(false);
+  const [showThemeMenu, setShowThemeMenu] = useState<boolean>(false);
   const [showMobileDrawer, setShowMobileDrawer] = useState<boolean>(false);
   const [showTeacherAccountModal, setShowTeacherAccountModal] = useState<boolean>(false);
 
   const teacherMenuRef = useRef<HTMLDivElement>(null);
   const studentMenuRef = useRef<HTMLDivElement>(null);
   const advancedMenuRef = useRef<HTMLDivElement>(null);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent | TouchEvent) => {
@@ -103,6 +112,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       }
       if (advancedMenuRef.current && !advancedMenuRef.current.contains(target)) {
         setShowAdvancedMenu(false);
+      }
+      if (themeMenuRef.current && !themeMenuRef.current.contains(target)) {
+        setShowThemeMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -140,27 +152,27 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   // ================= MOBILE PHONE HEADER BAR (< 768px) =================
   if (isMobile) {
     return (
-      <header className="app-top-header w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 overflow-hidden select-none bg-slate-900 border-b border-slate-800 text-white z-30 shadow-xs relative">
+      <header className={`app-top-header w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 overflow-hidden select-none border-b z-30 shadow-2xs relative transition-colors ${theme.headerBg} ${theme.headerText}`}>
         {/* Left: Compact Teacher Avatar / Name */}
         <div className="flex items-center gap-1.5 shrink-0 min-w-0">
           {activeTeacher ? (
             <button
               type="button"
               onClick={() => setShowTeacherAccountModal(true)}
-              className="flex items-center gap-1.5 min-h-[40px] px-1.5 pr-2 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 transition-all text-left cursor-pointer active:scale-95"
+              className={`flex items-center gap-1.5 min-h-[40px] px-1.5 pr-2 rounded-xl border transition-all text-left cursor-pointer active:scale-95 ${theme.headerControlBg}`}
               title={`Tài khoản: ${activeTeacher.name} (Bấm để xem thông tin & Đăng xuất)`}
             >
-              <div className="w-7 h-7 rounded-lg bg-emerald-950/80 border border-emerald-500/40 flex items-center justify-center text-sm shadow-xs shrink-0">
+              <div className={`w-7 h-7 rounded-lg border flex items-center justify-center text-sm shadow-2xs shrink-0 ${isDark ? 'bg-emerald-950/80 border-emerald-500/40' : 'bg-emerald-50 border-emerald-200'}`}>
                 {activeTeacher.avatar || '👨‍🏫'}
               </div>
-              <span className="max-w-[74px] truncate text-[11px] font-black text-slate-200 leading-tight">
+              <span className={`max-w-[74px] truncate text-[11px] font-black leading-tight ${isDark ? 'text-slate-100' : 'text-slate-800'}`}>
                 {activeTeacher.name.split(' ').slice(-2).join(' ')}
               </span>
             </button>
           ) : (
             <button
               onClick={onOpenTeacherAuth}
-              className="flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-xl bg-indigo-950/80 border border-indigo-500/40 text-indigo-300 text-[11px] font-bold active:scale-95"
+              className="flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-bold active:scale-95"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Đăng nhập</span>
@@ -171,12 +183,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         {/* Center: Quick Active Tab Pill (opens Bottom Sheet) */}
         <button
           onClick={() => setShowMobileDrawer(true)}
-          className="flex items-center gap-1.5 min-h-[40px] px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700 text-white text-xs font-black shadow-xs min-w-0 max-w-[136px] cursor-pointer active:scale-95 transition-all"
+          className={`flex items-center gap-1.5 min-h-[40px] px-2.5 py-1 rounded-xl border text-xs font-black shadow-2xs min-w-0 max-w-[136px] cursor-pointer active:scale-95 transition-all ${theme.headerControlBg}`}
           title="Bấm để chuyển nhanh giữa các tính năng giảng dạy"
         >
           <span className="shrink-0">{currentTab.icon}</span>
           <span className="truncate">{currentTab.shortLabel}</span>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <ChevronDown className="w-3.5 h-3.5 opacity-60 shrink-0" />
         </button>
 
         {/* Right: Casio, Lucky Wheel, PIN & Bottom Sheet Button */}
@@ -514,6 +526,36 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   </div>
                 </div>
 
+                {/* 5. CHỌN MÀU NỀN GIAO DIỆN (5 CHẾ ĐỘ) */}
+                {onAppThemeChange && (
+                  <div className="pt-3 border-t border-slate-800">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-indigo-300 px-1 mb-2 flex items-center gap-1.5">
+                      <Palette className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>CHẾ ĐỘ GIAO DIỆN</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1">
+                      {APP_THEME_LIST.map((t) => {
+                        const selected = t.id === appTheme;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => onAppThemeChange(t.id)}
+                            className={`px-3 py-2 rounded-xl text-xs font-bold border shrink-0 flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
+                              selected
+                                ? 'bg-indigo-600 text-white border-indigo-400 shadow-sm'
+                                : 'bg-slate-800 text-slate-200 border-slate-700'
+                            }`}
+                          >
+                            <span>{t.emoji}</span>
+                            <span>{t.shortName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Quick System Utilities */}
                 <div className="pt-3 border-t border-slate-800">
                   <div className="text-[11px] font-black uppercase tracking-wider text-slate-400 px-1 mb-2">
@@ -771,9 +813,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     );
   }
 
-  // ================= DESKTOP & 75-INCH TV HEADER BAR (COMPACT TOP BAR PAIRED WITH VERTICAL SIDEBAR) =================
+  // ================= DESKTOP & 75-INCH TV HEADER BAR (BRIGHT THEMED TOP BAR PAIRED WITH VERTICAL SIDEBAR) =================
   return (
-    <header className="app-top-header w-full flex items-center justify-between gap-2 px-3 py-1.5 select-none bg-slate-900 border-b border-slate-800 text-white z-50 shadow-xs relative overflow-visible">
+    <header
+      className={`app-top-header w-full flex items-center justify-between gap-2 px-3 py-1.5 select-none border-b z-50 shadow-2xs relative overflow-visible transition-colors ${theme.headerBg} ${theme.headerText}`}
+    >
       {/* 1. LEFT: Nút Thu gọn/Mở rộng Menu Dọc + Huy hiệu giáo viên + Nút Admin */}
       <div className="flex items-center gap-1.5 shrink-0">
         {onToggleSidebar && (
@@ -781,9 +825,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             onClick={onToggleSidebar}
             title={sidebarCollapsed ? 'Mở rộng thanh menu dọc' : 'Thu gọn thanh menu dọc'}
-            className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95"
+            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 ${theme.headerControlBg}`}
           >
-            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4 text-emerald-500" /> : <PanelLeftClose className="w-4 h-4 text-emerald-500" />}
           </button>
         )}
         {activeTeacher ? (
@@ -794,19 +838,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 e.stopPropagation();
                 setShowTeacherMenu((prev) => !prev);
               }}
-              className="flex items-center gap-1.5 p-1 pr-2 rounded-xl bg-slate-800/90 hover:bg-slate-750 border border-slate-700/80 transition-all text-left shadow-xs cursor-pointer group shrink-0 active:scale-95"
+              className={`flex items-center gap-1.5 p-1 pr-2 rounded-xl border transition-all text-left shadow-2xs cursor-pointer group shrink-0 active:scale-95 ${theme.headerControlBg}`}
               title={`Tài khoản: ${activeTeacher.name} (Bấm để xem thông tin & Đăng xuất)`}
             >
-              <div className="w-7 h-7 rounded-lg bg-emerald-950/80 border border-emerald-500/40 flex items-center justify-center text-sm shadow-xs group-hover:scale-105 transition-transform">
+              <div
+                className={`w-7 h-7 rounded-lg border flex items-center justify-center text-sm shadow-2xs group-hover:scale-105 transition-transform ${
+                  isDark ? 'bg-emerald-950/80 border-emerald-500/40' : 'bg-emerald-50 border-emerald-200'
+                }`}
+              >
                 {activeTeacher.avatar || '👨‍🏫'}
               </div>
               <div className="flex items-center gap-1">
-                <span className="font-black text-xs text-slate-200 truncate max-w-[110px]">
-                  {activeTeacher.name || 'Thầy Kiệt'}
+                <span className={`font-black text-xs truncate max-w-[130px] ${isDark ? 'text-slate-100' : 'text-slate-800'}`}>
+                  {activeTeacher.name || 'Giáo viên'}
                 </span>
-                <GraduationCap className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <GraduationCap className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               </div>
-              <ChevronDown className={`w-3 h-3 text-slate-400 group-hover:text-slate-200 transition-transform shrink-0 ${showTeacherMenu ? 'rotate-180' : ''}`} />
+              <ChevronDown className={`w-3 h-3 opacity-60 transition-transform shrink-0 ${showTeacherMenu ? 'rotate-180' : ''}`} />
             </button>
 
             {/* Dropdown Menu for Teacher options - Floats directly under teacher button */}
@@ -940,15 +988,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
       </div>
 
-      {/* 2. CENTER: CHỈ BÁO PHÂN HỆ ĐANG MỞ (ĐIỀU HƯỚNG CHÍNH ĐÃ CHUYỂN SANG THANH MENU DỌC THEO NHÓM CHỦ ĐỀ) */}
+      {/* 2. CENTER: CHỈ BÁO PHÂN HỆ ĐANG MỞ */}
       <div className="flex items-center justify-center gap-2 min-w-0 flex-1 px-2">
-        <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-slate-800/80 border border-slate-700/70 min-w-0 max-w-xl">
+        <div
+          className={`flex items-center gap-2 px-3 py-1 rounded-xl border min-w-0 max-w-xl ${
+            isDark
+              ? 'bg-slate-800/80 border-slate-700/70 text-white'
+              : 'bg-slate-100/80 border-slate-200 text-slate-800'
+          }`}
+        >
           <span className="shrink-0">{currentTab.icon}</span>
-          <span className="text-xs font-black text-white whitespace-nowrap">
+          <span className="text-xs font-black whitespace-nowrap">
             {currentTab.label}
           </span>
-          <span className="hidden xl:inline text-slate-500">•</span>
-          <span className="hidden xl:inline text-[11px] text-slate-400 truncate">
+          <span className="hidden xl:inline opacity-40">•</span>
+          <span className={`hidden xl:inline text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
             {currentTab.desc}
           </span>
         </div>
@@ -957,25 +1011,92 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <button
             type="button"
             onClick={() => onTabChange('whiteboard')}
-            className="px-2.5 py-1 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-all active:scale-95"
+            className={`px-2.5 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-all active:scale-95 ${
+              isDark
+                ? 'bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-300'
+                : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700'
+            }`}
             title="Quay nhanh về Bảng Xanh"
           >
-            <Sprout className="w-3.5 h-3.5 text-emerald-400" />
+            <Sprout className="w-3.5 h-3.5 text-emerald-500" />
             <span className="hidden sm:inline">Bảng Xanh</span>
           </button>
         )}
       </div>
 
-      {/* 3. RIGHT: CỠ CHỮ (A/A+/A++), XUẤT BÀI GIẢNG, TOÀN MÀN HÌNH */}
+      {/* 3. RIGHT: CHỌN GIAO DIỆN (5 CHẾ ĐỘ), CỠ CHỮ (A/A+/A++), XUẤT BÀI GIẢNG, TOÀN MÀN HÌNH */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {/* Bộ chọn 5 chế độ giao diện tươi sáng / dịu mắt / tối */}
+        {onAppThemeChange && (
+          <div className="relative shrink-0" ref={themeMenuRef}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowThemeMenu((prev) => !prev);
+              }}
+              className={`h-8 px-2.5 rounded-full border flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs transition-all active:scale-95 text-xs font-bold ${theme.headerControlBg}`}
+              title="Chọn chế độ màu nền giao diện (5 chủ đề)"
+            >
+              <Palette className="w-3.5 h-3.5 text-indigo-500" />
+              <span className="hidden lg:inline whitespace-nowrap">{theme.emoji} {theme.shortName}</span>
+              <span className="lg:hidden">{theme.emoji}</span>
+            </button>
+
+            {showThemeMenu && (
+              <div
+                className={`absolute right-0 top-full mt-2 w-64 rounded-2xl shadow-2xl border p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 space-y-1 ${
+                  isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <div
+                  className={`px-2.5 py-1.5 border-b text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 ${
+                    isDark ? 'border-slate-800 text-slate-400' : 'border-slate-100 text-slate-500'
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Chọn Chế Độ Giao Diện</span>
+                </div>
+                {APP_THEME_LIST.map((t) => {
+                  const selected = t.id === appTheme;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        onAppThemeChange(t.id);
+                        setShowThemeMenu(false);
+                      }}
+                      className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
+                        selected
+                          ? isDark
+                            ? 'bg-indigo-600/30 text-white border border-indigo-400/60'
+                            : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                          : isDark
+                          ? 'hover:bg-slate-800 text-slate-200 border border-transparent'
+                          : 'hover:bg-slate-100 text-slate-700 border border-transparent'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className={`w-5 h-5 rounded-full bg-gradient-to-br ${t.swatch} border border-black/10 shadow-xs shrink-0`} />
+                        <span>{t.emoji} {t.name}</span>
+                      </div>
+                      {selected && <Check className="w-4 h-4 text-indigo-500 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Nút chỉnh cỡ chữ toàn ứng dụng */}
         <button
           onClick={() => onTextScaleChange(nextTextScale)}
-          className="h-8 px-2 rounded-full bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 flex items-center justify-center gap-1 shrink-0 cursor-pointer shadow-xs transition-all active:scale-95"
+          className={`h-8 px-2.5 rounded-full border flex items-center justify-center gap-1 shrink-0 cursor-pointer shadow-2xs transition-all active:scale-95 ${theme.headerControlBg}`}
           title={`Cỡ chữ toàn ứng dụng: ${textScaleFullLabel} (Bấm để đổi: Vừa → Lớn → Rất lớn)`}
         >
-          <Type className="w-3.5 h-3.5 text-emerald-400" />
+          <Type className="w-3.5 h-3.5 text-emerald-500" />
           <span className="text-[11px] font-black leading-none">{textScaleShortLabel}</span>
         </button>
 
@@ -983,19 +1104,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <button
           id="header-export-btn"
           onClick={onOpenExport}
-          className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-indigo-300 flex items-center justify-center shrink-0 cursor-pointer shadow-xs transition-all"
+          className={`w-8 h-8 rounded-full border flex items-center justify-center shrink-0 cursor-pointer shadow-2xs transition-all ${theme.headerControlBg}`}
           title="Xuất bài giảng ra Word, Excel, PPT, PDF, Ảnh HD"
         >
-          <Download className="w-4 h-4 text-indigo-300" />
+          <Download className="w-4 h-4 text-indigo-500" />
         </button>
 
         {/* Toàn màn hình: Icon tròn tối giản kích thước w-8 h-8 */}
         <button
           onClick={onToggleFullscreen}
-          className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer shadow-xs transition-all"
+          className={`w-8 h-8 rounded-full border flex items-center justify-center shrink-0 cursor-pointer shadow-2xs transition-all ${theme.headerControlBg}`}
           title={isFullscreen ? 'Thu nhỏ cửa sổ' : 'Toàn màn hình Tivi 75 inch'}
         >
-          {isFullscreen ? <Minimize className="w-4 h-4 text-amber-400" /> : <Maximize className="w-4 h-4 text-slate-200" />}
+          {isFullscreen ? <Minimize className="w-4 h-4 text-amber-500" /> : <Maximize className="w-4 h-4" />}
         </button>
       </div>
     </header>
