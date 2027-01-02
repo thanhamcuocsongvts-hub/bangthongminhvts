@@ -5,7 +5,7 @@ import {
   FolderOpen, ShieldCheck, KeyRound, RefreshCw, LogOut, 
   LogIn, Dices, Type, ChevronDown, Smartphone, Menu, X,
   GraduationCap, Sparkles, Zap, Sprout, Gamepad2, Presentation,
-  Calculator, Layers, Compass, Languages
+  Calculator, Layers, Compass, Languages, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { TextScale, TeacherProfile } from '../types';
 import { useDeviceDetection } from '../hooks/useDeviceDetection';
@@ -47,6 +47,8 @@ interface HeaderBarProps {
   casioDisplayMode?: 'standalone' | 'with_blackboard';
   onOpenStepByStepSimulation?: () => void;
   onOpenGlossaryBank?: () => void;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -75,6 +77,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   casioDisplayMode = 'standalone',
   onOpenStepByStepSimulation,
   onOpenGlossaryBank,
+  sidebarCollapsed = false,
+  onToggleSidebar,
 }) => {
   const { isMobile } = useDeviceDetection();
   const [showTeacherMenu, setShowTeacherMenu] = useState<boolean>(false);
@@ -286,50 +290,33 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
               {/* Scrollable Grid Body */}
               <div className="p-3.5 space-y-4 overflow-y-auto smooth-touch-scroll touch-pan-y flex-1 min-h-0">
-                {/* 1. Menu Chính: Bảng Xanh, Tạo Đề, Trò Chơi, Casio, Dạy Tiếng Anh, Ngân Hàng Từ */}
+                {/* 1. GIẢNG DẠY & TRỰC QUAN */}
                 <div>
-                  <div className="text-[11px] font-black uppercase tracking-wider text-slate-400 px-1 mb-2">
-                    MENU CHÍNH
+                  <div className="text-[11px] font-black uppercase tracking-wider text-emerald-400 px-1 mb-2 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span>GIẢNG DẠY &amp; TRỰC QUAN</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    {/* Bảng Xanh */}
-                    {(['whiteboard', 'quiz', 'games'] as ActiveTab[]).map((tabId) => {
-                      const tab = tabs.find((t) => t.id === tabId)!;
-                      const isActive = activeTab === tab.id;
-                      const isWhiteboard = tab.id === 'whiteboard';
-                      return (
-                        <button
-                          key={tab.id}
-                          onClick={() => {
-                            onTabChange(tab.id);
-                            setShowMobileDrawer(false);
-                          }}
-                          className={`min-h-[54px] p-2.5 rounded-2xl flex items-center gap-2.5 transition-all text-left cursor-pointer active:scale-97 ${
-                            isWhiteboard
-                              ? isActive
-                                ? 'bg-emerald-600 text-white shadow-md border-2 border-emerald-400'
-                                : 'bg-emerald-950/40 border border-emerald-500/40 text-emerald-300'
-                              : isActive
-                              ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md border border-indigo-400/50'
-                              : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80'
-                          }`}
-                        >
-                          <div className={`p-2 rounded-xl shrink-0 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-700/80'}`}>
-                            {tab.icon}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className={`text-xs font-black truncate ${isActive ? 'text-white' : 'text-slate-100'}`}>
-                              {tab.label}
-                            </div>
-                            <div className={`text-[10px] truncate ${isActive ? 'text-emerald-100' : 'text-slate-400'}`}>
-                              {tab.id === 'whiteboard' ? 'Bảng viết & AI' : tab.id === 'quiz' ? 'AI & ma trận' : 'Ôn tập vui nhộn'}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                    <button
+                      onClick={() => {
+                        onTabChange('whiteboard');
+                        setShowMobileDrawer(false);
+                      }}
+                      className={`min-h-[54px] p-2.5 rounded-2xl flex items-center gap-2.5 transition-all text-left cursor-pointer active:scale-97 ${
+                        activeTab === 'whiteboard'
+                          ? 'bg-emerald-600 text-white shadow-md border-2 border-emerald-400'
+                          : 'bg-emerald-950/40 border border-emerald-500/40 text-emerald-300'
+                      }`}
+                    >
+                      <div className={`p-2 rounded-xl shrink-0 ${activeTab === 'whiteboard' ? 'bg-white/20 text-white' : 'bg-slate-700/80'}`}>
+                        <Sprout className="w-4 h-4 text-emerald-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black truncate text-white">Bảng Xanh</div>
+                        <div className="text-[10px] truncate text-slate-300">Bảng viết &amp; hình học</div>
+                      </div>
+                    </button>
 
-                    {/* Casio */}
                     <button
                       onClick={() => {
                         setShowMobileDrawer(false);
@@ -352,20 +339,65 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       </div>
                     </button>
 
-                    {/* Dạy Tiếng Anh */}
-                    {(() => {
-                      const tab = tabs.find((t) => t.id === 'english_teaching')!;
-                      const isActive = activeTab === 'english_teaching';
+                    <button
+                      onClick={() => {
+                        setShowMobileDrawer(false);
+                        onOpenStepByStepSimulation?.();
+                      }}
+                      className="min-h-[54px] p-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 flex items-center gap-2.5 text-left cursor-pointer active:scale-97"
+                    >
+                      <div className="p-2 rounded-xl shrink-0 bg-slate-700/80">
+                        <Layers className="w-4 h-4 text-purple-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black truncate text-slate-100">Dựng Hình &amp; TN</div>
+                        <div className="text-[10px] truncate text-slate-400">3D &amp; Thí nghiệm ảo</div>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        onTabChange('methods');
+                        setShowMobileDrawer(false);
+                      }}
+                      className={`min-h-[54px] p-2.5 rounded-2xl flex items-center gap-2.5 transition-all text-left cursor-pointer active:scale-97 border ${
+                        activeTab === 'methods'
+                          ? 'bg-teal-600 text-white border-teal-400'
+                          : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200 border-slate-700/80'
+                      }`}
+                    >
+                      <div className={`p-2 rounded-xl shrink-0 ${activeTab === 'methods' ? 'bg-white/20' : 'bg-slate-700/80'}`}>
+                        <Compass className="w-4 h-4 text-teal-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black truncate text-slate-100">Phương Pháp</div>
+                        <div className="text-[10px] truncate text-slate-400">Các bước &amp; ví dụ</div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2. KIỂM TRA & TƯƠNG TÁC */}
+                <div className="pt-3 border-t border-slate-800">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-400 px-1 mb-2 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    <span>KIỂM TRA &amp; TƯƠNG TÁC</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['quiz', 'games'] as ActiveTab[]).map((tabId) => {
+                      const tab = tabs.find((t) => t.id === tabId)!;
+                      const isActive = activeTab === tab.id;
                       return (
                         <button
+                          key={tab.id}
                           onClick={() => {
-                            onTabChange('english_teaching');
+                            onTabChange(tab.id);
                             setShowMobileDrawer(false);
                           }}
-                          className={`min-h-[54px] p-2.5 rounded-2xl flex items-center gap-2.5 transition-all text-left cursor-pointer active:scale-97 ${
+                          className={`min-h-[54px] p-2.5 rounded-2xl flex items-center gap-2.5 transition-all text-left cursor-pointer active:scale-97 border ${
                             isActive
-                              ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md border border-indigo-400/50'
-                              : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80'
+                              ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md border-indigo-400/50'
+                              : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200 border-slate-700/80'
                           }`}
                         >
                           <div className={`p-2 rounded-xl shrink-0 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-700/80'}`}>
@@ -373,15 +405,59 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="text-xs font-black truncate text-slate-100">{tab.label}</div>
-                            <div className={`text-[10px] truncate ${isActive ? 'text-indigo-100' : 'text-slate-400'}`}>
-                              Giáo án & Slide EN
+                            <div className="text-[10px] truncate text-slate-400">
+                              {tab.id === 'quiz' ? 'AI, phòng thi & Word' : 'Ôn tập vui nhộn'}
                             </div>
                           </div>
                         </button>
                       );
-                    })()}
+                    })}
 
-                    {/* Ngân Hàng Từ */}
+                    <button
+                      onClick={() => {
+                        setShowMobileDrawer(false);
+                        onOpenRandomPicker();
+                      }}
+                      className="min-h-[54px] p-2.5 rounded-2xl bg-amber-950/50 hover:bg-amber-950/80 border border-amber-500/40 text-amber-200 flex items-center gap-2.5 text-left cursor-pointer active:scale-97 col-span-2"
+                    >
+                      <div className="p-2 rounded-xl shrink-0 bg-amber-500/20">
+                        <Dices className="w-4 h-4 text-amber-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black truncate text-amber-100">Gọi Học Sinh (10 Trò Chơi)</div>
+                        <div className="text-[10px] truncate text-amber-300/80">Vòng quay, Rubik 3D, Sút Penalty, Hộp quà...</div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. SONG NGỮ (CLIL) */}
+                <div className="pt-3 border-t border-slate-800">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-cyan-400 px-1 mb-2 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                    <span>SONG NGỮ (CLIL)</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => {
+                        onTabChange('english_teaching');
+                        setShowMobileDrawer(false);
+                      }}
+                      className={`min-h-[54px] p-2.5 rounded-2xl flex items-center gap-2.5 transition-all text-left cursor-pointer active:scale-97 border ${
+                        activeTab === 'english_teaching'
+                          ? 'bg-cyan-600 text-white shadow-md border-cyan-400'
+                          : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200 border-slate-700/80'
+                      }`}
+                    >
+                      <div className={`p-2 rounded-xl shrink-0 ${activeTab === 'english_teaching' ? 'bg-white/20' : 'bg-slate-700/80'}`}>
+                        <Languages className="w-4 h-4 text-cyan-400" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black truncate text-slate-100">Dạy Tiếng Anh</div>
+                        <div className="text-[10px] truncate text-slate-400">Giáo án &amp; Slide EN</div>
+                      </div>
+                    </button>
+
                     <button
                       onClick={() => {
                         setShowMobileDrawer(false);
@@ -394,36 +470,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-black truncate text-slate-100">Ngân Hàng Từ</div>
-                        <div className="text-[10px] truncate text-slate-400">Thuật ngữ chuyên ngành</div>
-                      </div>
-                    </button>
-
-                    {/* Gọi Học Sinh */}
-                    <button
-                      onClick={() => {
-                        setShowMobileDrawer(false);
-                        onOpenRandomPicker();
-                      }}
-                      className="min-h-[54px] p-2.5 rounded-2xl bg-amber-950/50 hover:bg-amber-950/80 border border-amber-500/40 text-amber-200 flex items-center gap-2.5 text-left cursor-pointer active:scale-97 col-span-2"
-                    >
-                      <div className="p-2 rounded-xl shrink-0 bg-amber-500/20">
-                        <Dices className="w-4 h-4 text-amber-400" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-black truncate text-amber-100">Gọi Học Sinh (11 Trò Chơi)</div>
-                        <div className="text-[10px] truncate text-amber-300/80">Ghế nhạc, Đĩa bay, Cào thẻ, Noel, Hành quân, Lắc quẻ...</div>
+                        <div className="text-[10px] truncate text-slate-400">610 thuật ngữ 8 môn</div>
                       </div>
                     </button>
                   </div>
                 </div>
 
-                {/* 2. Mục Nâng Cao: Lưu Trữ, Tài Liệu, Phương Pháp, Lớp Học, Nhúng Web & Tiện Ích */}
+                {/* 4. QUẢN LÝ & HỌC LIỆU */}
                 <div className="pt-3 border-t border-slate-800">
-                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-300 px-1 mb-2">
-                    MỤC NÂNG CAO
+                  <div className="text-[11px] font-black uppercase tracking-wider text-blue-400 px-1 mb-2 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                    <span>QUẢN LÝ &amp; HỌC LIỆU</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    {tabs.filter((t) => ADVANCED_TAB_IDS.includes(t.id)).map((tab) => {
+                    {(['gradebook', 'reader', 'documents', 'embed'] as ActiveTab[]).map((tabId) => {
+                      const tab = tabs.find((t) => t.id === tabId)!;
                       const isActive = activeTab === tab.id;
                       return (
                         <button
@@ -442,26 +503,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                           <div className="min-w-0 flex-1">
                             <div className="text-xs font-bold truncate">{tab.label}</div>
                             <div className={`text-[10px] truncate ${isActive ? 'text-indigo-100' : 'text-slate-400'}`}>
-                              {tab.id === 'documents' ? 'Kho & đồng bộ' :
+                              {tab.id === 'gradebook' ? 'Điểm miệng & cộng' :
                                tab.id === 'reader' ? 'Đọc & trích xuất' :
-                               tab.id === 'methods' ? 'Các bước & ví dụ' :
-                               tab.id === 'gradebook' ? 'Điểm & danh sách' : 'GeoGebra & PhET'}
+                               tab.id === 'documents' ? 'Kho & đồng bộ' : 'GeoGebra & PhET'}
                             </div>
                           </div>
                         </button>
                       );
                     })}
-
-                    <button
-                      onClick={() => {
-                        setShowMobileDrawer(false);
-                        onOpenStepByStepSimulation?.();
-                      }}
-                      className="min-h-[50px] p-2.5 rounded-xl bg-indigo-950/60 border border-purple-500/40 text-purple-200 text-xs font-bold flex items-center gap-2 cursor-pointer active:scale-97"
-                    >
-                      <Layers className="w-4 h-4 text-purple-400 shrink-0" />
-                      <span className="truncate">Dựng hình & TN</span>
-                    </button>
                   </div>
                 </div>
 
@@ -722,11 +771,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     );
   }
 
-  // ================= DESKTOP & 75-INCH TV HEADER BAR (ZERO HORIZONTAL SCROLLBAR - SINGLE ROW) =================
+  // ================= DESKTOP & 75-INCH TV HEADER BAR (COMPACT TOP BAR PAIRED WITH VERTICAL SIDEBAR) =================
   return (
-    <header className="app-top-header w-full flex items-center justify-between px-3 py-1.5 select-none bg-slate-900 border-b border-slate-800 text-white z-50 shadow-xs relative overflow-visible">
-      {/* 1. LEFT: Huy hiệu giáo viên siêu gọn (Avatar + Thầy Kiệt + Icon Trường) + Nút Admin */}
+    <header className="app-top-header w-full flex items-center justify-between gap-2 px-3 py-1.5 select-none bg-slate-900 border-b border-slate-800 text-white z-50 shadow-xs relative overflow-visible">
+      {/* 1. LEFT: Nút Thu gọn/Mở rộng Menu Dọc + Huy hiệu giáo viên + Nút Admin */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {onToggleSidebar && (
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            title={sidebarCollapsed ? 'Mở rộng thanh menu dọc' : 'Thu gọn thanh menu dọc'}
+            className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+        )}
         {activeTeacher ? (
           <div className="relative shrink-0" ref={teacherMenuRef}>
             <button
@@ -881,216 +940,34 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
       </div>
 
-      {/* 2. CENTER: MENU CHÍNH THEO ĐÚNG THỨ TỰ: Bảng Xanh, Tạo Đề, Trò Chơi, Casio, Dạy Tiếng Anh, Ngân Hàng Từ, Gọi Học Sinh */}
-      <nav className="flex items-center flex-nowrap justify-center gap-1 2xl:gap-1.5 bg-slate-800/80 p-1 rounded-2xl border border-slate-700/60 min-w-0">
-        {/* 1. Bảng Xanh, 2. Tạo Đề, 3. Trò Chơi */}
-        {(['whiteboard', 'quiz', 'games'] as ActiveTab[]).map((tabId) => {
-          const tab = tabs.find((t) => t.id === tabId)!;
-          const isActive = activeTab === tab.id;
-          const isWhiteboard = tab.id === 'whiteboard';
-          return (
-            <button
-              key={tab.id}
-              id={`tab-btn-${tab.id}`}
-              onClick={() => onTabChange(tab.id)}
-              title={tab.desc}
-              className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
-                isWhiteboard
-                  ? isActive
-                    ? 'bg-emerald-600 text-white font-black shadow-md border-2 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)] ring-1 ring-emerald-400/60 scale-[1.02]'
-                    : 'border border-emerald-400/80 text-emerald-300 hover:text-white hover:bg-emerald-950/60 shadow-[0_0_8px_rgba(52,211,153,0.3)] font-bold'
-                  : isActive
-                  ? 'bg-slate-700 text-white shadow-xs border border-slate-600 font-bold scale-[1.02]'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-750 font-medium'
-              }`}
-            >
-              {tab.icon}
-              <span className="whitespace-nowrap">{tab.shortLabel}</span>
-            </button>
-          );
-        })}
-
-        {/* 4. Casio */}
-        {onOpenCasioCalculator && (
-          <button
-            type="button"
-            id="tab-btn-casio"
-            onClick={onOpenCasioCalculator}
-            title="Máy Tính Cầm Tay MTCT (Giả lập độc lập hoặc song song bảng)"
-            className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
-              isCasioActive
-                ? 'bg-sky-600 text-white shadow-xs border border-sky-400 font-bold scale-[1.02]'
-                : 'text-slate-300 hover:text-white hover:bg-slate-750 font-medium'
-            }`}
-          >
-            <Calculator className="w-4 h-4 text-sky-400" />
-            <span className="whitespace-nowrap">MTCT</span>
-          </button>
-        )}
-
-        {/* 5. Dạy Tiếng Anh */}
-        {(() => {
-          const engTab = tabs.find((t) => t.id === 'english_teaching')!;
-          const isActive = activeTab === 'english_teaching';
-          return (
-            <button
-              id="tab-btn-english_teaching"
-              onClick={() => onTabChange('english_teaching')}
-              title={engTab.desc}
-              className={`px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer ${
-                isActive
-                  ? 'bg-slate-700 text-white shadow-xs border border-slate-600 font-bold scale-[1.02]'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-750 font-medium'
-              }`}
-            >
-              {engTab.icon}
-              <span className="whitespace-nowrap">{engTab.shortLabel}</span>
-            </button>
-          );
-        })()}
-
-        {/* 6. Ngân Hàng Từ */}
-        {onOpenGlossaryBank && (
-          <button
-            type="button"
-            id="tab-btn-glossary"
-            onClick={onOpenGlossaryBank}
-            title="Mở Ngân hàng thuật ngữ Tiếng Anh chuyên ngành của tất cả các môn học"
-            className="px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs font-medium text-indigo-200 hover:text-white hover:bg-slate-750 flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer"
-          >
-            <BookOpen className="w-4 h-4 text-indigo-400" />
-            <span className="whitespace-nowrap">Ngân Hàng Từ</span>
-          </button>
-        )}
-
-        {/* 7. Gọi Học Sinh */}
-        <button
-          type="button"
-          id="tab-btn-random-picker"
-          onClick={onOpenRandomPicker}
-          title="Mở vòng quay & trò chơi gọi học sinh ngẫu nhiên"
-          className="px-2 2xl:px-2.5 py-1.5 rounded-xl text-xs font-bold text-amber-200 hover:text-white bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 flex items-center gap-1 2xl:gap-1.5 transition-all shrink-0 cursor-pointer active:scale-95"
-        >
-          <Dices className="w-4 h-4 text-amber-400" />
-          <span className="whitespace-nowrap">Gọi Học Sinh</span>
-        </button>
-      </nav>
-
-      {/* 3. RIGHT: MENU NÂNG CAO (Lưu Trữ, Tài Liệu, Phương Pháp, Lớp Học, Nhúng Web, Dựng Hình & TN Ảo), A++, XUẤT, TOÀN MÀN HÌNH */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {/* Dropdown Mục Nâng Cao */}
-        <div className="relative shrink-0" ref={advancedMenuRef}>
-          <button
-            type="button"
-            id="header-advanced-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowAdvancedMenu((prev) => !prev);
-            }}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer shrink-0 active:scale-95 border ${
-              activeAdvancedTab || showAdvancedMenu
-                ? 'bg-gradient-to-r from-amber-500/90 to-purple-600/90 border-amber-300 text-white shadow-[0_0_12px_rgba(245,158,11,0.4)]'
-                : 'bg-gradient-to-r from-slate-800 to-indigo-950 hover:from-slate-700 hover:to-indigo-900 border-purple-400/50 text-amber-200'
-            }`}
-            title="Mở mục Nâng Cao: Lưu trữ, Tài liệu, Phương pháp, Lớp học, Nhúng web, Dựng hình & TN ảo"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span className="text-[11px] font-black tracking-tight whitespace-nowrap">
-              {activeAdvancedTab ? `Nâng Cao · ${activeAdvancedTab.shortLabel}` : 'Nâng Cao'}
-            </span>
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform shrink-0 ${showAdvancedMenu ? 'rotate-180' : ''}`} />
-          </button>
-
-          {showAdvancedMenu && (
-            <div className="absolute right-0 top-full mt-2 w-80 max-h-[82vh] overflow-y-auto bg-slate-900/98 backdrop-blur-2xl rounded-2xl shadow-2xl border border-slate-700 p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 text-white ring-1 ring-white/10 space-y-1">
-              <div className="px-2.5 py-1.5 border-b border-slate-800 flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  Mục Nâng Cao & Quản Lý Lớp
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedMenu(false)}
-                  className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* Lưu Trữ, Tài Liệu, Phương Pháp, Lớp Học, Nhúng Web */}
-              {tabs.filter((t) => ADVANCED_TAB_IDS.includes(t.id)).map((tab) => {
-                const isActive = activeTab === tab.id;
-                const badgeBg =
-                  tab.id === 'documents'
-                    ? 'bg-amber-500/20 text-amber-400'
-                    : tab.id === 'reader'
-                    ? 'bg-sky-500/20 text-sky-400'
-                    : tab.id === 'methods'
-                    ? 'bg-teal-500/20 text-teal-400'
-                    : tab.id === 'gradebook'
-                    ? 'bg-blue-500/20 text-blue-400'
-                    : 'bg-purple-500/20 text-purple-400';
-
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    id={`tab-btn-${tab.id}`}
-                    onClick={() => {
-                      setShowAdvancedMenu(false);
-                      onTabChange(tab.id);
-                    }}
-                    className={`w-full px-3 py-2 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-indigo-600/30 border border-indigo-400/60 text-white shadow'
-                        : 'hover:bg-slate-800 text-slate-200 border border-transparent'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className={`p-1.5 rounded-lg shrink-0 ${badgeBg}`}>
-                        {tab.icon}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-black truncate">{tab.label}</div>
-                        <div className="text-[10px] text-slate-400 truncate">{tab.desc}</div>
-                      </div>
-                    </div>
-                    {isActive && (
-                      <span className="px-1.5 py-0.5 rounded bg-indigo-500 text-white text-[9px] font-black shrink-0 ml-2">
-                        Đang mở
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-
-              {/* Dựng Hình & Thí Nghiệm Ảo */}
-              {onOpenStepByStepSimulation && (
-                <>
-                  <div className="my-1 border-t border-slate-800" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAdvancedMenu(false);
-                      onOpenStepByStepSimulation();
-                    }}
-                    className="w-full px-3 py-2 rounded-xl flex items-center justify-between text-left hover:bg-slate-800 text-slate-200 transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-400 shrink-0">
-                        <Layers className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-black">Dựng Hình & Thí Nghiệm Ảo</div>
-                        <div className="text-[10px] text-slate-400">Dựng hình toán & mô phỏng Lý, Hóa, Sinh</div>
-                      </div>
-                    </div>
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+      {/* 2. CENTER: CHỈ BÁO PHÂN HỆ ĐANG MỞ (ĐIỀU HƯỚNG CHÍNH ĐÃ CHUYỂN SANG THANH MENU DỌC THEO NHÓM CHỦ ĐỀ) */}
+      <div className="flex items-center justify-center gap-2 min-w-0 flex-1 px-2">
+        <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-slate-800/80 border border-slate-700/70 min-w-0 max-w-xl">
+          <span className="shrink-0">{currentTab.icon}</span>
+          <span className="text-xs font-black text-white whitespace-nowrap">
+            {currentTab.label}
+          </span>
+          <span className="hidden xl:inline text-slate-500">•</span>
+          <span className="hidden xl:inline text-[11px] text-slate-400 truncate">
+            {currentTab.desc}
+          </span>
         </div>
+
+        {activeTab !== 'whiteboard' && (
+          <button
+            type="button"
+            onClick={() => onTabChange('whiteboard')}
+            className="px-2.5 py-1 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-all active:scale-95"
+            title="Quay nhanh về Bảng Xanh"
+          >
+            <Sprout className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">Bảng Xanh</span>
+          </button>
+        )}
+      </div>
+
+      {/* 3. RIGHT: CỠ CHỮ (A/A+/A++), XUẤT BÀI GIẢNG, TOÀN MÀN HÌNH */}
+      <div className="flex items-center gap-1.5 shrink-0">
 
         {/* Nút chỉnh cỡ chữ toàn ứng dụng */}
         <button

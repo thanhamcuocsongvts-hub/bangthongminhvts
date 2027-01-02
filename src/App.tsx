@@ -13,6 +13,7 @@ import {
   ClassRoom,
 } from './types';
 import { HeaderBar, ActiveTab } from './components/HeaderBar';
+import { SidebarNav } from './components/SidebarNav';
 import { ClassroomBlackboardView } from './components/ClassroomBlackboardView';
 import { PresentationView } from './components/PresentationView';
 import { PPTPresentationMode } from './components/PPTPresentationMode';
@@ -157,6 +158,24 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('homework') || params.get('hw') || '';
   });
+
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('smartboard_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleSidebar = useCallback(() => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('smartboard_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const pendingTeachersSyncRef = useRef<{
     teachers: TeacherProfile[];
@@ -2255,8 +2274,8 @@ export default function App() {
 
   return (
     <div className="w-screen h-dvh flex flex-col bg-[#f8fafc] text-slate-800 overflow-hidden select-none">
-      {/* 75-Inch Top Navigation Header Bar (Chỉ hiển thị ở Bảng Xanh; khi vào mục/tính năng sẽ chuyển toàn màn hình gọn mắt) */}
-      {!isFeatureFullscreen && !isImmersiveTab && (
+      {/* Top Compact Header Bar (Luôn hiển thị trừ khi đang ở Toàn màn hình tính năng hoặc Đấu trường Trò Chơi) */}
+      {!isFeatureFullscreen && activeTab !== 'games' && (
         <HeaderBar
           syncStatus={syncStatus}
           activeTab={activeTab}
@@ -2289,35 +2308,32 @@ export default function App() {
           casioDisplayMode={casioDisplayMode}
           onOpenStepByStepSimulation={() => setShowStepByStepModal(true)}
           onOpenGlossaryBank={() => setShowGlossaryBankModal(true)}
+          sidebarCollapsed={isSidebarCollapsed}
+          onToggleSidebar={handleToggleSidebar}
         />
       )}
 
-      {/* Thanh tiêu đề toàn màn hình tối giản với nút X góc phải trên cùng khi mở bất kỳ mục nào */}
-      {isImmersiveTab && !isFeatureFullscreen && activeTab !== 'games' && activeFeatureMeta && (
-        <div className="h-11 sm:h-12 px-3 sm:px-5 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 z-40 shadow-2xs">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
-              {activeFeatureMeta.icon}
-            </div>
-            <h2 className="text-sm sm:text-base font-black text-slate-800 truncate">
-              {activeFeatureMeta.label}
-            </h2>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCloseImmersiveTab}
-            aria-label="Đóng tính năng"
-            title="Đóng mục này để quay lại Bảng Xanh & chọn mục khác (Esc)"
-            className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border border-slate-200 hover:border-rose-600 flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-      )}
+      {/* Thân ứng dụng: Thanh Menu Dọc theo nhóm chủ đề (bên trái) + Không gian làm việc chính */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {!isFeatureFullscreen && activeTab !== 'games' && (
+          <SidebarNav
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            collapsed={isSidebarCollapsed}
+            onToggleCollapse={handleToggleSidebar}
+            isCasioActive={showCasioModal || (casioDisplayMode === 'with_blackboard' && isCasioDockedOpen)}
+            onOpenCasioCalculator={handleOpenCasioButton}
+            onOpenStepByStepSimulation={() => setShowStepByStepModal(true)}
+            onOpenRandomPicker={() => {
+              setPickerClassroom(availablePickerClasses[0] || fallbackPickerClassroom);
+              setShowRandomPickerModal(true);
+            }}
+            onOpenGlossaryBank={() => setShowGlossaryBankModal(true)}
+          />
+        )}
 
       {/* Main Interactive Screen Content */}
-      <main className={`flex-1 min-h-0 ${
+      <main className={`flex-1 min-w-0 min-h-0 ${
         isFeatureFullscreen || activeTab === 'games'
           ? isCasioDockedActive
             ? 'p-1.5 sm:p-2 overflow-hidden bg-slate-950'
@@ -2835,6 +2851,7 @@ export default function App() {
           )}
         </div>
       </main>
+      </div>
 
       {/* Teacher Authentication / Profile Switcher Modal */}
       {showTeacherAuthModal && (
